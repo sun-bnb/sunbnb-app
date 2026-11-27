@@ -149,7 +149,7 @@ export default function SubscriptionView({
         </div>
       )}
       {/* Plan cards: the plan, then Custom */}
-      <div className="grid grid-cols-1 md:grid-cols-2 gap-4 lg:gap-6 max-w-4xl">
+      <div className="grid grid-cols-1 md:grid-cols-2 gap-4 lg:gap-6">
         {cards.map((plan) => {
           const isCurrent = plan.tier === currentTier
           const spec = PRICING_TIERS[plan.tier]

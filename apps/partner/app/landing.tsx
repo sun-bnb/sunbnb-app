@@ -230,7 +230,7 @@ export default function LandingPage({ businessEntity }: { businessEntity: Busine
       <section className="mx-auto max-w-5xl xl:max-w-6xl px-4 sm:px-6 lg:px-8 py-14 sm:py-20">
         <h2 className="text-2xl sm:text-3xl font-bold tracking-tight">{t('plans.title')}</h2>
         <p className="mt-2 text-gray-600">{t('plans.subtitle')}</p>
-        <div className="mt-10 grid max-w-4xl gap-6 md:grid-cols-2 md:gap-4 lg:gap-6 xl:gap-8">
+        <div className="mt-10 grid gap-6 md:grid-cols-2 md:gap-4 lg:gap-6 xl:gap-8">
           {plans.map((p) => (
             <div
               key={p.tier}
