@@ -14,11 +14,10 @@ function describeRuns(runs: string[] | undefined): string | null {
 
 /** The prospect's own estimate (P10) in one line for the team; null if they didn't look. */
 function describeProjection(p: unknown): string | null {
-  const proj = p as { input?: { price?: number; onlinePerDay?: number | null }; cheapest?: string | null } | null
+  const proj = p as { input?: { price?: number; onlinePerDay?: number | null } } | null
   if (!proj?.input?.price) return null
   const parts = [`price €${proj.input.price}/sunbed-day`]
   if (proj.input.onlinePerDay != null) parts.push(`~${proj.input.onlinePerDay} sunbeds online/day (their estimate)`)
-  if (proj.cheapest) parts.push(`cheapest plan: ${proj.cheapest}`)
   return parts.join(' · ')
 }
 

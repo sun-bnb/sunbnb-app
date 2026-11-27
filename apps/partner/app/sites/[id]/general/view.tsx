@@ -376,6 +376,9 @@ export default function GeneralView() {
     { lat: +site.locationLat!, lng: +site.locationLng! }
   )
   const [siteStatus, setSiteStatusLocal] = useState(site.status ?? 'hidden')
+  // Going live needs a plan (setSiteStatus refuses 'active' while not subscribed).
+  const [statusError, setStatusError] = useState<string | null>(null)
+  const canGoLive = ((site as any).canTakePayments ?? true) as boolean
   const [saveStatus, setSaveStatus] = useState<SaveStatus>('idle')
   const [deleteDialogOpen, setDeleteDialogOpen] = useState(false)
   const [deleting, setDeleting] = useState(false)
@@ -606,6 +609,7 @@ export default function GeneralView() {
             onChange={async () => {
               const newStatus = siteStatus === 'active' ? 'hidden' : 'active'
               const result = await setSiteStatus(site.id!, newStatus)
+              setStatusError(result.status === 'ok' ? null : (result.errors?.[0] ?? null))
               if (result.status === 'ok') {
                 setSiteStatusLocal(newStatus)
                 serverRef.current = { ...serverRef.current, status: newStatus }
@@ -615,6 +619,14 @@ export default function GeneralView() {
             color="success"
           />
         </div>
+        {siteStatus !== 'active' && (!canGoLive || statusError) && (
+          <p className="mt-2 text-xs font-medium text-amber-700" role="status">
+            {t('subscribeToGoLive')}{' '}
+            <Link href="/account/subscription" className="underline underline-offset-2">
+              {t('seeSubscription')}
+            </Link>
+          </p>
+        )}
       </div>
       </div>
 

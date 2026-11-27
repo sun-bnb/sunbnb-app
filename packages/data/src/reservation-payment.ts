@@ -20,7 +20,7 @@ import prisma from '../index'
 import {
   loadFeeContext,
   chargeableServiceFee, resolveServiceFee,
-  serviceFeeForUnits,
+  serviceFeeForPayment,
   cappedCommission,
   processConfirmedReservation,
 } from './payment'
@@ -145,7 +145,7 @@ export async function createReservationMolliePayment(
     partnerAccount,
     reservation.createdAt
   )
-  // Commission rule: serviceFeeForUnits (fixed per bed, percentage once on the total) — same {total, units} as the PLATFORM invoice.
+  // Commission rule: serviceFeeForPayment (fixed once per payment, percentage once on the total) — same total as the PLATFORM invoice.
   // CR-002: plan-rate commission is capped per site per month; decided once here and read back
   // by processConfirmedReservation under the same key, so applicationFee === PLATFORM invoice.
   const applicationFeeAmount = await cappedCommission('reserve', {
@@ -153,7 +153,7 @@ export async function createReservationMolliePayment(
     serviceCode: SERVICE_CODE,
     fee: matchedFee,
     partnerAccount,
-    uncapped: serviceFeeForUnits(matchedFee, { total: paymentAmount, units: reservation._count.items }),
+    uncapped: serviceFeeForPayment(matchedFee, { total: paymentAmount }),
     sourceKey: capSourceKey('reservation', reservation.id),
   })
 

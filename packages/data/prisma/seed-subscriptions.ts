@@ -1,23 +1,23 @@
 /**
- * Pricing-plan seed (Starter / Pro / Business).
+ * Pricing-plan seed (Not subscribed / the plan / Custom — see src/pricing-tiers.ts).
  *
  * Projects the published catalogue (`PRICING_TIERS` in src/pricing-tiers.ts)
  * onto the database:
  *
  *   1. `SubscriptionPlan` — exactly one row per plan (name, monthly price, site
  *                           and hamaca limits, monthly commission cap).
- *   2. `ServiceFee`       — the platform commission, one row per
+ *   2. `ServiceFee`       — the platform per-sale fee (fixed), one row per
  *                           tier × commissioned service code, on EVERY
  *                           `Settings` row. Settings are matched by country at
  *                           charge time (`findCountryMatchedSettings`), so a
  *                           country entity without tier rows would silently
  *                           fall back to the tier-null default instead of the
  *                           advertised rate.
- *   3. Backfill           — partners with no subscription get Starter.
+ *   3. Backfill           — partners with no subscription get DEFAULT_TIER (not subscribed).
  *
  * Idempotent: re-running changes nothing (rows are only written when a catalog
  * field differs). Stripe product / price IDs are per environment and set on the
- * Pro and Business rows out of band (admin or SQL), never here. Negotiated
+ * PRO row out of band (admin or SQL), never here. Negotiated
  * site- or account-level fees are never touched either; this only writes
  * platform-level rows (siteId = NULL, accountId = NULL).
  *
@@ -32,6 +32,7 @@ import {
   COMMISSIONED_SERVICE_CODES,
   DEFAULT_TIER,
   planRowMaxSites,
+  platformPerSaleFee,
 } from '../src/pricing-tiers'
 
 const connectionString = process.env.POSTGRES_URL || ''
@@ -64,10 +65,9 @@ async function seedPlans() {
       action = 'updated'
     }
     if (action !== 'unchanged') changed++
-    const pct = COMMISSIONED_SERVICE_CODES.map((c) => `${c} ${spec.commissionPercent[c]}%`).join(', ')
     console.log(
-      `  ${action.padEnd(9)} ${spec.name.padEnd(9)} sites ${fields.maxSites}  ` +
-        `hamacas ${spec.maxHamacasPerSite ?? 'custom'}  cap ${spec.monthlyCommissionCapPerSite ?? '—'}  (${pct})  (${id})`,
+      `  ${action.padEnd(9)} ${spec.name.padEnd(14)} EUR ${spec.monthlyPrice}/month  sites ${fields.maxSites}  ` +
+        `per sale EUR ${platformPerSaleFee(tier)}  (${id})`,
     )
   }
 }
@@ -81,12 +81,12 @@ async function seedCommissionFees() {
     return
   }
 
-  console.log('\nPlatform commission (per Settings entity)')
+  console.log('\nPlatform per-sale fee (per Settings entity)')
   for (const settings of settingsRows) {
     console.log(`  ${settings.country ?? '—'} (${settings.id})`)
     for (const serviceCode of COMMISSIONED_SERVICE_CODES) {
       for (const tier of PRICING_TIER_ORDER) {
-        const percentage = PRICING_TIERS[tier].commissionPercent[serviceCode]
+        const feeAmount = platformPerSaleFee(tier)
 
         // No unique constraint covers (settingsId, serviceCode, subscriptionTier),
         // so upsert-by-key isn't available — find the platform-level row and
@@ -105,13 +105,13 @@ async function seedCommissionFees() {
 
         if (existing) {
           if (
-            existing.chargeType !== 'percentage' ||
-            existing.percentage !== percentage ||
-            existing.feeAmount !== null
+            existing.chargeType !== 'fixed' ||
+            existing.feeAmount !== feeAmount ||
+            existing.percentage !== null
           ) {
             await prisma.serviceFee.update({
               where: { id: existing.id },
-              data: { chargeType: 'percentage', percentage, feeAmount: null },
+              data: { chargeType: 'fixed', feeAmount, percentage: null },
             })
             changed++
           }
@@ -122,14 +122,14 @@ async function seedCommissionFees() {
               settingsId: settings.id,
               serviceCode,
               subscriptionTier: tier,
-              chargeType: 'percentage',
-              percentage,
-              feeAmount: null,
+              chargeType: 'fixed',
+              feeAmount,
+              percentage: null,
             },
           })
         }
       }
-      const rates = PRICING_TIER_ORDER.map((t) => `${PRICING_TIERS[t].commissionPercent[serviceCode]}%`).join(' / ')
+      const rates = PRICING_TIER_ORDER.map((t) => `EUR ${platformPerSaleFee(t)}`).join(' / ')
       console.log(`    ✓ ${serviceCode.padEnd(18)} ${rates}`)
     }
   }

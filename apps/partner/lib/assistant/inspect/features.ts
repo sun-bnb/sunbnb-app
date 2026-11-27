@@ -53,7 +53,8 @@ export const featuresProvider: InspectProvider = {
         tier: effective.tier,
         name: effective.name,
         monthlyPriceEur: effective.monthlyPrice,
-        commissionPercent: tierInfo?.commissionPercent ?? null,
+        perSaleFeeEur: tierInfo?.perSaleFee ?? null,
+        canTakePayments: Boolean(effective.features.ONLINE_PAYMENTS),
         maxSites: effective.maxSites,
         sitesUsed: siteCount,
         canAddSite: siteCount < effective.maxSites,
@@ -61,7 +62,13 @@ export const featuresProvider: InspectProvider = {
         subscriptionStatus: sub?.status ?? null,
         currentPeriodEnd: sub?.currentPeriodEnd ? sub.currentPeriodEnd.toISOString().slice(0, 10) : null,
       },
-      ladder: PRICING_TIER_ORDER.map((t) => ({ tier: t, name: PRICING_TIERS[t].name, monthlyPriceEur: PRICING_TIERS[t].monthlyPrice, maxSites: PRICING_TIERS[t].maxSites, commissionPercent: PRICING_TIERS[t].commissionPercent })),
+      plans: PRICING_TIER_ORDER.map((t) => ({
+        tier: t,
+        name: PRICING_TIERS[t].name,
+        role: t === 'STARTER' ? 'not subscribed: can set up sites, cannot take payments or go live' : PRICING_TIERS[t].quoteOnly ? 'custom: terms agreed with Sunbnb' : 'the plan: subscribe in Account > Subscription',
+        monthlyPriceEur: PRICING_TIERS[t].quoteOnly ? null : PRICING_TIERS[t].monthlyPrice,
+        perSaleFeeEur: PRICING_TIERS[t].perSaleFee,
+      })),
       entitlements,
       flags: Object.values(FLAG_REGISTRY).map((def) => {
         const st = flags[def.name as keyof typeof flags]

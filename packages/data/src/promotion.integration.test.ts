@@ -99,7 +99,7 @@ describe('reservations during the launch offer', () => {
     await processConfirmedReservation(r.id)
 
     const platform = (await invoicesOf(r.id)).find((i) => i.issuerType === 'PLATFORM')
-    expect(platform?.totalAmount).toBe(2.0) // 2 sunbeds × €1.00
+    expect(platform?.totalAmount).toBe(1.0) // €1.00 once per payment (2 sunbeds)
   })
 
   it('a booking CREATED inside the window stays free even if CONFIRMED after it ends', async () => {

@@ -31,6 +31,7 @@ import { getAvailabilityForItems } from '@/service/availabilityService'
 import { isValidEntityId } from '@/app/api/_lib/payment-ids'
 import { reserveWithConflictGuard, createRentalBookingsWithGuard } from '@repo/data/reservations'
 import { sendConfirmationEmail } from '@repo/data/reservation-emails'
+import { checkChargeAllowed } from '@repo/data/plan-gate'
 
 const mockAuth = vi.mocked(auth)
 const mockGetAvailability = vi.mocked(getAvailabilityForItems)
@@ -153,6 +154,24 @@ describe('saveReservationForMultipleItems', () => {
     })
     expect(res.status).toBe('error')
     expect(res.errors?.[0]).toContain('not available')
+  })
+
+  // A venue whose owner has not subscribed takes no bookings, paid or pay-on-site.
+  it('refuses a booking when the owner has no plan (pay-on-site gate)', async () => {
+    mockAuth.mockResolvedValue({ user: { id: 'user-1' } } as any)
+    vi.mocked(prisma.site.findUnique).mockResolvedValue({ id: 'site-1', type: 'unpaid', price: null } as any)
+    vi.mocked(checkChargeAllowed).mockResolvedValueOnce({ allowed: false, feature: 'ONLINE_PAYMENTS', message: 'This venue is not taking bookings through Sunbnb yet' } as any)
+
+    const res = await saveReservationForMultipleItems({
+      siteId: 'site-1',
+      items: [{ id: 'item-1' } as any],
+      type: 'days',
+      from: '2025-07-01',
+      to: '2025-07-02',
+    })
+    expect(res).toMatchObject({ status: 'error', errors: ['This venue is not taking bookings through Sunbnb yet'] })
+    expect(vi.mocked(checkChargeAllowed)).toHaveBeenCalledWith('pay-on-site', { siteId: 'site-1' })
+    expect(mockReserveWithConflictGuard).not.toHaveBeenCalled()
   })
 
   // Confirm the legitimate path is unaffected: all requested IDs present AND available.

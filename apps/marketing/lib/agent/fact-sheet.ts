@@ -11,9 +11,9 @@
  * partner landing page use — so the agent can never quote a stale price.
  *
  * Feature facts live in `knowledge.ts` (one verified entry per topic, with its status);
- * this file assembles them with the pricing ladder and the questions that go to the team.
+ * this file assembles them with the plans and the questions that go to the team.
  */
-import { PRICING_TIERS, PRICING_TIER_ORDER } from '@repo/data/pricing-tiers'
+import { PRICING_TIERS, PRICING_TIER_ORDER, PUBLISHED_TIER_ORDER } from '@repo/data/pricing-tiers'
 import { KNOWLEDGE } from './knowledge.ts'
 import { renderKnowledge } from './knowledge-schema.ts'
 
@@ -27,21 +27,14 @@ export const ASK_THE_TEAM = [
 ] as const
 
 export function renderFactSheet(): string {
-  const plans = PRICING_TIER_ORDER.map((tier) => {
+  const plans = PUBLISHED_TIER_ORDER.map((tier) => {
     const p = PRICING_TIERS[tier]
-    if (p.quoteOnly) return `- ${p.name}: no public price; venues, sunbeds and fees are agreed per group (quote on request).`
+    if (p.quoteOnly) return `- ${p.name}: no public price; for groups and larger venues. Price and terms are agreed with the team (quote on request).`
     const sites = p.maxSites === null ? 'unlimited venues' : p.maxSites === 1 ? '1 venue' : `up to ${p.maxSites} venues`
-    const beds = p.maxHamacasPerSite === null ? '' : `, up to ${p.maxHamacasPerSite} sunbeds per venue`
-    const monthly = p.monthlyPrice === 0 ? 'free, no monthly fee' : `€${p.monthlyPrice} a month`
-    const pct = p.commissionPercent['sunbed-rental']
-    const cap = p.monthlyCommissionCapPerSite === null ? '' : `, capped at €${p.monthlyCommissionCapPerSite} per venue per month`
-    const fee = p.onlinePayments
-      ? `${monthly}; ${pct}% commission on every purchase made through Sunbnb (sunbeds, food & drink, rentals)${cap}`
-      : `${monthly}; guests pay at the venue (no online card payment)`
     const extras = [p.offPlatformBilling ? 'pay-on-site (availability-only) venues' : null, p.brandedBookingPage ? 'branded booking page' : null]
       .filter(Boolean)
       .join(', ')
-    return `- ${p.name}: ${fee}, ${sites}${beds}${extras ? `; includes ${extras}` : ''}.`
+    return `- ${p.name} (the plan): €${p.monthlyPrice} a month plus €${(p.perSaleFee ?? 0).toFixed(2)} per sale made through Sunbnb, ${sites}${extras ? `; includes ${extras}` : ''}.`
   }).join('\n')
 
   return [
@@ -53,9 +46,10 @@ export function renderFactSheet(): string {
     '',
     'PRICING',
     plans,
-    'Commission is charged only on purchases made through Sunbnb, never on cash or on card payments taken at the venue. It is deducted from the venue\'s revenue; guests pay only the venue\'s listed price.',
-    'Pro and Business are billed monthly by card and can be cancelled at any time.',
-    'Card processing is billed at the provider\'s cost as its own line, separate from the Sunbnb commission.',
+    'A sale is one payment: a sunbed booking (however many sunbeds), a food & drink order, a tab or a rental. The per-sale fee applies online, by QR and on card at the venue; cash is free. It is deducted from the venue\'s revenue; guests pay only the venue\'s listed price.',
+    'There is no free plan. A venue can be set up before subscribing, but takes no bookings or payments until it subscribes.',
+    'The plan is billed monthly by card and can be cancelled at any time.',
+    'Card processing is billed at the provider\'s cost as its own line, separate from the Sunbnb fee.',
     '',
 
     'ALWAYS REFER TO THE TEAM (never answer yourself)',
@@ -68,8 +62,8 @@ export function factSheetFigures(): number[] {
   const figures = new Set<number>()
   for (const tier of PRICING_TIER_ORDER) {
     const p = PRICING_TIERS[tier]
-    figures.add(p.monthlyPrice)
-    for (const pct of Object.values(p.commissionPercent)) figures.add(pct)
+    if (p.published && !p.quoteOnly) figures.add(p.monthlyPrice)
+    if (p.perSaleFee !== null) figures.add(p.perSaleFee)
     if (p.maxSites !== null) figures.add(p.maxSites)
     if (p.maxHamacasPerSite !== null) figures.add(p.maxHamacasPerSite)
     if (p.monthlyCommissionCapPerSite !== null) figures.add(p.monthlyCommissionCapPerSite)

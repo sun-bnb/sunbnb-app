@@ -1,8 +1,9 @@
 /**
  * Invariant (track 028, founder decision 2026-10-08): the commission COLLECTED at charge time
  * (Mollie applicationFee / checkout intent fee) equals the commission INVOICED (PLATFORM
- * invoice). Both sides go through `serviceFeeForUnits`: fixed fee per unit (bed / rental booking
- * line), percentage once on the total paid. Each case pins BOTH real code paths to one number —
+ * invoice). Both sides go through `serviceFeeForPayment`: a fixed fee ONCE per payment however
+ * many beds or rental bookings it covers (the per-sale fee, 2026-11-27), a percentage once on the
+ * total paid. Each case pins BOTH real code paths to one number —
  * it is not a re-test of the helper. Before the fix the invoice side summed per item
  * (fixed fee × beds correct only by luck of loop, percentage rounded per item) while the
  * charge side computed one fee on the total.
@@ -82,7 +83,7 @@ async function twoBedReservation(fee: Record<string, unknown>, total: number) {
 
 describe('reservation: collected commission === invoiced commission', () => {
   it.each([
-    ['fixed 1.00 per bed, 2 beds', { chargeType: 'fixed', feeAmount: 1.0 }, 20, 2.0],
+    ['fixed 0.49 once per payment, 2 beds', { chargeType: 'fixed', feeAmount: 0.49 }, 20, 0.49],
     ['1.5% once on the total (14.00)', { chargeType: 'percentage', percentage: 1.5, feeAmount: null }, 14, 0.21],
   ])('%s', async (_label, fee, total, expected) => {
     const res = await twoBedReservation(fee, total)
@@ -111,8 +112,8 @@ describe('reservation: collected commission === invoiced commission', () => {
 })
 
 describe('rental: collected commission === invoiced commission', () => {
-  it('fixed 0.50 per booking line, 3 bookings', async () => {
-    const { user, site } = await partnerWithFee('equipment-rental', { chargeType: 'fixed', feeAmount: 0.5 })
+  it('fixed 0.49 once per checkout, 3 bookings', async () => {
+    const { user, site } = await partnerWithFee('equipment-rental', { chargeType: 'fixed', feeAmount: 0.49 })
     const item = await createTestRentalItem(site.id, { name: 'Board' })
     const ids: string[] = []
     for (let i = 0; i < 3; i++) {
@@ -126,18 +127,18 @@ describe('rental: collected commission === invoiced commission', () => {
       provider: 'viva', kind: 'rental', rentalBookingIds: ids, ...OPTS,
     })
     if (intent.status !== 'ok') throw new Error('intent failed')
-    expect(intent.intent.applicationFee).toBe(1.5)
+    expect(intent.intent.applicationFee).toBe(0.49)
 
     const sent = stubMollie('tr_parity2')
     const created = await createRentalBookingMolliePayment(ids, OPTS)
     expect(created.status).toBe('ok')
-    expect(sent()).toBe(1.5)
+    expect(sent()).toBe(0.49)
 
     await processConfirmedRentalBooking('tr_parity2')
     const platform = await prisma.invoice.findFirstOrThrow({
       where: { paymentRef: 'tr_parity2', issuerType: 'PLATFORM' },
     })
-    expect(platform.totalAmount).toBe(1.5)
+    expect(platform.totalAmount).toBe(0.49)
     expect(platform.totalAmount).toBe(sent())
   })
 })

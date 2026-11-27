@@ -151,7 +151,7 @@ export default async function LeadDetailPage({ params }: { params: Promise<{ id:
                     <tr className="text-gray-500 text-left">
                       <th className="py-1 font-medium">Plan</th>
                       <th className="py-1 font-medium">Fee</th>
-                      <th className="py-1 font-medium">Comm.</th>
+                      <th className="py-1 font-medium">Per sale</th>
                       <th className="py-1 font-medium">Keep/bed</th>
                       <th className="py-1 font-medium">Break-even</th>
                       <th className="py-1 font-medium">Cost/mo</th>
@@ -162,7 +162,8 @@ export default async function LeadDetailPage({ params }: { params: Promise<{ id:
                       <tr key={i} className="border-t border-gray-800">
                         <td className="py-1">{String(t.name ?? '—')}</td>
                         <td className="py-1">{eur(t.monthlyPrice)}</td>
-                        <td className="py-1">{num(t.commissionPercent) === null ? '—' : `${t.commissionPercent}%`}</td>
+                        {/* Per-sale fee (2026-11-27); projections saved earlier carry a commission %. */}
+                        <td className="py-1">{num(t.perSaleFee) !== null ? eur(t.perSaleFee) : num(t.commissionPercent) === null ? '—' : `${t.commissionPercent}%`}</td>
                         <td className="py-1">{eur(t.keepPerBed)}</td>
                         <td className="py-1">{num(t.breakEvenBedDays) === null ? '—' : `${t.breakEvenBedDays} bed-days`}</td>
                         <td className="py-1">{eur(t.monthlyCost)}</td>

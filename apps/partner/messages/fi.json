@@ -493,7 +493,9 @@
     "connectPayments": "Maksun asetukset",
     "paymentHintConnect": "Yhdistä {provider}-tilisi maksujen vastaanottamiseksi",
     "paymentHintComplete": "Viimeistele {provider}-rekisteröityminen maksujen vastaanottamiseksi",
-    "paymentHintWait": "{provider} tarkistaa tiliäsi"
+    "paymentHintWait": "{provider} tarkistaa tiliäsi",
+    "subscribe": "Tilaa",
+    "subscribeHint": "Tilaa, jotta kohde näkyy ja voi ottaa vastaan varauksia ja maksuja."
   },
   "SiteGeneral": {
     "saving": "Tallennetaan…",
@@ -554,7 +556,7 @@
     "taxRate": "Veroprosentti (%)",
     "taxRateHelper": "Sovelletaan kaikkiin myynteihin",
     "customerPays": "Asiakas maksaa",
-    "serviceFee": "Sunbnbin provisio",
+    "serviceFee": "Sunbnbin maksu",
     "customRate": "erikoishinta",
     "youReceive": "Saat",
     "inclVat": "sis. ALV {rate}%",
@@ -601,7 +603,9 @@
     "deleting": "Poistetaan…",
     "changePaymentProvider": "Vaihda kohdassa Tili → Maksut",
     "tapToPayNote": "Korttimaksut aurinkotuolilla käyttävät Tap to Pay -toimintoa Sunbnb Floor -sovelluksessa.",
-    "notInPlan": "Ei sisälly tilaukseesi"
+    "notInPlan": "Ei sisälly tilaukseesi",
+    "subscribeToGoLive": "Tilaa, jotta kohde näkyy vieraille ja voi ottaa varauksia.",
+    "seeSubscription": "Katso tilaus"
   },
   "SiteContent": {
     "coverPhoto": "Kansikuva",
@@ -1681,48 +1685,46 @@
     },
     "money": {
       "title": "Näin rahaliikenne toimii",
-      "body": "Yhdistät oman Mollie-tilisi, ja asiakkaat maksavat sinulle. Sunbnb ottaa provision vain siitä, mitä ostetaan Sunbnb:n kautta.",
+      "body": "Yhdistät oman maksutilisi, ja vieraat maksavat sinulle. Sunbnb perii maksun vain siitä, mikä myydään Sunbnbin kautta.",
       "merchant": {
         "title": "Sinä olet kauppias",
         "body": "Mollie, luvanvarainen eurooppalainen maksupalvelu, tilittää rahat tilillesi omassa aikataulussaan. Sunbnb ei koskaan pidä hallussaan rahojasi."
       },
       "listed": {
         "title": "Asiakas maksaa sinun hintasi",
-        "body": "Vieraalta ei koskaan veloiteta mitään lisäksi. Provisio vähennetään myynnistä, ja Sunbnb laskuttaa sen sinulta erikseen."
+        "body": "Vieraalle ei koskaan lisätä mitään. Maksu vähennetään myynnistä, ja Sunbnb laskuttaa sen sinulta erikseen."
       },
       "commission": {
-        "title": "Provisio paketin mukaan",
-        "body": "{starter} %, {pro} % tai {business} % paketista riippuen, Sunbnb:n kautta myydyistä tuolivarauksista, ruoasta ja juomasta sekä vuokrista."
+        "title": "Yksi maksu myynnistä",
+        "body": "{price} kuukaudessa ja {fee} jokaisesta Sunbnbin kautta tehdystä myynnistä: varauksesta, tilauksesta, laskusta tai vuokrauksesta, kattoi se kuinka monta aurinkotuolia tahansa. Sama verkossa ja korttimaksussa paikan päällä."
       },
       "cash": {
-        "title": "Ei provisiota käteisestä",
-        "body": "Henkilökunnan rannalla kirjaama käteismyynti on kokonaan sinun."
+        "title": "Käteisestä ei mitään",
+        "body": "Henkilökuntasi rantaan kirjaamat käteismyynnit ovat kokonaan sinun."
       }
     },
     "plans": {
-      "title": "Tilaukset",
-      "mostChosen": "Suosituin",
+      "title": "Hinnoittelu",
       "cta": "Aloita",
-      "subtitle": "Provisio on se, mitä maksat jokaisesta myynnistä. Kuukausipaketti laskee sitä ja tuo lisää paikkoja.",
-      "commissionLabel": "provisio jokaisesta Sunbnb:n kautta tehdystä ostosta",
-      "free": "Ilmainen",
-      "freeNote": "ei kuukausimaksua",
+      "subtitle": "Yksi tilaus, jossa on kaikki. Pieni maksu myynnistä, käteisestä ei mitään.",
       "perMonth": "/ kk",
-      "oneVenue": "1 paikka",
-      "upToVenues": "Enintään {count} paikkaa",
-      "starterAll": "Tuolivaraukset, tilaukset ja vuokraus",
-      "everythingIn": "Kaikki {plan}-paketista",
-      "offPlatform": "Laskutus alustan ulkopuolella",
-      "branded": "Brändätty varaussivu",
+      "perSale": "per myynti",
+      "upToVenues": "Enintään {count} kohdetta",
+      "unlimited": "Rajaton määrä kohteita",
+      "hamacas": "Enintään {count} aurinkotuolia kohdetta kohti",
+      "payments": "Verkko-, QR- ja korttimaksut paikan päällä",
+      "sales": "Aurinkotuolivaraukset, ruoka ja juoma sekä vuokraus",
+      "offPlatform": "Paikan päällä maksettavat kohteet",
+      "branded": "Oman brändin varaussivu",
+      "everythingIn": "Kaikki, mitä {plan} sisältää",
+      "customTerms": "Hinta ja ehdot sovitaan kanssasi",
       "supportCommunity": "Yhteisötuki",
-      "supportPriority": "Etusijatuki",
+      "supportPriority": "Ensisijainen tuki",
       "supportDedicated": "Oma tukihenkilö",
-      "unlimited": "Rajattomasti paikkoja",
-      "hamacas": "Enintään {count} aurinkotuolia paikkaa kohti",
-      "quoteHeadline": "Räätälöity",
-      "quoteNote": "Hinnoittelu sovitaan kanssasi tapauskohtaisesti",
-      "quote": "Pyydä tarjous",
-      "quoteSubject": "Business-paketin tarjouspyyntö"
+      "quoteHeadline": "Tarjouksesta",
+      "quoteNote": "Ryhmille ja suuremmille kohteille",
+      "quote": "Ota yhteyttä",
+      "quoteSubject": "Räätälöity tilaus"
     },
     "start": {
       "title": "Näin pääset alkuun",
@@ -2189,16 +2191,15 @@
     }
   },
   "PlanFees": {
-    "commission": "Sunbnbin provisio: {pct} % verkossa maksetuista aurinkosänky- ja vuokravarauksista",
-    "commissionCapped": "Sunbnbin provisio: {pct} % verkossa maksetuista aurinkosänky- ja vuokravarauksista, enintään {cap} € kohdetta kohti kuukaudessa",
-    "commissionAgreed": "Sunbnbin provisio: tilauksesi sopimuksen mukaan",
-    "foodAndDrink": "Ruoka ja juoma: {pct} % provisio",
-    "processing": "Korttimaksujen käsittely: laskutetaan maksupalvelun omakustannushintaan omana rivinään, erillään Sunbnbin provisiosta",
+    "perSale": "Sunbnbin maksu: {fee} per myynti, verkossa, QR-koodilla tai kortilla paikan päällä",
+    "feeAgreed": "Sunbnbin maksu: tilauksesi sopimuksen mukaan",
+    "cashFree": "Käteinen: ei maksua",
+    "subscribeFirst": "Tilaa {plan} ({price} / kk) ottaaksesi vastaan varauksia ja maksuja.",
+    "processing": "Korttimaksujen käsittely: laskutetaan maksupalvelun omakustannushintaan omana rivinään, erillään Sunbnbin maksusta",
     "noGuestFee": "Vieraat maksavat listahintasi. Heille ei lisätä mitään.",
-    "gratisUpgrade": "Tilauksellasi vieraat maksavat vain paikan päällä. Siirry {plan}-tilaukseen ottaaksesi vastaan korttimaksuja verkossa sekä ruoka- ja juomatilauksia.",
     "seePlans": "Katso tilaukset",
     "notInPlan": "Ei sisälly tilaukseesi",
-    "commissionTitle": "Sunbnbin provisio"
+    "commissionTitle": "Sunbnbin maksu"
   },
   "Subscription": {
     "title": "Tilaus",
@@ -2211,28 +2212,16 @@
     "currentButton": "Nykyinen tilaus",
     "manageBilling": "Hallitse laskutusta",
     "opening": "Avataan…",
-    "infoTitle": "Miten paketit laskutetaan",
-    "infoBody": "Pro ja Business laskutetaan kuukausittain kortilta Stripen kautta, ja voit vaihtaa tai peruuttaa milloin tahansa. Sunbnb:n provisio peritään jokaisesta Sunbnb:n kautta tehdystä ostosta; korttimaksujen käsittely on oma rivinsä maksupalvelun omakustannushintaan. Vieraat eivät koskaan maksa palvelumaksua.",
+    "infoTitle": "Miten tilaus laskutetaan",
+    "infoBody": "Tilaus veloitetaan kuukausittain kortilta Stripen kautta, ja voit perua sen milloin tahansa. Sunbnbin maksu peritään jokaisesta Sunbnbin kautta tehdystä myynnistä; korttimaksujen käsittely on oma rivinsä maksupalvelun omakustannushintaan. Vieraat eivät koskaan maksa lisämaksua.",
     "customPlanNote": "{plan}-tilauksesi on sovittu kanssamme. Ota yhteyttä osoitteeseen partners@sunbnb.app muuttaaksesi sitä.",
-    "switchTo": "Vaihda {plan}-tilaukseen",
-    "confirmSwitch": "Vaihda {plan}-tilaukseen",
-    "cancel": "Peruuta",
-    "switching": "Vaihdetaan…",
-    "switched": "Tilauksesi on nyt {plan}.",
-    "switchFailed": "Tilauksen vaihto epäonnistui. Yritä uudelleen.",
-    "overSites": "Sinulla on {current} kohdetta; tämä tilaus sallii {limit}.",
-    "overHamacas": "Kohteessa {site} on {current} aurinkosänkyä; tämä tilaus sallii {limit} kohdetta kohti.",
-    "badgeFree": "Ilmainen",
-    "badgeScale": "Skaalaa",
-    "badgeCustom": "Räätälöity",
     "subscribe": "Tilaa {plan}, {price} € / kk",
     "redirecting": "Ohjataan…",
-    "notAvailable": "Ei vielä ostettavissa. Ota yhteyttä: partners@sunbnb.app.",
-    "changeInBilling": "Vaihda pakettia laskutuksessa",
-    "cancelInBilling": "Peruuta laskutuksessa",
-    "confirmStarter": "{plan}-paketissa ei ole kuukausimaksua, ja Sunbnb perii {pct} % jokaisesta Sunbnb:n kautta tehdystä ostosta. Voit lisätä 1 paikan.",
+    "notAvailable": "Ei vielä ostettavissa. Ota yhteyttä partners@sunbnb.app.",
+    "changeInBilling": "Hallitse laskutuksessa",
     "checkoutSuccess": "Kiitos. Pakettisi on käytössä heti, kun Stripe vahvistaa maksun, yleensä minuutin sisällä.",
     "checkoutCanceled": "Maksu peruttiin. Pakettisi ei muuttunut.",
-    "checkoutFailed": "Maksusivua ei voitu avata. Yritä uudelleen tai ota yhteyttä: partners@sunbnb.app."
+    "checkoutFailed": "Maksusivua ei voitu avata. Yritä uudelleen tai ota yhteyttä: partners@sunbnb.app.",
+    "notSubscribed": "Sinulla ei ole vielä tilausta. Voit valmistella kohteesi, mutta vieraat eivät voi varata tai maksaa, etkä voi ottaa maksuja vastaan, ennen kuin tilaat."
   }
 }

@@ -80,7 +80,7 @@ import {
 // so existing `@repo/data/payment` imports keep working.
 
 import { round, computeVatAndBaseAmounts } from './payment-math'
-import { isCardPresentRef, isStripeRef } from './payment-refs'
+import { isStripeRef } from './payment-refs'
 import { stripePassThrough } from './payment-providers/fee-policy'
 export { round, computeVatAndBaseAmounts }
 
@@ -139,19 +139,15 @@ export function calculateServiceFeeAmount(
 /**
  * THE commission rule — used by every charge-time fee (Mollie applicationFee, Stripe
  * application_fee_amount, Viva isvAmount) AND every PLATFORM invoice, so collected === invoiced.
- * Fixed fee: per unit (bed / rental booking line). Percentage: once on the total paid.
- * Founder decision 2026-10-08 (track 028).
+ * Fixed fee: ONCE per payment, however many sunbeds or rental bookings it covers (the per-sale
+ * plan fee, founder decision 2026-11-27; until then a fixed fee was per bed / booking line).
+ * Percentage: once on the total paid.
  */
-export function serviceFeeForUnits(
+export function serviceFeeForPayment(
   fee: ServiceFee | undefined,
-  opts: { total: number; units: number }
+  opts: { total: number }
 ): number {
-  if (!fee) return 0
-  return round(
-    fee.chargeType === 'fixed'
-      ? (fee.feeAmount ?? 0) * Math.max(1, opts.units)
-      : ((fee.percentage ?? 0) / 100) * opts.total
-  )
+  return calculateServiceFeeAmount(fee, opts.total)
 }
 
 // ─── Monthly commission cap (CR-002) ────────────────────────────────────────
@@ -758,23 +754,18 @@ export async function processConfirmedReservation(
   const totalPayment = round(reservation.paymentAmount ?? 0)
   const siteVatRate = site.vat ?? 0
 
-  // Commission via serviceFeeForUnits (fixed per bed, percentage once on the total) with the
-  // same { total, units } the charge side uses (createReservationMolliePayment: paymentAmount,
-  // items.length), so collected === invoiced. Computed regardless of skipCommission.
-  const uncappedServiceFee = serviceFeeForUnits(matchedFee, {
-    total: totalPayment,
-    units: reservation.items.length,
-  })
+  // Commission via serviceFeeForPayment (fixed once per payment, percentage once on the total)
+  // with the same total the charge side uses (createReservationMolliePayment: paymentAmount), so
+  // collected === invoiced. Computed regardless of skipCommission.
+  const uncappedServiceFee = serviceFeeForPayment(matchedFee, { total: totalPayment })
   // CR-002: the monthly cap was decided at charge time (`cappedCommission('reserve', …)` with the
   // same `reservation:<id>` key); `take` reads it back so the invoice equals what was collected.
-  // Card at the venue (Viva terminal `viva_`, Tap to Pay `stripe_pi_`) carries no Sunbnb
-  // commission and never touches the cap (CR-002, founder answer to M-68): the Viva ISV fee is 0
-  // and the Tap to Pay application fee is the processing pass-through only.
+  // Card at the venue (Viva terminal `viva_`, Tap to Pay `stripe_pi_`) carries the same per-sale
+  // fee since 2026-11-27 (it was 0 under CR-002 M-68): the Viva ISV amount and the Tap to Pay
+  // application fee are resolved the same way in `reservation-machine-apply.ts`.
   const totalServiceFee = skipCommission
     ? uncappedServiceFee
-    : isCardPresentRef(reservation.paymentRef)
-      ? 0
-      : await cappedCommission('take', {
+    : await cappedCommission('take', {
           siteId: reservation.siteId,
           serviceCode: 'sunbed-rental',
           fee: matchedFee,
@@ -1225,12 +1216,9 @@ export async function processConfirmedRentalBooking(
   )
   const siteVatRate = site.rentalVat ?? site.vat ?? 0
 
-  // Commission via serviceFeeForUnits (fixed per booking line, percentage once on the total) —
-  // same { total, units } as the charge side (createRentalBookingMolliePayment), so collected === invoiced.
-  const uncappedServiceFee = serviceFeeForUnits(matchedFee, {
-    total: totalPayment,
-    units: bookings.length,
-  })
+  // Commission via serviceFeeForPayment (fixed once per checkout, percentage once on the total) —
+  // same total as the charge side (createRentalBookingMolliePayment), so collected === invoiced.
+  const uncappedServiceFee = serviceFeeForPayment(matchedFee, { total: totalPayment })
   // CR-002: read back the capped amount decided at charge time (same `rental:<lowest id>` key).
   const totalServiceFee = await cappedCommission('take', {
     siteId,

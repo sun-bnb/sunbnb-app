@@ -6,7 +6,7 @@ sources:
   - packages/data/prisma/schema.prisma#model-ServiceFee
   - packages/data/prisma/schema.prisma#model-Settings
   - packages/data/src/payment.ts#resolveServiceFee
-  - packages/data/src/payment.ts#serviceFeeForUnits
+  - packages/data/src/payment.ts#serviceFeeForPayment
   - packages/data/src/payment.ts#chargeableServiceFee
   - packages/data/src/payment.ts#loadFeeContext
   - .claude/rules/payments.md
@@ -51,7 +51,7 @@ Each tier is filtered by `serviceCode`. `loadFeeContext(siteId, serviceCode)` is
 
 ## Fee calculation
 
-- **`serviceFeeForUnits(fee, { total, units })` is THE commission rule** — used by every charge-time fee (Mollie `applicationFee`, Stripe `application_fee_amount`, Viva `isvAmount`) and every PLATFORM invoice, so collected === invoiced. Fixed → `feeAmount × units` (per bed / rental line); percentage → `percentage / 100 × total`, once on the gross total.
+- **`serviceFeeForPayment(fee, { total })` is THE commission rule** — used by every charge-time fee (Mollie `applicationFee`, Stripe `application_fee_amount`, Viva `isvAmount`, card at the venue included) and every PLATFORM invoice, so collected === invoiced. Fixed → `feeAmount` ONCE per payment (the €0.49 per-sale plan fee since 2026-11-27; it was × units before); percentage → `percentage / 100 × total`, once on the gross total.
 - `calculateServiceFeeAmount(fee, referenceAmount)` — the single-unit form (fixed → `feeAmount`; percentage → `percentage / 100 × referenceAmount`), used for orders and deposits.
 - **`chargeableServiceFee(fee, partnerAccount, bookingCreatedAt)`** wraps the resolved fee: returns none while the partner's launch promotion covers that booking (track 027). Every charge point must pass the **booking's** `createdAt` so payment-creation and confirmation agree.
 
@@ -84,7 +84,7 @@ The fee is the platform's **commission**, applied identically in every context (
 - **Treating the fee as part of the consumer payment, or as reducing booked revenue.** It's a separate B2B commission billed to the partner: the partner books gross, and the fee reduces their *net payout*. Don't net it into the PARTNER invoice or add it to the consumer total.
 - **Assuming the cascade is union.** It is **first-match-wins per tier**. A site fee fully shadows the account-tier and settings-tier fees for that `serviceCode`.
 - **Reading `percentage` as a fraction.** `10` means 10%; `0.10` would charge 0.1%.
-- **Computing a fixed fee once per payment.** Fixed fees are per unit (bed / rental line) via `serviceFeeForUnits`.
+- **Multiplying a fixed fee by beds or booking lines.** Since 2026-11-27 a fixed fee is once per payment (`serviceFeeForPayment`).
 - **Skipping `chargeableServiceFee`.** A charge point that resolves the fee directly ignores the launch-promotion waiver and diverges from the invoice.
 - **Setting both `feeAmount` and `percentage` on the same row.** Admin app currently allows it (known issue per `apps/admin/CLAUDE.md`). Don't.
 - **Negative `feeAmount` or `percentage > 100`.** Admin app does not bound-check (known issue). Don't.

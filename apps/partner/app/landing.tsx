@@ -1,7 +1,7 @@
 'use client'
 
-import { PRICING_TIERS, PRICING_TIER_ORDER, FEATURED_TIER } from '@repo/data/pricing-tiers'
-import { planCard } from '@/lib/plan-card-lines'
+import { PRICING_TIERS, PUBLISHED_TIER_ORDER, FEATURED_TIER } from '@repo/data/pricing-tiers'
+import { planCard, euros } from '@/lib/plan-card-lines'
 import Image from 'next/image'
 import Link from 'next/link'
 import { useTranslations } from 'next-intl'
@@ -123,19 +123,18 @@ export default function LandingPage({ businessEntity }: { businessEntity: Busine
     body: t(`more.${k}.body`),
   }))
 
-  // Card copy per tier. Every number (price, commission, venues) comes from
+  // Card copy per published plan. Every amount (monthly price, per-sale fee) comes from
   // PRICING_TIERS, the same catalogue the DB is seeded from, so the page can't
-  // advertise a rate the cascade doesn't charge. Only the wording is translated.
+  // advertise a fee the cascade doesn't charge. Only the wording is translated.
   const tp = useTranslations('Landing.plans')
 
   // Interpolated into money.commission.body.
-  const commissionRates = {
-    starter: PRICING_TIERS.STARTER.commissionPercent['sunbed-rental'],
-    pro: PRICING_TIERS.PRO.commissionPercent['sunbed-rental'],
-    business: PRICING_TIERS.BUSINESS.commissionPercent['sunbed-rental'],
+  const planTerms = {
+    price: euros(PRICING_TIERS[FEATURED_TIER].monthlyPrice),
+    fee: euros(PRICING_TIERS[FEATURED_TIER].perSaleFee ?? 0),
   }
 
-  const plans = PRICING_TIER_ORDER.map((tier) => ({
+  const plans = PUBLISHED_TIER_ORDER.map((tier) => ({
     tier,
     name: PRICING_TIERS[tier].name,
     quoteOnly: PRICING_TIERS[tier].quoteOnly,
@@ -220,7 +219,7 @@ export default function LandingPage({ businessEntity }: { businessEntity: Busine
             {(['merchant', 'listed', 'commission', 'cash'] as const).map((k) => (
               <li key={k} className="border-t border-white/15 pt-4">
                 <p className="font-semibold">{t(`money.${k}.title`)}</p>
-<p className="mt-1 text-sm leading-relaxed text-gray-400">{t(`money.${k}.body`, commissionRates)}</p>
+<p className="mt-1 text-sm leading-relaxed text-gray-400">{t(`money.${k}.body`, planTerms)}</p>
               </li>
             ))}
           </ul>
@@ -231,21 +230,14 @@ export default function LandingPage({ businessEntity }: { businessEntity: Busine
       <section className="mx-auto max-w-5xl xl:max-w-6xl px-4 sm:px-6 lg:px-8 py-14 sm:py-20">
         <h2 className="text-2xl sm:text-3xl font-bold tracking-tight">{t('plans.title')}</h2>
         <p className="mt-2 text-gray-600">{t('plans.subtitle')}</p>
-        <div className="mt-10 grid gap-6 md:grid-cols-3 md:gap-4 lg:gap-6 xl:gap-8">
+        <div className="mt-10 grid max-w-4xl gap-6 md:grid-cols-2 md:gap-4 lg:gap-6 xl:gap-8">
           {plans.map((p) => (
             <div
               key={p.tier}
               className={`flex flex-col rounded-xl border bg-white p-6 md:p-5 lg:p-6 xl:p-8 ${p.featured ? 'border-2 border-gray-900' : 'border-gray-200'}`}
             >
-              <div className="flex items-center justify-between">
-                <p className="font-semibold">{p.name}</p>
-                {p.featured && (
-                  <span className="rounded-sm bg-gray-900 px-2 py-0.5 text-[10px] font-semibold uppercase tracking-wider text-white">
-                    {t('plans.mostChosen')}
-                  </span>
-                )}
-              </div>
-              {/* Commission is the headline term of the deal: what a partner pays on every sale. */}
+              <p className="font-semibold">{p.name}</p>
+              {/* The monthly price is the headline; the per-sale fee sits under it. */}
               <p className="mt-5">
                 <span className="text-4xl font-bold tracking-tight">{p.headline}</span>
               </p>

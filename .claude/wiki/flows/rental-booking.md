@@ -50,7 +50,7 @@ Equipment rental (surfboards, paddleboards, kayaks, etc.) — hourly or daily. D
    - Demo: `initiateDemoRentalPayment`
    - Provider and fee mechanics: `[[subsystem:payments]]`
 3. **Verify / webhook** — `apps/user/app/api/rental-bookings/[id]/route.ts` polls `getPaymentStatus`; webhooks route `rental-booking` events via `_lib/payment-events.ts`.
-4. **Invoice** — `processConfirmedRentalBooking(paymentRef)`: idempotent on `paymentRef` (invoices carry it — rentals have no Invoice FK); PARTNER invoice with one `equipment-rental` line per booking (gross), PLATFORM commission via `serviceFeeForUnits` (fixed fee per booking line). Fires `sendRentalConfirmationEmail` (`packages/data/src/rental-emails.ts`) for the first booking.
+4. **Invoice** — `processConfirmedRentalBooking(paymentRef)`: idempotent on `paymentRef` (invoices carry it — rentals have no Invoice FK); PARTNER invoice with one `equipment-rental` line per booking (gross), PLATFORM fee via `serviceFeeForPayment` (a fixed fee once per checkout). Fires `sendRentalConfirmationEmail` (`packages/data/src/rental-emails.ts`) for the first booking.
 
 ## Sequence — Walk-in rental (partner)
 

@@ -77,8 +77,8 @@ export function isStripeTerminalRef(ref: string | null | undefined): ref is stri
 
 /**
  * A card payment taken AT THE VENUE (Viva Cloud Terminal `viva_` or Stripe Tap to Pay
- * `stripe_pi_`). Carries no Sunbnb commission and never counts toward the CR-002 monthly cap
- * (founder answer to M-68, 2026-11-19).
+ * `stripe_pi_`). Carries the same per-sale fee as an online payment since 2026-11-27 (it was
+ * commission-free under CR-002 M-68); kept for reporting and refund routing.
  */
 export function isCardPresentRef(ref: string | null | undefined): ref is string {
   return hasPrefix(ref, REF_PREFIX.vivaTerminal) || isStripeTerminalRef(ref)

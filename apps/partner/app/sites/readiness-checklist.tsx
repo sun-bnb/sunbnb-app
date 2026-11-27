@@ -106,6 +106,18 @@ function computeMissing(site: SiteProps): ReadinessItem[] {
     }
   }
 
+  // No plan (not subscribed): the site can be set up but not go live or take payments.
+  if (site.canTakePayments === false) {
+    all.push({
+      key: 'subscription',
+      labelKey: 'subscribe',
+      met: false,
+      tab: '',
+      path: '/account/subscription',
+      hintKey: 'subscribeHint',
+    })
+  }
+
   return all.filter(item => !item.met)
 }
 

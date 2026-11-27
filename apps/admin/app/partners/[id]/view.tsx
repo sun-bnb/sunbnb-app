@@ -616,8 +616,9 @@ export default function PartnerDetailView({
       <div className="mb-6">
         <h3 className="text-sm font-semibold text-gray-200 mb-1">Plan</h3>
         <p className="text-xs text-gray-500 mb-4">
-          Partners buy Pro and Business themselves through Stripe Checkout and cancel in the
-          billing portal (back to Starter). A plan set here is complimentary: no Stripe billing.
+          Partners buy the plan themselves through Stripe Checkout and cancel in the billing
+          portal (back to Not subscribed, which takes no payments). Custom is set only here. A plan
+          set here is complimentary: no Stripe billing.
           Changing the plan of a partner who pays through Stripe does not change their Stripe
           subscription; the next Stripe update sets the plan back.
         </p>
@@ -660,7 +661,7 @@ export default function PartnerDetailView({
         {leavingAgreement && (
           <p className="mt-2 text-xs text-amber-400">
             This deletes the custom agreement (limits, feature overrides) and every partner-level
-            commission row for this partner.
+            fee row for this partner.
           </p>
         )}
       </div>

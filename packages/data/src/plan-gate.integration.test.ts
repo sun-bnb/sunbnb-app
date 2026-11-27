@@ -88,30 +88,27 @@ describe('hamaca limits per site (no plan limits today; an agreement can set one
 })
 
 describe('site limits', () => {
-  it('Starter cannot create a second site; Pro stops at 3; Business at 10', async () => {
-    const g = await partnerOn('STARTER')
-    expect((await canCreateSite(g)).allowed).toBe(true)
-    await createTestSite(g)
-    expect(await canCreateSite(g)).toMatchObject({ allowed: false, currentCount: 1, maxSites: 1 })
-
-    const t = await partnerOn('PRO')
-    for (let i = 0; i < 2; i++) await createTestSite(t)
-    expect((await canCreateSite(t)).allowed).toBe(true)
-    await createTestSite(t)
-    expect(await canCreateSite(t)).toMatchObject({ allowed: false, currentCount: 3, maxSites: 3 })
-
-    const b = await partnerOn('BUSINESS')
-    expect(await canCreateSite(b)).toMatchObject({ allowed: true, maxSites: 10 })
+  it('no tier limits sites; an agreement can', async () => {
+    for (const tier of ['STARTER', 'PRO', 'BUSINESS'] as const) {
+      const u = await partnerOn(tier)
+      for (let i = 0; i < 4; i++) await createTestSite(u)
+      expect(await canCreateSite(u)).toMatchObject({ allowed: true })
+    }
+    const c = await partnerOn('BUSINESS', { maxSites: 2 })
+    for (let i = 0; i < 2; i++) await createTestSite(c)
+    expect(await canCreateSite(c)).toMatchObject({ allowed: false, currentCount: 2, maxSites: 2 })
   })
 })
 
 describe('server-side charge gating', () => {
-  it('every plan allows every charge kind, on sites and restaurants', async () => {
-    for (const tier of ['STARTER', 'PRO', 'BUSINESS'] as const) {
+  const ALL_KINDS = ['reservation', 'rental', 'order', 'card-present', 'cash', 'pay-on-site', 'go-live'] as const
+
+  it('the plan and Custom allow every charge kind, on sites and restaurants', async () => {
+    for (const tier of ['PRO', 'BUSINESS'] as const) {
       const u = await partnerOn(tier)
       const site = await seatSite(u, 1)
       const r = await createTestRestaurant(u)
-      for (const kind of ['reservation', 'rental', 'order'] as const) {
+      for (const kind of ALL_KINDS) {
         expect((await checkChargeAllowed(kind, { siteId: site })).allowed).toBe(true)
       }
       expect((await checkFoodOrderingAllowed({ siteId: site })).allowed).toBe(true)
@@ -120,18 +117,33 @@ describe('server-side charge gating', () => {
     }
   })
 
-  it('a partner with no subscription is on Starter; an admin feature override wins', async () => {
-    const user = await createTestUser()
-    await createTestPartnerAccount(user.id)
-    const site = await seatSite(user.id, 1)
-    const r = await createTestRestaurant(user.id)
-    expect((await checkChargeAllowed('reservation', { siteId: site })).allowed).toBe(true)
+  it('not subscribed (STARTER, or no subscription row) takes no payment of any kind', async () => {
+    const starter = await partnerOn('STARTER')
+    const none = await createTestUser()
+    await createTestPartnerAccount(none.id)
+    for (const u of [starter, none.id]) {
+      const site = await seatSite(u, 1)
+      const r = await createTestRestaurant(u)
+      for (const kind of ALL_KINDS) {
+        expect(await checkChargeAllowed(kind, { siteId: site })).toMatchObject({ allowed: false, feature: 'ONLINE_PAYMENTS' })
+      }
+      expect((await checkFoodOrderingAllowed({ siteId: site })).allowed).toBe(false)
+      expect((await checkChargeAllowed('tab', { restaurantId: r.id })).allowed).toBe(false)
+    }
+  })
+
+  it('an admin feature override wins over the tier', async () => {
+    const on = await partnerOn('STARTER')
+    await prisma.customSubscription.create({ data: { partnerAccountId: on, featureOverrides: { ONLINE_PAYMENTS: true } } })
+    expect((await checkChargeAllowed('reservation', { siteId: await seatSite(on, 1) })).allowed).toBe(true)
+
+    const off = await partnerOn('PRO')
+    const site = await seatSite(off, 1)
     await prisma.customSubscription.create({
-      data: { partnerAccountId: user.id, featureOverrides: { ONLINE_PAYMENTS: false, FOOD_AND_BEVERAGE: false } },
+      data: { partnerAccountId: off, featureOverrides: { ONLINE_PAYMENTS: false, FOOD_AND_BEVERAGE: false } },
     })
     expect(await checkChargeAllowed('reservation', { siteId: site })).toMatchObject({ allowed: false, feature: 'ONLINE_PAYMENTS' })
     expect(await checkFoodOrderingAllowed({ siteId: site })).toMatchObject({ allowed: false, feature: 'FOOD_AND_BEVERAGE' })
-    expect((await checkChargeAllowed('tab', { siteId: null, restaurantId: r.id })).allowed).toBe(false)
   })
 
   it('an unknown site fails closed', async () => {

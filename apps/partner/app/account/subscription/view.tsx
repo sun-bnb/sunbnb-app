@@ -3,10 +3,8 @@
 import { useState } from 'react'
 import { SubscriptionPlan, Subscription } from '@prisma/client'
 import { useTranslations } from 'next-intl'
-import { PRICING_TIERS, FEATURED_TIER } from '@repo/data/pricing-tiers'
+import { PRICING_TIERS, DEFAULT_TIER } from '@repo/data/pricing-tiers'
 import { planCard } from '@/lib/plan-card-lines'
-import { switchPlan } from './actions'
-import type { PlanFitIssues } from '@repo/data/subscription'
 
 interface SubscriptionWithPlan extends Subscription {
   plan: SubscriptionPlan
@@ -20,16 +18,8 @@ interface SubscriptionData {
   isCustomMaxSites: boolean
 }
 
-const DEFAULT_COLORS = {
-  ring: 'ring-gray-200',
-  badge: 'bg-gray-100 text-gray-700',
-}
-
-const TIER_COLORS: Record<string, typeof DEFAULT_COLORS> = {
-  STARTER: DEFAULT_COLORS,
-  PRO: { ring: 'ring-blue-500 ring-2', badge: 'bg-blue-100 text-blue-700' },
-  BUSINESS: { ring: 'ring-amber-500 ring-2', badge: 'bg-amber-100 text-amber-700' },
-}
+/** Ring on the card of the plan the partner is on. */
+const CURRENT_RING = 'ring-2 ring-gray-900'
 
 export default function SubscriptionView({
   data,
@@ -45,32 +35,14 @@ export default function SubscriptionView({
   const currentTier = subscription?.plan?.tier ?? 'STARTER'
   const [loading, setLoading] = useState<string | null>(null)
   const [checkoutError, setCheckoutError] = useState(false)
-  // A plan set up with us (none today) is changed by us, never from here.
+  // Custom is set up with us and changed by us, never from here.
   const currentIsCustom = !PRICING_TIERS[currentTier]?.selfServe
-  // Moving onto the free plan without a Stripe subscription (a complimentary plan) is a
-  // switch behind a confirm; everything that bills goes through Stripe.
-  const [confirming, setConfirming] = useState<string | null>(null)
-  const [switching, setSwitching] = useState(false)
-  const [switchError, setSwitchError] = useState<{ errors: string[]; issues?: PlanFitIssues } | null>(null)
-  const [switchedTo, setSwitchedTo] = useState<string | null>(null)
-
-  async function handleSwitch(tier: string) {
-    setSwitching(true)
-    setSwitchError(null)
-    try {
-      const res = await switchPlan(tier)
-      if (res.status === 'ok') {
-        setSwitchedTo(tier)
-        setConfirming(null)
-      } else {
-        setSwitchError({ errors: res.errors ?? [t('switchFailed')], issues: res.issues })
-      }
-    } catch {
-      setSwitchError({ errors: [t('switchFailed')] })
-    } finally {
-      setSwitching(false)
-    }
-  }
+  // Not subscribed (the signup tier): can set up sites, cannot take payments.
+  const notSubscribed = currentTier === DEFAULT_TIER
+  // Only the published plans are shown as cards: the plan and Custom.
+  const cards = plans
+    .filter((p) => PRICING_TIERS[p.tier]?.published)
+    .sort((a, b) => Number(PRICING_TIERS[a.tier].quoteOnly) - Number(PRICING_TIERS[b.tier].quoteOnly))
 
   const hasStripeSubscription = !!subscription?.stripeSubscriptionId
 
@@ -129,7 +101,7 @@ export default function SubscriptionView({
         <div className="flex items-center justify-between gap-4">
           <div className="min-w-0">
             <p className="text-xs font-medium text-gray-500 uppercase tracking-wide">{t('currentPlan')}</p>
-            <p className="text-xl font-bold text-gray-900 mt-1">{PRICING_TIERS[currentTier]?.name ?? PRICING_TIERS.STARTER.name}</p>
+            <p className="text-xl font-bold text-gray-900 mt-1">{PRICING_TIERS[currentTier]?.name ?? PRICING_TIERS[DEFAULT_TIER].name}</p>
           </div>
           <div className="text-right shrink-0">
             <p className="text-xs font-medium text-gray-500 uppercase tracking-wide">{t('sitesUsed')}</p>
@@ -151,6 +123,11 @@ export default function SubscriptionView({
         )}
       </div>
 
+      {notSubscribed && (
+        <div className="mb-6 rounded-xl border border-amber-200 bg-amber-50 p-4 text-sm text-amber-700" role="status">
+          {t('notSubscribed')}
+        </div>
+      )}
       {currentIsCustom && (
         <div className="mb-6 rounded-xl border border-blue-200 bg-blue-50 p-4 text-sm text-blue-700" role="status">
           {t('customPlanNote', { plan: PRICING_TIERS[currentTier].name })}
@@ -171,46 +148,19 @@ export default function SubscriptionView({
           {t('checkoutFailed')}
         </div>
       )}
-      {switchedTo && (
-        <div className="mb-6 rounded-xl border border-green-200 bg-green-50 p-4 text-sm text-green-700" role="status">
-          {t('switched', { plan: PRICING_TIERS[switchedTo as keyof typeof PRICING_TIERS].name })}
-        </div>
-      )}
-      {switchError && (
-        <div className="mb-6 rounded-xl border border-red-200 bg-red-50 p-4 text-sm text-red-700" role="alert">
-          {switchError.errors.map((e) => (
-            <p key={e}>{e}</p>
-          ))}
-          {switchError.issues && (
-            <ul className="mt-2 list-disc space-y-0.5 pl-5">
-              {switchError.issues.sites && (
-                <li>{t('overSites', { current: switchError.issues.sites.current, limit: switchError.issues.sites.limit })}</li>
-              )}
-              {switchError.issues.hamacas.map((h) => (
-                <li key={h.siteId}>{t('overHamacas', { site: h.siteName, current: h.current, limit: h.limit })}</li>
-              ))}
-            </ul>
-          )}
-        </div>
-      )}
-
-      {/* Plan cards */}
-      <div className="grid grid-cols-1 md:grid-cols-3 gap-4 lg:gap-6">
-        {plans.map((plan) => {
+      {/* Plan cards: the plan, then Custom */}
+      <div className="grid grid-cols-1 md:grid-cols-2 gap-4 lg:gap-6 max-w-4xl">
+        {cards.map((plan) => {
           const isCurrent = plan.tier === currentTier
-          const colors = TIER_COLORS[plan.tier] ?? DEFAULT_COLORS
           const spec = PRICING_TIERS[plan.tier]
           const card = planCard(plan.tier, tp)
           return (
             <div
               key={plan.id}
-              className={`relative bg-white rounded-xl border p-5 flex flex-col ring-1 ${isCurrent ? colors.ring : 'ring-gray-200'}`}
+              className={`relative bg-white rounded-xl border p-5 flex flex-col ring-1 ${isCurrent ? CURRENT_RING : 'ring-gray-200'}`}
             >
-              {/* Badge */}
               <div className="flex items-center justify-between mb-3">
-                <span className={`text-xs font-bold uppercase tracking-wider px-2 py-0.5 rounded-full ${colors.badge}`}>
-                  {plan.tier === FEATURED_TIER ? tp('mostChosen') : spec.quoteOnly ? t('badgeCustom') : spec.monthlyPrice === 0 ? t('badgeFree') : t('badgeScale')}
-                </span>
+                <h3 className="text-base font-bold text-gray-900">{spec.name}</h3>
                 {isCurrent && (
                   <span className="text-xs font-bold uppercase tracking-wider px-2 py-0.5 rounded-full bg-green-100 text-green-700">
                     {t('current')}
@@ -218,14 +168,13 @@ export default function SubscriptionView({
                 )}
               </div>
 
-              {/* Plan name, commission (the headline term) and monthly price */}
-              <h3 className="text-base font-bold text-gray-900">{spec.name}</h3>
-              <div className="mt-2">
+              {/* Monthly price (the headline) and the per-sale fee */}
+              <div>
                 <span className="text-2xl font-bold text-gray-900">{card.headline}</span>
-                <span className="block text-xs text-gray-500 mt-0.5">{card.headlineNote}</span>
+                <span className="ml-1 text-sm text-gray-500">{card.headlineNote}</span>
               </div>
               {card.price && (
-                <p className="mt-3 border-t border-gray-100 pt-3">
+                <p className="mt-1">
                   <span className="text-lg font-semibold text-gray-900">{card.price}</span>
                   <span className="ml-1 text-sm text-gray-500">{card.priceNote}</span>
                 </p>
@@ -243,9 +192,9 @@ export default function SubscriptionView({
               </ul>
               <div className="mb-6" />
 
-              {/* CTA. A paid plan: Stripe Checkout, or the billing portal for a partner already
-                  paying (change plan / cancel there; cancel returns it to Starter via the webhook).
-                  The free plan without a Stripe subscription: a switch behind a confirm. */}
+              {/* CTA. The plan: Stripe Checkout, or the billing portal for a partner already
+                  paying (cancel there returns it to not subscribed via the webhook). Custom:
+                  a contact link. */}
               {isCurrent ? (
                 <div className="text-center py-2 text-sm font-medium text-gray-400 bg-gray-50 rounded-lg">
                   {t('currentButton')}
@@ -264,9 +213,9 @@ export default function SubscriptionView({
                   disabled={loading !== null}
                   className="block w-full py-2.5 sm:py-2 text-center text-sm font-medium rounded-lg border border-gray-300 text-gray-700 hover:bg-gray-50 disabled:opacity-40 transition-colors"
                 >
-                  {loading === 'portal' ? t('opening') : spec.monthlyPrice > 0 ? t('changeInBilling') : t('cancelInBilling')}
+                  {loading === 'portal' ? t('opening') : t('changeInBilling')}
                 </button>
-              ) : spec.monthlyPrice > 0 ? (
+              ) : (
                 <>
                   <button
                     type="button"
@@ -278,41 +227,6 @@ export default function SubscriptionView({
                   </button>
                   {!plan.stripePriceId && <p className="mt-2 text-center text-xs text-gray-500">{t('notAvailable')}</p>}
                 </>
-              ) : confirming === plan.tier ? (
-                <div className="rounded-lg border border-gray-200 bg-gray-50 p-3">
-                  <p className="text-xs text-gray-600">
-                    {t('confirmStarter', { plan: spec.name, pct: spec.commissionPercent['sunbed-rental'] })}
-                  </p>
-                  <div className="mt-3 flex gap-2">
-                    <button
-                      type="button"
-                      onClick={() => handleSwitch(plan.tier)}
-                      disabled={switching}
-                      className="flex-1 py-2.5 sm:py-2 text-sm font-medium rounded-lg bg-accent text-white hover:bg-accent-hover disabled:opacity-40 transition-colors"
-                    >
-                      {switching ? t('switching') : t('confirmSwitch', { plan: spec.name })}
-                    </button>
-                    <button
-                      type="button"
-                      onClick={() => setConfirming(null)}
-                      disabled={switching}
-                      className="py-2.5 sm:py-2 px-3 text-sm font-medium rounded-lg border border-gray-300 text-gray-700 hover:bg-white disabled:opacity-40 transition-colors"
-                    >
-                      {t('cancel')}
-                    </button>
-                  </div>
-                </div>
-              ) : (
-                <button
-                  type="button"
-                  onClick={() => {
-                    setConfirming(plan.tier)
-                    setSwitchError(null)
-                  }}
-                  className="block w-full py-2.5 sm:py-2 text-center text-sm font-medium rounded-lg border border-gray-300 text-gray-700 hover:bg-gray-50 transition-colors"
-                >
-                  {t('switchTo', { plan: spec.name })}
-                </button>
               )}
             </div>
           )

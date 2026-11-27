@@ -109,10 +109,25 @@ describe('createSite', () => {
     expect(vi.mocked(prisma.site.create).mock.calls[0]![0].data.type).toBe('paid')
   })
 
-  it('creates a Gratis partner site UNPAID even when the default/paid type is requested', async () => {
+  it('a partner who has not subscribed sets up a PAID site (setup as on the plan)', async () => {
     authenticateUser()
     mockGetEffective.mockResolvedValue({
-      tier: 'STARTER', name: 'Gratis', monthlyPrice: 0, maxSites: 1, isCustom: false,
+      tier: 'STARTER', name: 'Not subscribed', monthlyPrice: 0, maxSites: 999, isCustom: false,
+      features: { OFF_PLATFORM_BILLING: false, ONLINE_PAYMENTS: false, FOOD_AND_BEVERAGE: false },
+    } as any)
+    vi.mocked(prisma.site.create).mockResolvedValue({ id: 'new-site' } as any)
+    vi.mocked(prisma.$executeRaw).mockResolvedValue(1 as any)
+
+    const res = await createSite({ ...baseInput, type: '' })
+
+    expect(res.status).toBe('ok')
+    expect(vi.mocked(prisma.site.create).mock.calls[0]![0].data.type).toBe('paid')
+  })
+
+  it('an agreement without online payments creates the site UNPAID even when paid is requested', async () => {
+    authenticateUser()
+    mockGetEffective.mockResolvedValue({
+      tier: 'BUSINESS', name: 'Custom', monthlyPrice: 0, maxSites: 999, isCustom: true,
       features: { OFF_PLATFORM_BILLING: true, ONLINE_PAYMENTS: false, FOOD_AND_BEVERAGE: false },
     } as any)
     vi.mocked(prisma.site.create).mockResolvedValue({ id: 'new-site' } as any)
@@ -127,18 +142,18 @@ describe('createSite', () => {
   it('rejects type:unpaid when OFF_PLATFORM_BILLING feature is false', async () => {
     authenticateUser()
     mockGetEffective.mockResolvedValue({
-      tier: 'STARTER',
-      name: 'Starter',
+      tier: 'BUSINESS',
+      name: 'Custom',
       monthlyPrice: 0,
-      maxSites: 1,
-      isCustom: false,
+      maxSites: 999,
+      isCustom: true,
       features: { OFF_PLATFORM_BILLING: false },
     } as any)
 
     const res = await createSite({ ...baseInput, type: 'unpaid', price: '' })
 
     expect(res.status).toBe('error')
-    expect(res.errors?.[0]).toContain('requires a Pro/Business plan')
+    expect(res.errors?.[0]).toContain('not included in your plan')
     expect(vi.mocked(prisma.site.create)).not.toHaveBeenCalled()
   })
 

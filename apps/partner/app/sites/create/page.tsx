@@ -1,5 +1,5 @@
 import { auth } from '@/app/auth'
-import { canCreateSite } from '@repo/data/subscription'
+import { canCreateSite, setupFeatures } from '@repo/data/subscription'
 import { getPartnerFeeContext, resolveServiceFee } from '@repo/data/payment'
 import CreateSiteWizard from './create-site-wizard'
 
@@ -62,7 +62,7 @@ export default async function CreateSitePage() {
         serviceFee={feeData}
         baseServiceFee={baseFeeData}
         allowed={siteLimit.allowed}
-        features={ctx.features ?? null}
+        features={ctx.features ? setupFeatures({ tier, features: ctx.features }) : null}
       />
       </div>
     </div>

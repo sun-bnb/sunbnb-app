@@ -77,7 +77,7 @@ describe('predicates', () => {
   })
 })
 
-describe('isCardPresentRef (CR-002 M-68: no commission on card at the venue)', () => {
+describe('isCardPresentRef (card at the venue: Viva terminal, Tap to Pay)', () => {
   it('is true for the Viva terminal and Tap to Pay, false for every online rail and non-refs', () => {
     expect(isCardPresentRef('viva_abc')).toBe(true)
     expect(isCardPresentRef('stripe_pi_abc')).toBe(true)

@@ -493,7 +493,9 @@
     "connectPayments": "Payment setup",
     "paymentHintConnect": "Connect your {provider} account to accept payments",
     "paymentHintComplete": "Complete {provider} onboarding to accept payments",
-    "paymentHintWait": "{provider} is reviewing your account"
+    "paymentHintWait": "{provider} is reviewing your account",
+    "subscribe": "Subscribe",
+    "subscribeHint": "Subscribe to make the site visible and take bookings and payments."
   },
   "SiteGeneral": {
     "saving": "Saving…",
@@ -554,7 +556,7 @@
     "taxRate": "Tax rate (%)",
     "taxRateHelper": "Applied to all sales",
     "customerPays": "Customer pays",
-    "serviceFee": "Sunbnb commission",
+    "serviceFee": "Sunbnb fee",
     "customRate": "special rate",
     "youReceive": "You receive",
     "inclVat": "incl. VAT {rate}%",
@@ -601,7 +603,9 @@
     "deleting": "Deleting…",
     "changePaymentProvider": "Change in Account → Payments",
     "tapToPayNote": "Card payments at the lounger use Tap to Pay in the Sunbnb Floor app.",
-    "notInPlan": "Not included in your plan"
+    "notInPlan": "Not included in your plan",
+    "subscribeToGoLive": "Subscribe to make this site visible and take bookings.",
+    "seeSubscription": "See plans"
   },
   "SiteContent": {
     "coverPhoto": "Cover photo",
@@ -1681,48 +1685,46 @@
     },
     "money": {
       "title": "How the money works",
-      "body": "You connect your own Mollie account and guests pay you. Sunbnb takes a commission only on what is bought through Sunbnb.",
+      "body": "You connect your own payment account and guests pay you. Sunbnb takes a fee only on what is sold through Sunbnb.",
       "merchant": {
         "title": "You are the merchant",
         "body": "Mollie, a licensed European payment provider, pays out to your account on its own schedule. Sunbnb never holds your money."
       },
       "listed": {
         "title": "Guests pay your price",
-        "body": "Nothing is added on top for the guest, ever. The commission is deducted from the sale, and Sunbnb invoices it to you separately."
+        "body": "Nothing is added on top for the guest, ever. The fee is deducted from the sale, and Sunbnb invoices it to you separately."
       },
       "commission": {
-        "title": "Commission by plan",
-        "body": "{starter}%, {pro}% or {business}% depending on your plan, on sunbed bookings, food and drink, and rentals sold through Sunbnb."
+        "title": "One fee per sale",
+        "body": "{price} a month, plus {fee} for each sale through Sunbnb: a booking, an order, a tab or a rental, however many sunbeds it covers. The same online and on card at the venue."
       },
       "cash": {
-        "title": "No commission on cash",
+        "title": "Nothing on cash",
         "body": "Cash sales your staff record on the beach are yours in full."
       }
     },
     "plans": {
-      "title": "Plans",
-      "mostChosen": "Most chosen",
+      "title": "Pricing",
       "cta": "Get started",
-      "subtitle": "The commission is what you pay on each sale. A monthly plan lowers it and adds venues.",
-      "commissionLabel": "commission on each purchase through Sunbnb",
-      "free": "Free",
-      "freeNote": "no monthly fee",
+      "subtitle": "One plan with everything in it. A small fee per sale, nothing on cash.",
       "perMonth": "/ month",
-      "oneVenue": "1 venue",
+      "perSale": "per sale",
       "upToVenues": "Up to {count} venues",
-      "starterAll": "Sunbed bookings, orders and rentals",
-      "everythingIn": "Everything in {plan}",
-      "offPlatform": "Off-platform billing",
+      "unlimited": "Unlimited venues",
+      "hamacas": "Up to {count} sunbeds per venue",
+      "payments": "Online, QR and card payments at the venue",
+      "sales": "Sunbed bookings, food and drink, and rentals",
+      "offPlatform": "Pay-on-site venues",
       "branded": "Branded booking page",
+      "everythingIn": "Everything in {plan}",
+      "customTerms": "Price and terms agreed with you",
       "supportCommunity": "Community support",
       "supportPriority": "Priority support",
       "supportDedicated": "Dedicated support",
-      "unlimited": "Unlimited venues",
-      "hamacas": "Up to {count} sunbeds per venue",
-      "quoteHeadline": "Custom",
-      "quoteNote": "Pricing agreed with you, case by case",
-      "quote": "Request a quote",
-      "quoteSubject": "Business plan quote request"
+      "quoteHeadline": "On request",
+      "quoteNote": "For groups and larger venues",
+      "quote": "Contact us",
+      "quoteSubject": "Custom plan"
     },
     "start": {
       "title": "Getting started",
@@ -2189,16 +2191,15 @@
     }
   },
   "PlanFees": {
-    "commission": "Sunbnb commission: {pct}% on sunbed and rental bookings paid online",
-    "commissionCapped": "Sunbnb commission: {pct}% on sunbed and rental bookings paid online, capped at €{cap} per site per month",
-    "commissionAgreed": "Sunbnb commission: as agreed for your plan",
-    "foodAndDrink": "Food and drink: {pct}% commission",
-    "processing": "Card processing: billed at the payment provider's cost, as its own line, separate from the Sunbnb commission",
+    "perSale": "Sunbnb fee: {fee} per sale, online, by QR or by card at the venue",
+    "feeAgreed": "Sunbnb fee: as agreed for your plan",
+    "cashFree": "Cash: no fee",
+    "subscribeFirst": "Subscribe to {plan} ({price} / month) to take bookings and payments.",
+    "processing": "Card processing: billed at the payment provider's cost, as its own line, separate from the Sunbnb fee",
     "noGuestFee": "Guests pay your listed price. Nothing is added for them.",
-    "gratisUpgrade": "On your plan guests pay on site only. Upgrade to {plan} to take card payments online and food and drink orders.",
     "seePlans": "See plans",
     "notInPlan": "Not included in your plan",
-    "commissionTitle": "Sunbnb commission"
+    "commissionTitle": "Sunbnb fee"
   },
   "Subscription": {
     "title": "Subscription",
@@ -2211,28 +2212,16 @@
     "currentButton": "Current plan",
     "manageBilling": "Manage billing",
     "opening": "Opening…",
-    "infoTitle": "How plans are billed",
-    "infoBody": "Pro and Business are billed monthly by card through Stripe, and you can change or cancel at any time. The Sunbnb commission is taken on each purchase through Sunbnb; card processing is its own line at the provider's cost. Guests never pay a fee.",
+    "infoTitle": "How the plan is billed",
+    "infoBody": "The plan is billed monthly by card through Stripe, and you can cancel at any time. The Sunbnb fee is taken on each sale through Sunbnb; card processing is its own line at the provider's cost. Guests never pay a fee.",
     "customPlanNote": "Your {plan} plan is set up with us. Contact us at partners@sunbnb.app to change it.",
-    "switchTo": "Switch to {plan}",
-    "confirmSwitch": "Switch to {plan}",
-    "cancel": "Cancel",
-    "switching": "Switching…",
-    "switched": "You are now on {plan}.",
-    "switchFailed": "Could not change your plan. Try again.",
-    "overSites": "You have {current} sites; this plan allows {limit}.",
-    "overHamacas": "{site} has {current} sunbeds; this plan allows {limit} per site.",
-    "badgeFree": "Free",
-    "badgeScale": "Scale",
-    "badgeCustom": "Custom",
     "subscribe": "Subscribe to {plan}, €{price} / month",
     "redirecting": "Redirecting…",
     "notAvailable": "Not available to buy yet. Contact partners@sunbnb.app.",
-    "changeInBilling": "Change plan in billing",
-    "cancelInBilling": "Cancel in billing",
-    "confirmStarter": "On {plan} there is no monthly fee and Sunbnb takes {pct}% of each purchase through Sunbnb. You can have 1 venue.",
+    "changeInBilling": "Manage in billing",
     "checkoutSuccess": "Thank you. Your plan is active as soon as Stripe confirms the payment, usually within a minute.",
     "checkoutCanceled": "Checkout was cancelled. Your plan has not changed.",
-    "checkoutFailed": "Could not open the checkout. Try again, or contact partners@sunbnb.app."
+    "checkoutFailed": "Could not open the checkout. Try again, or contact partners@sunbnb.app.",
+    "notSubscribed": "You are not subscribed yet. You can set up your venues, but guests can't book or pay, and you can't take payments, until you subscribe."
   }
 }

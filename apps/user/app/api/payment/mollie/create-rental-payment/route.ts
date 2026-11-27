@@ -16,7 +16,7 @@ import { checkChargeAllowed } from '@repo/data/plan-gate'
 import {
   loadFeeContext,
   chargeableServiceFee, resolveServiceFee,
-  serviceFeeForUnits,
+  serviceFeeForPayment,
   cappedCommission,
   rentalCapSourceKey,
   round,
@@ -156,14 +156,14 @@ export async function POST(request: NextRequest) {
     partnerAccount,
     bookings[0]!.createdAt
   )
-  // Commission rule: serviceFeeForUnits (fixed per booking line, percentage once on the total) — same {total, units} as the PLATFORM invoice.
+  // Commission rule: serviceFeeForPayment (fixed once per payment, percentage once on the total) — same total as the PLATFORM invoice.
   // CR-002: capped per site per month, decided once here, read back by processConfirmedRentalBooking.
   const applicationFeeAmount = await cappedCommission('reserve', {
     siteId,
     serviceCode: 'equipment-rental',
     fee: matchedFee,
     partnerAccount,
-    uncapped: serviceFeeForUnits(matchedFee, { total: paymentAmount, units: bookings.length }),
+    uncapped: serviceFeeForPayment(matchedFee, { total: paymentAmount }),
     sourceKey: rentalCapSourceKey(bookings.map((b) => b.id)),
   })
 

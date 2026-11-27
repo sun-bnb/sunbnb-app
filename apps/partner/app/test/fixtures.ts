@@ -59,6 +59,26 @@ export async function createTestPartnerAccount(
 }
 
 /**
+ * Put a venue owner on the plan (tier PRO). Since 2026-11-27 an owner without a plan is
+ * "not subscribed": it cannot take payments or make a site visible. Creates the
+ * PartnerAccount when the suite did not; idempotent.
+ */
+export async function ensureOwnerOnPlan(userId: string) {
+  const account =
+    (await prisma.partnerAccount.findUnique({ where: { userId } })) ?? (await createTestPartnerAccount(userId))
+  const plan = await prisma.subscriptionPlan.upsert({
+    where: { tier: 'PRO' },
+    update: {},
+    create: { tier: 'PRO', name: 'Sunbnb', monthlyPrice: 29, maxSites: 999 },
+  })
+  await prisma.subscription.upsert({
+    where: { partnerAccountId: account.userId },
+    update: { planId: plan.id, status: 'ACTIVE' },
+    create: { partnerAccountId: account.userId, planId: plan.id, status: 'ACTIVE' },
+  })
+}
+
+/**
  * Creates a SubscriptionPlan + Subscription for the given partner account.
  * Grants the entitlements that come with the chosen tier (e.g. PRO/BUSINESS
  * both enable OFF_PLATFORM_BILLING).

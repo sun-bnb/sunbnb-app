@@ -95,7 +95,9 @@ async function walkIn(n: number) {
 }
 
 describe('collect.start card-present (Viva)', () => {
-  it('writes a viva_ ref + processing, and sends an ISV fee of 0 (no Sunbnb commission on card at the venue, CR-002 M-68)', async () => {
+  it('writes a viva_ ref + processing, and sends the per-sale fee as the ISV amount', async () => {
+    const settings = await createTestSettings()
+    await createTestServiceFee(settings.id, { siteId: site.id, serviceCode: 'sunbed-rental', chargeType: 'fixed', feeAmount: 0.49, percentage: null })
     const { reservation, amount } = await walkIn(1)
     const result = await applyTransition(reservation.id, 'collect.start', {
       collect: { method: 'card', terminalId: terminal.terminalId },
@@ -122,23 +124,21 @@ describe('collect.start card-present (Viva)', () => {
     expect(req.terminalId).toBe(terminal.terminalId)
     expect(req.cashRegisterId).toBe(terminal.cashRegisterId)
     expect(req.isvDetails.terminalMerchantId).toBe('merchant_1')
-    expect(req.isvDetails.amount).toBe(0) // card at the venue: no commission, whatever the cascade says
-    // Nothing reserved against the CR-002 monthly cap.
-    expect(await prisma.commissionCapEntry.count({ where: { siteId: site.id } })).toBe(0)
+    expect(req.isvDetails.amount).toBe(49) // the per-sale fee, same as online (2026-11-27)
   })
 
-  it('even a 150% site fee takes no commission on the terminal: the sale goes out with ISV fee 0', async () => {
+  it('a fee at or above the sale amount is refused by the ISV guard and the walk-in stays cash', async () => {
     const settings = await createTestSettings()
-    await createTestServiceFee(settings.id, { siteId: site.id, chargeType: 'percentage', percentage: 150 })
+    await createTestServiceFee(settings.id, { siteId: site.id, serviceCode: 'sunbed-rental', chargeType: 'percentage', percentage: 150 })
 
     const { reservation } = await walkIn(1)
     const result = await applyTransition(reservation.id, 'collect.start', {
       collect: { method: 'card', terminalId: terminal.terminalId },
     })
-    expect(result.outcome).toBe('applied')
-    const req = createSaleSpy.mock.calls[0]![0] as { isvDetails: { amount: number } }
-    expect(req.isvDetails.amount).toBe(0)
-    expect(await prisma.commissionCapEntry.count({ where: { siteId: site.id } })).toBe(0)
+    expect(result.outcome).toBe('effect-failed')
+    const after = await prisma.reservation.findUniqueOrThrow({ where: { id: reservation.id } })
+    expect(after.status).toBe('paid-in-cash')
+    expect(after.paymentRef).toBeNull()
   })
 
   it('a site already at its monthly cap can still take a card at the venue (the cap refusal is gone)', async () => {

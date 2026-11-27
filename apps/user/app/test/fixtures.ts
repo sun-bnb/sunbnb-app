@@ -170,10 +170,9 @@ export async function createTestPartnerAccount(
 }
 
 /**
- * Put a venue owner on the Pro plan. Every plan takes online payments and food and
- * drink orders today, so this mostly pins the owner's commission rate; it also keeps
- * suites independent of the default plan. Creates the PartnerAccount when the suite
- * did not.
+ * Put a venue owner on the plan (tier PRO). Since 2026-11-27 an owner without one is
+ * "not subscribed" and its venues take no bookings or payments, so every suite that books
+ * needs this. Creates the PartnerAccount when the suite did not; idempotent.
  */
 export async function putOwnerOnPro(userId: string) {
   const account =
@@ -183,7 +182,11 @@ export async function putOwnerOnPro(userId: string) {
     update: {},
     create: { tier: 'PRO', name: 'Pro', monthlyPrice: 29, maxSites: 3 },
   })
-  await prisma.subscription.create({ data: { partnerAccountId: account.userId, planId: plan.id, status: 'ACTIVE' } })
+  await prisma.subscription.upsert({
+    where: { partnerAccountId: account.userId },
+    update: { planId: plan.id, status: 'ACTIVE' },
+    create: { partnerAccountId: account.userId, planId: plan.id, status: 'ACTIVE' },
+  })
 }
 
 export async function createTestRestaurant(

@@ -23,7 +23,7 @@ import {
   calculateTabTotal,
   chargeableServiceFee,
   resolveServiceFee,
-  serviceFeeForUnits,
+  serviceFeeForPayment,
   cappedCommission,
   rentalCapSourceKey,
   round,
@@ -133,10 +133,9 @@ function commissionFor(
   serviceCode: string,
   amount: number,
   bookingCreatedAt: Date,
-  units = 1,
 ): number {
-  // Commission rule: serviceFeeForUnits (fixed per unit, percentage once on the total).
-  return serviceFeeForUnits(matchedFeeFor(ctx, serviceCode, bookingCreatedAt), { total: amount, units })
+  // Commission rule: serviceFeeForPayment (fixed once per payment, percentage once on the total).
+  return serviceFeeForPayment(matchedFeeFor(ctx, serviceCode, bookingCreatedAt), { total: amount })
 }
 
 /**
@@ -150,7 +149,6 @@ async function cappedCommissionFor(
   serviceCode: 'sunbed-rental' | 'equipment-rental',
   amount: number,
   bookingCreatedAt: Date,
-  units: number,
   sourceKey: string,
 ): Promise<number> {
   const fee = matchedFeeFor(ctx, serviceCode, bookingCreatedAt)
@@ -159,7 +157,7 @@ async function cappedCommissionFor(
     serviceCode,
     fee,
     partnerAccount: ctx.partnerAccount as Parameters<typeof cappedCommission>[1]['partnerAccount'],
-    uncapped: serviceFeeForUnits(fee, { total: amount, units }),
+    uncapped: serviceFeeForPayment(fee, { total: amount }),
     sourceKey,
   })
 }
@@ -224,7 +222,7 @@ export async function resolveCheckoutIntent(input: CheckoutInput): Promise<Resol
           serviceCode: 'sunbed-rental',
           applicationFee: await cappedCommissionFor(
             feeCtxFromSite(ctx), reservation.siteId, 'sunbed-rental', amount, reservation.createdAt,
-            reservation._count.items, capSourceKey('reservation', reservation.id),
+            capSourceKey('reservation', reservation.id),
           ),
           description: `Reservation ${reservation.id}`,
           meta: withExtra(
@@ -268,7 +266,7 @@ export async function resolveCheckoutIntent(input: CheckoutInput): Promise<Resol
           serviceCode: 'equipment-rental',
           applicationFee: await cappedCommissionFor(
             feeCtxFromSite(ctx), first.siteId, 'equipment-rental', amount, first.createdAt,
-            bookings.length, rentalCapSourceKey(bookings.map((b) => b.id)),
+            rentalCapSourceKey(bookings.map((b) => b.id)),
           ),
           description: `Equipment rental ${first.id}`,
           meta: withExtra(

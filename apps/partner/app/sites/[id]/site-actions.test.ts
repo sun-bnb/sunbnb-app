@@ -419,6 +419,20 @@ describe('setSiteStatus', () => {
     const res = await setSiteStatus(SITE_ID, 'active')
     expect(res.status).toBe('ok')
   })
+
+  it('going live needs a plan; hiding a site never does', async () => {
+    const { checkChargeAllowed } = await import('@repo/data/plan-gate')
+    vi.mocked(checkChargeAllowed).mockResolvedValue({ allowed: false, feature: 'ONLINE_PAYMENTS', message: 'x' } as any)
+    authorizeOwner()
+    vi.mocked(prisma.site.update).mockResolvedValue({} as any)
+    const live = await setSiteStatus(SITE_ID, 'active')
+    expect(live).toMatchObject({ status: 'error', errors: [expect.stringMatching(/Subscribe/)] })
+    expect(vi.mocked(checkChargeAllowed)).toHaveBeenCalledWith('go-live', { siteId: SITE_ID })
+    expect(vi.mocked(prisma.site.update)).not.toHaveBeenCalled()
+    authorizeOwner()
+    expect((await setSiteStatus(SITE_ID, 'hidden')).status).toBe('ok')
+    vi.mocked(checkChargeAllowed).mockResolvedValue({ allowed: true } as any)
+  })
 })
 
 // ─── setPartialGroupBooking ─────────────────────────────────────────────────
@@ -608,18 +622,18 @@ describe('saveGeneral — off-platform billing entitlement', () => {
   it('rejects type:unpaid when OFF_PLATFORM_BILLING feature is false', async () => {
     authorizeOwner()
     mockGetEffective.mockResolvedValue({
-      tier: 'STARTER',
-      name: 'Starter',
+      tier: 'BUSINESS',
+      name: 'Custom',
       monthlyPrice: 0,
-      maxSites: 1,
-      isCustom: false,
+      maxSites: 999,
+      isCustom: true,
       features: { OFF_PLATFORM_BILLING: false },
     } as any)
 
     const res = await saveGeneral(baseInput)
 
     expect(res.status).toBe('error')
-    expect(res.errors?.[0]).toContain('requires a Pro/Business plan')
+    expect(res.errors?.[0]).toContain('not included in your plan')
     expect(vi.mocked(prisma.site.update)).not.toHaveBeenCalled()
   })
 
@@ -667,7 +681,7 @@ describe('saveGeneral — off-platform billing entitlement', () => {
     const res = await saveGeneral({ ...baseInput, type: 'paid', price: '20', vat: '21' })
 
     expect(res.status).toBe('error')
-    expect(res.errors?.[0]).toMatch(/upgrade/i)
+    expect(res.errors?.[0]).toMatch(/not included in your plan/i)
     expect(vi.mocked(prisma.site.update)).not.toHaveBeenCalled()
   })
 
@@ -711,11 +725,11 @@ describe('submitForm — off-platform billing entitlement', () => {
   it('rejects type:unpaid when OFF_PLATFORM_BILLING feature is false', async () => {
     mockAuth.mockResolvedValue({ user: { id: OWNER_ID } } as any)
     mockGetEffective.mockResolvedValue({
-      tier: 'STARTER',
-      name: 'Starter',
+      tier: 'BUSINESS',
+      name: 'Custom',
       monthlyPrice: 0,
-      maxSites: 1,
-      isCustom: false,
+      maxSites: 999,
+      isCustom: true,
       features: { OFF_PLATFORM_BILLING: false },
     } as any)
 
@@ -728,7 +742,7 @@ describe('submitForm — off-platform billing entitlement', () => {
     const res = await submitForm({ status: '' }, formData)
 
     expect(res.status).toBe('error')
-    expect(res.errors?.[0]).toContain('requires a Pro/Business plan')
+    expect(res.errors?.[0]).toContain('not included in your plan')
     expect(vi.mocked(prisma.site.create)).not.toHaveBeenCalled()
   })
 

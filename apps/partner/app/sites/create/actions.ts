@@ -47,20 +47,16 @@ export async function createSite(
 
   // Entitlement check: off-platform billing (type:'unpaid') requires the feature
   if (input.type === 'unpaid') {
-    const effective = await getEffectiveSubscriptionForUser(session.user.id!)
-    if (!effective.features.OFF_PLATFORM_BILLING) {
-      return {
-        status: 'error',
-        errors: ['Off-platform billing requires a Pro/Business plan or an admin override'],
-      }
-    }
+    const gate = await planGateError(session.user.id!, ['OFF_PLATFORM_BILLING'])
+    if (gate) return { status: 'error', errors: [gate] }
   }
 
   const price = Number(input.price)
   const vat = Number(input.vat)
 
-  // The default site type is "paid" (online payments). A partner whose plan or agreement lacks
-  // ONLINE_PAYMENTS (no plan today; CR-002 had one) gets an unpaid, pay-on-site venue instead.
+  // The default site type is "paid" (online payments). A partner whose agreement switches
+  // ONLINE_PAYMENTS off gets an unpaid, pay-on-site venue instead (setup gate: a partner who
+  // has not subscribed yet sets up as on the plan).
   let siteType = input.type || 'paid'
   if (siteType === 'paid') {
     const gate = await planGateError(session.user.id!, ['ONLINE_PAYMENTS'])

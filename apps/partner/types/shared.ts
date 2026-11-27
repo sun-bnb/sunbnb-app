@@ -78,6 +78,8 @@ export interface SiteProps {
   /** Guests may book part of a sunbed unit (a SunbedGroup), not just the whole unit. */
   partialGroupBookingEnabled?: boolean
   /** Readiness of the site's EFFECTIVE payment provider (server-computed, token-free). */
+  /** The owner can take payments / go live (has a plan); false = not subscribed. */
+  canTakePayments?: boolean
   paymentReadiness?: ProviderReadiness
   /** How staff can take a card in person for the effective provider + the partner's country. */
   cardPresent?: CardPresentKind

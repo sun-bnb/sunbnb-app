@@ -9,6 +9,7 @@ import {
   createTestPairedUnit,
   createTestRentalItem,
   createTestReservation,
+  ensureOwnerOnPlan,
 } from '@/app/test/fixtures'
 
 // ---------------------------------------------------------------------------
@@ -649,6 +650,7 @@ describe('createWalkInRental', () => {
   it('creates booking in DB with correct pricing (pricePerDay x quantity) and paymentAmount', async () => {
     const user = await createTestUser()
     const site = await createTestSite(user.id)
+    await ensureOwnerOnPlan(user.id)
     const rentalItem = await createTestRentalItem(site.id, { pricePerDay: 20, totalQuantity: 5 })
     mockUserId = user.id
 
@@ -679,6 +681,7 @@ describe('createWalkInRental', () => {
   it('rejects when quantity exceeds availability (real aggregate query)', async () => {
     const user = await createTestUser()
     const site = await createTestSite(user.id)
+    await ensureOwnerOnPlan(user.id)
     const rentalItem = await createTestRentalItem(site.id, { pricePerDay: 10, totalQuantity: 3 })
     mockUserId = user.id
 
@@ -788,6 +791,7 @@ describe('createWalkInRental — cash TillEntry ledger (track 013 P3b)', () => {
     // A TillEntry here would double-count — the Mollie collect is the actual payment.
     const user = await createTestUser()
     const site = await createTestSite(user.id)
+    await ensureOwnerOnPlan(user.id)
     const rentalItem = await createTestRentalItem(site.id, { pricePerDay: 15, totalQuantity: 5 })
     mockUserId = user.id
 
@@ -2975,6 +2979,7 @@ describe('settleReservation', () => {
   it('writes a non-voided TillEntry for a walked-in cash walk-in', async () => {
     const user = await createTestUser()
     const site = await createTestSite(user.id)
+    await ensureOwnerOnPlan(user.id)
     const item = await createTestInventoryItem(user.id, site.id)
     mockUserId = user.id
 
@@ -2999,6 +3004,7 @@ describe('settleReservation', () => {
   it('rejects settling a non-cash-walk-in reservation', async () => {
     const user = await createTestUser()
     const site = await createTestSite(user.id)
+    await ensureOwnerOnPlan(user.id)
     const item = await createTestInventoryItem(user.id, site.id)
     mockUserId = user.id
 

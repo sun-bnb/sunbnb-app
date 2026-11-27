@@ -1,22 +1,24 @@
 /**
- * Pricing Plan Catalog — Starter / Pro / Business.
+ * Pricing Plan Catalog — one plan plus Custom (2026-11-27).
  *
- *   Starter   free           6% commission   1 site
- *   Pro       EUR 29 / month  3% commission   up to 3 sites
- *   Business  EUR 79 / month  1.5% commission up to 10 sites
+ *   PRO       "Sunbnb"  EUR 29 / month + EUR 0.49 per sale, every feature, no site limit
+ *   BUSINESS  "Custom"  quote-only; terms set per partner in admin (CustomSubscription
+ *                       agreement + account-level ServiceFee rows)
+ *   STARTER   "Not subscribed" — where a partner lands at signup and after a Stripe
+ *                       cancellation. Not a published plan: it can set up sites but
+ *                       cannot take payments (every CHARGE_GATES kind is refused).
  *
- * The same rate applies to every purchase through Sunbnb (sunbeds, food and
- * drink, rentals). Card payments at the venue (Viva terminal, Tap to Pay) take
- * no commission on any plan (`isCardPresentRef`).
+ * A "sale" is one payment: one reservation checkout (any number of sunbeds), one
+ * F&B order, one tab close, one rental checkout, one kept no-show deposit. The fee
+ * is the same online and on card at the venue (Viva terminal, Tap to Pay); cash
+ * never carries a fee. It is a fixed platform ServiceFee row, charged ONCE per
+ * payment by `serviceFeeForPayment`.
  *
- * History: CR-002 (2026-11-19) replaced this ladder with Gratis / Temporada /
- * Grupo (free, 2% capped at EUR 199, quote-only), shown as Free / Pro /
- * Business; the next day the founder went back to this ladder. The CR-002
- * machinery is kept for later, inert under these values: the per-site sunbed
- * limit (`maxHamacasPerSite`, null = none), the monthly commission cap ledger
- * (`monthlyCommissionCapPerSite`, null = uncapped), quote-only plans
- * (`quoteOnly`), admin-only plans (`selfServe`) and custom agreements
- * (CustomSubscription + account-level ServiceFee rows).
+ * History: Starter / Pro / Business (6% / 3% / 1.5%) until 2026-11-27; CR-002
+ * (2026-11-19) briefly had Gratis / Temporada / Grupo. Kept for later, inert under
+ * these values: the per-site sunbed limit (`maxHamacasPerSite`), the monthly
+ * commission cap ledger (`monthlyCommissionCapPerSite`), and the tier keys
+ * themselves (the enum is unchanged, so no DDL).
  *
  * CLIENT-SAFE: pure data, no prisma import (the type import is erased at
  * compile time). The partner landing page and the in-app plan cards are client
@@ -27,15 +29,16 @@
 import type { SubscriptionTier } from '@prisma/client'
 
 /**
- * Service codes the plan commission applies to — every consumer purchase that
- * flows through Sunbnb. Codes outside this list fall back to the tier-null
- * platform default in the cascade, so the seed writes an explicit row for each
- * of these on every plan.
+ * Service codes the per-sale fee applies to — every sale that flows through
+ * Sunbnb, including a kept no-show table deposit. Codes outside this list fall
+ * back to the tier-null platform default in the cascade, so the seed writes an
+ * explicit row for each of these on every plan.
  */
 export const COMMISSIONED_SERVICE_CODES = [
   'sunbed-rental',
   'food-and-beverage',
   'equipment-rental',
+  'no-show-deposit',
 ] as const
 
 export type CommissionedServiceCode = (typeof COMMISSIONED_SERVICE_CODES)[number]
@@ -52,11 +55,11 @@ export type PricingTierSpec = {
   maxSites: number | null
   /** Hamacas (loungers, one InventoryItem each) per site; `null` = no limit. */
   maxHamacasPerSite: number | null
-  /** Platform commission percent per service code, taken on online-paid purchases only. */
-  commissionPercent: Record<CommissionedServiceCode, number>
+  /** Platform fee per sale (EUR, fixed, once per payment); `null` = negotiated per partner (Custom). */
+  perSaleFee: number | null
   /** Monthly cap (EUR, excl. IVA) on plan-rate sunbed + rental commission per site; `null` = uncapped. */
   monthlyCommissionCapPerSite: number | null
-  /** Guests can pay online by card on this plan. */
+  /** The partner can take payments through Sunbnb (online, QR, card at the venue, cash, pay-on-site). */
   onlinePayments: boolean
   /** Food and drink ordering (menu, orders, tabs, card-paid table deposits). */
   foodAndBeverage: boolean
@@ -70,6 +73,8 @@ export type PricingTierSpec = {
   quoteOnly: boolean
   /** A partner may move onto this plan itself (checkout or downgrade); false = only we set it, in admin. */
   selfServe: boolean
+  /** Shown as a plan card (landing page, subscription page). STARTER (not subscribed) is not. */
+  published: boolean
 }
 
 /**
@@ -86,49 +91,52 @@ export type PricingTierSpec = {
  */
 export const PRICING_TIERS = {
   STARTER: {
-    name: 'Starter',
+    name: 'Not subscribed',
     monthlyPrice: 0,
-    maxSites: 1,
+    maxSites: null,
     maxHamacasPerSite: null,
-    commissionPercent: { 'sunbed-rental': 6, 'food-and-beverage': 6, 'equipment-rental': 6 },
+    perSaleFee: 0.49,
     monthlyCommissionCapPerSite: null,
-    onlinePayments: true,
-    foodAndBeverage: true,
+    onlinePayments: false,
+    foodAndBeverage: false,
     offPlatformBilling: false,
     brandedBookingPage: false,
     support: 'community',
     quoteOnly: false,
     selfServe: true,
+    published: false,
   },
   PRO: {
-    name: 'Pro',
+    name: 'Sunbnb',
     monthlyPrice: 29,
-    maxSites: 3,
+    maxSites: null,
     maxHamacasPerSite: null,
-    commissionPercent: { 'sunbed-rental': 3, 'food-and-beverage': 3, 'equipment-rental': 3 },
+    perSaleFee: 0.49,
     monthlyCommissionCapPerSite: null,
     onlinePayments: true,
     foodAndBeverage: true,
     offPlatformBilling: true,
-    brandedBookingPage: false,
+    brandedBookingPage: true,
     support: 'priority',
     quoteOnly: false,
     selfServe: true,
+    published: true,
   },
   BUSINESS: {
-    name: 'Business',
-    monthlyPrice: 79,
-    maxSites: 10,
+    name: 'Custom',
+    monthlyPrice: 0,
+    maxSites: null,
     maxHamacasPerSite: null,
-    commissionPercent: { 'sunbed-rental': 1.5, 'food-and-beverage': 1.5, 'equipment-rental': 1.5 },
+    perSaleFee: null,
     monthlyCommissionCapPerSite: null,
     onlinePayments: true,
     foodAndBeverage: true,
     offPlatformBilling: true,
     brandedBookingPage: true,
     support: 'dedicated',
-    quoteOnly: false,
-    selfServe: true,
+    quoteOnly: true,
+    selfServe: false,
+    published: true,
   },
 } as const satisfies Record<SubscriptionTier, PricingTierSpec>
 
@@ -138,13 +146,28 @@ export const PRICING_TIERS = {
  */
 export const UNLIMITED_SITES = 999
 
-/** Display order of the plans — free first. Used by the seed, the cards and the tests. */
+/** Every tier, in seed order. Used by the seed and the tests. */
 export const PRICING_TIER_ORDER = ['STARTER', 'PRO', 'BUSINESS'] as const satisfies readonly SubscriptionTier[]
 
-/** The plan a partner without a subscription is on. */
+/** The plan cards, in display order: the plan, then Custom. */
+export const PUBLISHED_TIER_ORDER = PRICING_TIER_ORDER.filter((t) => PRICING_TIERS[t].published)
+
+/**
+ * The platform per-sale fee for platform ServiceFee rows. Custom (`perSaleFee`
+ * null) seeds the plan fee as its platform default; the negotiated fee lives on
+ * account-level rows, which win the cascade.
+ */
+export const PLAN_PER_SALE_FEE = PRICING_TIERS.PRO.perSaleFee
+
+/** Platform ServiceFee amount seeded for `tier`. */
+export function platformPerSaleFee(tier: SubscriptionTier): number {
+  return PRICING_TIERS[tier].perSaleFee ?? PLAN_PER_SALE_FEE
+}
+
+/** The tier a partner without a subscription is on: not subscribed, cannot take payments. */
 export const DEFAULT_TIER: SubscriptionTier = 'STARTER'
 
-/** The tier the plan cards mark as the recommended one. */
+/** The self-serve plan (the one Subscribe button). */
 export const FEATURED_TIER: SubscriptionTier = 'PRO'
 
 /** `maxSites` as stored on the `SubscriptionPlan` row (the column is NOT NULL). */

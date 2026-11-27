@@ -100,7 +100,7 @@ describe('processConfirmedReservation', () => {
     // Agent model: PARTNER invoice is GROSS — 2 items × 10.0 = 20.0 (full price
     // the consumer paid). Commission (2 × 1.0 = 2.0) is billed separately.
     expect(partnerInvoice.totalAmount).toBe(20.0)
-    expect(platformInvoice.totalAmount).toBe(2.0)
+    expect(platformInvoice.totalAmount).toBe(1.0) // fixed EUR 1.00 once per payment (2 beds)
   })
 
   it('creates correct invoice lines per sunbed item', async () => {
@@ -126,7 +126,7 @@ describe('processConfirmedReservation', () => {
 
     // Single fee line
     expect(platformInvoice.invoiceLines).toHaveLength(1)
-    expect(platformInvoice.invoiceLines[0]!.amount).toBe(2.0)
+    expect(platformInvoice.invoiceLines[0]!.amount).toBe(1.0) // fixed EUR 1.00 once per payment (2 beds)
     expect(platformInvoice.invoiceLines[0]!.productCode).toBe('sunbnb-service-fee')
   })
 
@@ -1160,13 +1160,13 @@ describe('PLATFORM invoice — Stripe processing pass-through', () => {
     await processConfirmedReservation(reservation.id)
 
     const platform = (await platformOf(reservation.id))!
-    // 2 items x 10.00 gross = 20.00 -> pass-through round(20 * 1.5% + 0.25) = 0.55; commission 2 x 1.00
-    expect(platform.totalAmount).toBe(2.55)
+    // 2 items x 10.00 gross = 20.00 -> pass-through round(20 * 1.5% + 0.25) = 0.55; commission 1.00 once per payment
+    expect(platform.totalAmount).toBe(1.55)
     expect(platform.processingFee).toBe(0.55)
     expect(platform.invoiceLines).toHaveLength(2)
     const [commission, processing] = platform.invoiceLines
     expect(commission!.productCode).toBe('sunbnb-service-fee')
-    expect(commission!.amount).toBe(2.0)
+    expect(commission!.amount).toBe(1.0)
     expect(processing).toMatchObject({
       productCode: 'payment-processing',
       amount: 0.55,
@@ -1188,7 +1188,7 @@ describe('PLATFORM invoice — Stripe processing pass-through', () => {
     await processConfirmedReservation(reservation.id)
 
     const platform = (await platformOf(reservation.id))!
-    expect(platform.totalAmount).toBe(2.0)
+    expect(platform.totalAmount).toBe(1.0) // fixed EUR 1.00 once per payment (2 beds)
     expect(platform.processingFee).toBeNull()
     expect(platform.invoiceLines).toHaveLength(1)
     expect(platform.invoiceLines[0]!.productCode).toBe('sunbnb-service-fee')

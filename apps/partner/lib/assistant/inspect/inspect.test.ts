@@ -331,8 +331,8 @@ describe('space', () => {
 
 describe('features', () => {
   const sub = (tier: string, over: Record<string, unknown> = {}) => ({
-    tier, name: tier === 'STARTER' ? 'Starter' : 'Pro', monthlyPrice: tier === 'STARTER' ? 0 : 29, maxSites: tier === 'STARTER' ? 1 : 3, isCustom: false,
-    features: { OFF_PLATFORM_BILLING: tier !== 'STARTER', ONLINE_PAYMENTS: true, FOOD_AND_BEVERAGE: true }, ...over,
+    tier, name: tier === 'STARTER' ? 'Not subscribed' : 'Sunbnb', monthlyPrice: tier === 'STARTER' ? 0 : 29, maxSites: 999, isCustom: false,
+    features: { OFF_PLATFORM_BILLING: tier !== 'STARTER', ONLINE_PAYMENTS: tier !== 'STARTER', FOOD_AND_BEVERAGE: tier !== 'STARTER' }, ...over,
   })
   beforeEach(() => {
     vi.mocked(prisma.site.count).mockResolvedValue(1 as never)
@@ -340,15 +340,15 @@ describe('features', () => {
     vi.mocked(prisma.subscription.findUnique).mockResolvedValue({ status: 'ACTIVE', currentPeriodEnd: new Date('2026-11-01T00:00:00Z'), stripeSubscriptionId: 'sub_SECRET', stripeCustomerId: 'cus_SECRET' } as never)
   })
 
-  it('explains what a Starter plan locks and which plan unlocks it', async () => {
+  it('explains that a partner who has not subscribed cannot take payments, and which plan unlocks it', async () => {
     vi.mocked(getEffectiveSubscriptionForUser).mockResolvedValue(sub('STARTER') as never)
     const r = await inspect('features')
-    expect(r.plan).toMatchObject({ tier: 'STARTER', maxSites: 1, sitesUsed: 1, canAddSite: false, commissionPercent: { 'sunbed-rental': 6, 'food-and-beverage': 6 }, subscriptionStatus: 'ACTIVE', currentPeriodEnd: '2026-11-01' })
-    const offPlatform = r.entitlements.find((e: any) => e.key === 'OFF_PLATFORM_BILLING')
-    expect(offPlatform).toMatchObject({ enabled: false, unlockedBy: ['Pro', 'Business', 'or an admin override'] })
-    expect(offPlatform.whyLocked).toMatch(/Starter/)
-    expect(r.entitlements.find((e: any) => e.key === 'ONLINE_PAYMENTS')).toMatchObject({ enabled: true })
-    expect(r.ladder.map((l: any) => l.tier)).toEqual(['STARTER', 'PRO', 'BUSINESS'])
+    expect(r.plan).toMatchObject({ tier: 'STARTER', sitesUsed: 1, canAddSite: true, perSaleFeeEur: 0.49, canTakePayments: false, subscriptionStatus: 'ACTIVE', currentPeriodEnd: '2026-11-01' })
+    const online = r.entitlements.find((e: any) => e.key === 'ONLINE_PAYMENTS')
+    expect(online).toMatchObject({ enabled: false, unlockedBy: ['Sunbnb', 'Custom', 'or an admin override'] })
+    expect(online.whyLocked).toMatch(/Not subscribed/)
+    expect(r.plans.map((l: any) => l.tier)).toEqual(['STARTER', 'PRO', 'BUSINESS'])
+    expect(r.plans.find((l: any) => l.tier === 'PRO')).toMatchObject({ monthlyPriceEur: 29, perSaleFeeEur: 0.49 })
     expect(JSON.stringify(r)).not.toMatch(/SECRET/)
   })
 
@@ -439,11 +439,11 @@ describe('money', () => {
     expect(r.services[1]).toMatchObject({ source: 'platform default', fee: '6% of the total' })
   })
 
-  it('a fixed fee is charged per bed', async () => {
-    vi.mocked(getSiteFeeContext).mockResolvedValue(feeCtx({ accountFees: [{ ...fee('sunbed-rental', 0), chargeType: 'fixed', feeAmount: 0.5, percentage: null }] }) as never)
+  it('a fixed fee is charged once per payment, however many beds', async () => {
+    vi.mocked(getSiteFeeContext).mockResolvedValue(feeCtx({ accountFees: [{ ...fee('sunbed-rental', 0), chargeType: 'fixed', feeAmount: 0.49, percentage: null }] }) as never)
     const r = await inspect('money')
-    expect(r.services[0].fee).toBe('0.5 EUR fixed per bed')
-    expect(r.example.commission).toMatchObject({ gross: 1, rule: 'fixed fee x number of beds' })
+    expect(r.services[0].fee).toBe('0.49 EUR per sale (once per payment)')
+    expect(r.example.commission).toMatchObject({ gross: 0.49, rule: 'fixed fee once per payment, however many beds' })
   })
 
   it('the launch offer waives the charged commission', async () => {

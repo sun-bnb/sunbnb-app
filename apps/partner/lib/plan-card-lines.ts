@@ -4,15 +4,15 @@ type T = (key: string, values?: Record<string, string | number>) => string
 type Tier = keyof typeof PRICING_TIERS
 
 export type PlanCard = {
-  /** The headline term: the commission ("6%"), or "Custom" on a quote-only plan. */
+  /** The headline term: the monthly price ("€29"), or "On request" on a quote-only plan. */
   headline: string
-  /** Under the headline: what the commission is taken on, or how a quote-only plan is priced. */
+  /** Under the headline: "/ month", or how a quote-only plan is priced. */
   headlineNote: string
-  /** The monthly price ("Free" / "€29"); null on a quote-only plan. */
+  /** The per-sale fee ("+ €0.49"); null on a quote-only plan. */
   price: string | null
-  /** Beside the price ("no monthly fee" / "/ month"). */
+  /** Beside the per-sale fee ("per sale"). */
   priceNote: string | null
-  /** The card's lines: limits, then what the plan adds over the one below, then support. */
+  /** The card's lines: what the plan includes, then support. */
   features: string[]
 }
 
@@ -22,45 +22,47 @@ const SUPPORT_KEY = {
   dedicated: 'supportDedicated',
 } as const
 
-/** The sites line: one venue, up to N venues, or unlimited. */
-function sitesLine(spec: PricingTierSpec, t: T): string {
-  if (spec.maxSites === null) return t('unlimited')
-  return spec.maxSites === 1 ? t('oneVenue') : t('upToVenues', { count: spec.maxSites })
+/** Euro amount as shown on a card: whole euros bare ("€29"), cents with two decimals ("€0.49"). */
+export function euros(amount: number): string {
+  return Number.isInteger(amount) ? `€${amount}` : `€${amount.toFixed(2)}`
+}
+
+/** The self-serve plan the Custom card refers to ("Everything in Sunbnb"). */
+function selfServePlan(): PricingTierSpec | null {
+  const tier = PRICING_TIER_ORDER.find((t) => PRICING_TIERS[t].published && PRICING_TIERS[t].selfServe)
+  return tier ? PRICING_TIERS[tier] : null
 }
 
 /**
- * Plan card content (landing page + in-app subscription view). The first plan
- * lists what it includes; each later one says "Everything in <lower plan>" and
- * lists what it adds. `t` is `useTranslations('Landing.plans')`. Every number
- * comes from PRICING_TIERS, so a card can never promise a limit or a rate the
- * app doesn't apply.
+ * Plan card content (landing page + in-app subscription view): the €29 plan and the
+ * Custom card. `t` is `useTranslations('Landing.plans')`. Every amount comes from
+ * PRICING_TIERS, so a card can never promise a price or a fee the app doesn't apply.
  */
 export function planCard(tier: Tier, t: T): PlanCard {
   const spec: PricingTierSpec = PRICING_TIERS[tier]
-  const idx = PRICING_TIER_ORDER.indexOf(tier)
-  const lowerTier = idx > 0 ? PRICING_TIER_ORDER[idx - 1] : undefined
-  const lower = lowerTier ? PRICING_TIERS[lowerTier] : null
-
-  const features = [sitesLine(spec, t)]
-  if (spec.maxHamacasPerSite !== null) features.push(t('hamacas', { count: spec.maxHamacasPerSite }))
-  if (!lower) {
-    features.push(t('starterAll'))
-  } else {
-    features.push(t('everythingIn', { plan: lower.name }))
-    if (spec.offPlatformBilling && !lower.offPlatformBilling) features.push(t('offPlatform'))
-    if (spec.brandedBookingPage && !lower.brandedBookingPage) features.push(t('branded'))
-  }
-  features.push(t(SUPPORT_KEY[spec.support]))
+  const features: string[] = []
 
   if (spec.quoteOnly) {
+    const plan = selfServePlan()
+    if (plan) features.push(t('everythingIn', { plan: plan.name }))
+    features.push(t('customTerms'))
+    features.push(t(SUPPORT_KEY[spec.support]))
     return { headline: t('quoteHeadline'), headlineNote: t('quoteNote'), price: null, priceNote: null, features }
   }
-  const free = spec.monthlyPrice === 0
+
+  features.push(spec.maxSites === null ? t('unlimited') : t('upToVenues', { count: spec.maxSites }))
+  if (spec.maxHamacasPerSite !== null) features.push(t('hamacas', { count: spec.maxHamacasPerSite }))
+  if (spec.onlinePayments) features.push(t('payments'))
+  if (spec.foodAndBeverage) features.push(t('sales'))
+  if (spec.offPlatformBilling) features.push(t('offPlatform'))
+  if (spec.brandedBookingPage) features.push(t('branded'))
+  features.push(t(SUPPORT_KEY[spec.support]))
+
   return {
-    headline: `${spec.commissionPercent['sunbed-rental']}%`,
-    headlineNote: t('commissionLabel'),
-    price: free ? t('free') : `€${spec.monthlyPrice}`,
-    priceNote: free ? t('freeNote') : t('perMonth'),
+    headline: euros(spec.monthlyPrice),
+    headlineNote: t('perMonth'),
+    price: spec.perSaleFee !== null ? `+ ${euros(spec.perSaleFee)}` : null,
+    priceNote: spec.perSaleFee !== null ? t('perSale') : null,
     features,
   }
 }

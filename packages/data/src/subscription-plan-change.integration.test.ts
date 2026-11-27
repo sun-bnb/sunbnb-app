@@ -1,8 +1,8 @@
 /**
  * setPartnerPlan — the one non-Stripe writer of a partner's plan: a partner may
- * only move itself onto the free plan (Starter), and only while it has no paid
- * Stripe subscription; paid plans go through checkout. A partner's downgrade over
- * Starter's limits is refused. Admin may set any plan (complimentary).
+ * only move itself back to STARTER (not subscribed), and only while it has no paid
+ * Stripe subscription; the plan goes through checkout and Custom is set up by us.
+ * Admin may set any plan (complimentary).
  */
 import { describe, it, expect, beforeEach, afterAll } from 'vitest'
 import type { SubscriptionTier } from '@prisma/client'
@@ -50,10 +50,10 @@ const tierOf = async (userId: string) =>
   (await prisma.subscription.findUniqueOrThrow({ where: { partnerAccountId: userId }, include: { plan: true } })).plan.tier
 
 describe('setPartnerPlan', () => {
-  it('a partner cannot pick a paid plan here: it goes through checkout', async () => {
+  it('a partner cannot pick the plan here (checkout) nor Custom (set up by us)', async () => {
     const u = await partnerOn('STARTER')
     expect(await setPartnerPlan(u, 'PRO', 'partner')).toMatchObject({ status: 'error', code: 'needs_checkout' })
-    expect(await setPartnerPlan(u, 'BUSINESS', 'partner')).toMatchObject({ status: 'error', code: 'needs_checkout' })
+    expect(await setPartnerPlan(u, 'BUSINESS', 'partner')).toMatchObject({ status: 'error', code: 'not_self_serve' })
     expect(await tierOf(u)).toBe('STARTER')
   })
 
@@ -63,7 +63,7 @@ describe('setPartnerPlan', () => {
     expect(await tierOf(u)).toBe('PRO')
   })
 
-  it('a partner on a complimentary paid plan may move itself back to Starter', async () => {
+  it('a partner on a complimentary plan may move itself back to not subscribed', async () => {
     const u = await partnerOn('PRO')
     await siteWith(u, 80)
     expect(await setPartnerPlan(u, 'STARTER', 'partner')).toMatchObject({ status: 'ok', changed: true })
@@ -77,13 +77,10 @@ describe('setPartnerPlan', () => {
     expect(await tierOf(user.id)).toBe('STARTER')
   })
 
-  it('refuses a partner downgrade over the Starter site limit and names it', async () => {
-    const u = await partnerOn('PRO')
-    await siteWith(u, 150)
-    await siteWith(u, 10)
-    const r = await setPartnerPlan(u, 'STARTER', 'partner')
-    expect(r).toMatchObject({ status: 'error', code: 'over_limits', issues: { sites: { current: 2, limit: 1 }, hamacas: [] } })
-    expect(await tierOf(u)).toBe('PRO')
+  it('a partner on Custom cannot leave it by itself', async () => {
+    const u = await partnerOn('BUSINESS')
+    expect(await setPartnerPlan(u, 'STARTER', 'partner')).toMatchObject({ status: 'error', code: 'custom_agreement' })
+    expect(await tierOf(u)).toBe('BUSINESS')
   })
 
   it('admin may set any plan without billing, over limits too (existing sites stay)', async () => {
@@ -96,15 +93,24 @@ describe('setPartnerPlan', () => {
     expect(await tierOf(u)).toBe('BUSINESS')
   })
 
-  it('moving between self-serve plans keeps a custom agreement', async () => {
-    const u = await partnerOn('BUSINESS')
+  it('moving between self-serve tiers keeps an agreement; leaving Custom drops it', async () => {
     const settings = await createTestSettings()
-    await prisma.customSubscription.create({ data: { partnerAccountId: u, maxSites: 20, notes: 'deal' } })
-    await prisma.serviceFee.create({
-      data: { accountId: u, settingsId: settings.id, serviceCode: 'sunbed-rental', chargeType: 'percentage', percentage: 1 },
-    })
-    expect(await setPartnerPlan(u, 'PRO', 'admin')).toMatchObject({ status: 'ok', changed: true })
-    expect(await prisma.customSubscription.count({ where: { partnerAccountId: u } })).toBe(1)
-    expect(await prisma.serviceFee.count({ where: { accountId: u } })).toBe(1)
+    const deal = async (u: string) => {
+      await prisma.customSubscription.create({ data: { partnerAccountId: u, maxSites: 20, notes: 'deal' } })
+      await prisma.serviceFee.create({
+        data: { accountId: u, settingsId: settings.id, serviceCode: 'sunbed-rental', chargeType: 'fixed', feeAmount: 0.25 },
+      })
+    }
+    const selfServe = await partnerOn('STARTER')
+    await deal(selfServe)
+    expect(await setPartnerPlan(selfServe, 'PRO', 'admin')).toMatchObject({ status: 'ok', changed: true })
+    expect(await prisma.customSubscription.count({ where: { partnerAccountId: selfServe } })).toBe(1)
+    expect(await prisma.serviceFee.count({ where: { accountId: selfServe } })).toBe(1)
+
+    const custom = await partnerOn('BUSINESS')
+    await deal(custom)
+    expect(await setPartnerPlan(custom, 'PRO', 'admin')).toMatchObject({ status: 'ok', changed: true })
+    expect(await prisma.customSubscription.count({ where: { partnerAccountId: custom } })).toBe(0)
+    expect(await prisma.serviceFee.count({ where: { accountId: custom } })).toBe(0)
   })
 })

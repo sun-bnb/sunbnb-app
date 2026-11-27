@@ -5,6 +5,7 @@ import { revalidatePath } from 'next/cache'
 import { verifySiteAccess, verifySiteAdmin } from '@/lib/auth-helpers'
 import prisma from '@repo/data/PrismaCient'
 import { checkHamacaLimit, hamacaLimitMessage } from '@repo/data/plan-gate'
+import { paymentsGateError } from '@/lib/plan-features'
 import {
   reserveWithConflictGuard,
   moveReservationWithConflictGuard,
@@ -1930,6 +1931,8 @@ export async function settleReservation(
 ) {
   const ownership = await verifySiteOwnership(siteId, accessKey)
   if ('error' in ownership) return { status: 'error', errors: [ownership.error] }
+  const gated = await paymentsGateError('cash', { siteId })
+  if (gated) return { status: 'error', errors: [gated] }
 
   // Amount validation: staff-entered cash, editable in the UI.
   if (!Number.isFinite(amount) || amount <= 0 || amount > 100000) {
@@ -2005,6 +2008,8 @@ export async function collectReservationPayment(
 ) {
   const ownership = await verifySiteOwnership(siteId, accessKey)
   if ('error' in ownership) return { status: 'error', errors: [ownership.error] }
+  const gated = await paymentsGateError('card-present', { siteId })
+  if (gated) return { status: 'error', errors: [gated] }
 
   const reservation = await prisma.reservation.findUnique({
     where: { id: reservationId },
@@ -2319,6 +2324,8 @@ export async function collectRentalPayment(
 ) {
   const ownership = await verifySiteOwnership(siteId, accessKey)
   if ('error' in ownership) return { status: 'error', errors: [ownership.error] }
+  const gated = await paymentsGateError('card-present', { siteId })
+  if (gated) return { status: 'error', errors: [gated] }
 
   if (bookingIds.length === 0) {
     return { status: 'error', errors: ['No rental bookings specified'] }
@@ -2814,6 +2821,10 @@ export async function createWalkInRental(input: {
 
   const ownership = await verifySiteOwnership(input.siteId, input.accessKey)
   if ('error' in ownership) return { status: 'error', errors: [ownership.error] }
+  if (input.paymentType === 'cash') {
+    const gated = await paymentsGateError('cash', { siteId: input.siteId })
+    if (gated) return { status: 'error', errors: [gated] }
+  }
 
   const stampedEmployeeId = await resolveEmployeeId(input.employeeId, ownership.userId)
 

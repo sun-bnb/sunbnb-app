@@ -88,7 +88,7 @@ async function usedInMonth(tx: Tx, siteId: string, month: string, excludeKey?: s
 export interface CapInput {
   siteId: string
   sourceKey: string
-  /** The plan-rate commission before the cap (`serviceFeeForUnits`). */
+  /** The plan-rate commission before the cap (`serviceFeeForPayment`). */
   uncapped: number
   /** `SubscriptionPlan.monthlyCommissionCapPerSite`; null/undefined = uncapped, no ledger. */
   cap: number | null | undefined

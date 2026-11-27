@@ -12,10 +12,13 @@ export interface MockupContext {
 
 /** The prospect's own estimate, for the agent to restate — attributed, never extended. */
 function describeProjection(p: unknown): string {
-  const proj = p as { input?: { price?: number; onlinePerDay?: number | null }; cheapest?: string | null; tiers?: { name: string; commissionPerBed: number; breakEvenBedDays: number | null; monthlyCost: number | null }[] } | null
+  const proj = p as { input?: { price?: number; onlinePerDay?: number | null }; tiers?: { name: string; monthlyPrice?: number; perSaleFee?: number; monthlyCost: number | null }[] } | null
   if (!proj?.input?.price || !proj.tiers) return ''
-  const lines = proj.tiers.map((t) => `${t.name}: €${t.commissionPerBed} commission per online sunbed-day${t.breakEvenBedDays ? `, cheaper than Starter from ${t.breakEvenBedDays} online sunbed-days a month` : ''}${t.monthlyCost !== null ? `, €${t.monthlyCost} for a 30-day month` : ''}`)
-  return `\n\nTHE PROSPECT'S OWN ESTIMATES (they entered these on the page; restate them as THEIR figures, never extend, extrapolate or add new numbers):\n- Their price: €${proj.input.price} per sunbed per day${proj.input.onlinePerDay != null ? `\n- Their estimate: ${proj.input.onlinePerDay} sunbeds booked online on a typical day` : ''}\n${lines.map((l) => `- ${l}`).join('\n')}${proj.cheapest ? `\n- Cheapest plan for their estimate: ${proj.cheapest}` : ''}`
+  // Projections saved before 2026-11-27 carry the old commission ladder: skip their plan lines.
+  const lines = proj.tiers
+    .filter((t) => typeof t.perSaleFee === 'number')
+    .map((t) => `${t.name}: €${t.monthlyPrice} a month + €${t.perSaleFee} per sale${t.monthlyCost !== null ? `, at most €${t.monthlyCost} for a 30-day month (one sunbed per booking)` : ''}`)
+  return `\n\nTHE PROSPECT'S OWN ESTIMATES (they entered these on the page; restate them as THEIR figures, never extend, extrapolate or add new numbers):\n- Their price: €${proj.input.price} per sunbed per day${proj.input.onlinePerDay != null ? `\n- Their estimate: ${proj.input.onlinePerDay} sunbeds booked online on a typical day` : ''}\n${lines.map((l) => `- ${l}`).join('\n')}`
 }
 
 const RUN_TEXT: Record<string, string> = { fnb: 'a beach bar or food service', rentals: 'equipment rentals', tables: 'a restaurant with table reservations' }

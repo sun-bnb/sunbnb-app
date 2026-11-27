@@ -27,7 +27,7 @@ async function main() {
         status: 'ACTIVE',
       },
     })
-    console.log(`Created Starter subscription for ${pa.userId}`)
+    console.log(`Created STARTER (not subscribed) subscription for ${pa.userId}`)
   }
 }
 

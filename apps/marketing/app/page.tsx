@@ -1,7 +1,7 @@
 import type { Metadata } from 'next'
 import { getLocale, getTranslations } from 'next-intl/server'
 import { parseAngle } from '@repo/data/lead-model'
-import { PRICING_TIERS } from '@repo/data/pricing-tiers'
+import { PRICING_TIERS, FEATURED_TIER } from '@repo/data/pricing-tiers'
 import BeachTour from '@/components/BeachTour'
 import DeviceShowcase from '@/components/DeviceShowcase'
 import Experience from '@/components/Experience'
@@ -69,14 +69,15 @@ export default async function LandingPage({
     checkin: t('Hero.slides.checkin.tag'),
     invoice: t('Hero.slides.invoice.tag'),
   }
-  // Faq.costA reads the rates from the catalogue billing uses.
-  const rate = (tier: keyof typeof PRICING_TIERS) => PRICING_TIERS[tier].commissionPercent['sunbed-rental']
+  // Faq.costA reads the plan from the catalogue billing uses.
+  const plan = PRICING_TIERS[FEATURED_TIER]
+  const euro = (n: number) => (Number.isInteger(n) ? `€${n}` : `€${n.toFixed(2)}`)
   const faq = [
     ['noPhone', {}],
     ['hardware', {}],
     ['assistant', {}],
     ['paid', {}],
-    ['cost', { pct: rate('STARTER'), pro: rate('PRO'), business: rate('BUSINESS') }],
+    ['cost', { price: euro(plan.monthlyPrice), fee: euro(plan.perSaleFee ?? 0) }],
     ['languages', {}],
   ] as const
 

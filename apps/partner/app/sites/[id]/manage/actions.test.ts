@@ -3463,6 +3463,25 @@ function walkInForCollect(overrides: Record<string, any> = {}) {
   }
 }
 
+describe('staff payments need a plan (not subscribed → refused before anything runs)', () => {
+  it('collect (QR / card at the venue), cash settle and cash walk-in rentals are refused', async () => {
+    const { checkChargeAllowed } = await import('@repo/data/plan-gate')
+    vi.mocked(checkChargeAllowed).mockResolvedValue({ allowed: false, feature: 'ONLINE_PAYMENTS', message: 'x' } as any)
+    authenticateAsOwner()
+    vi.mocked(prisma.reservation.findUnique).mockResolvedValue({ siteId: SITE_ID } as any)
+
+    const collect = await collectReservationPayment(SITE_ID, RES_ID)
+    expect(collect).toMatchObject({ status: 'error', errors: [expect.stringMatching(/Subscribe/)] })
+    const settle = await settleReservation(SITE_ID, RES_ID, 20)
+    expect(settle).toMatchObject({ status: 'error', errors: [expect.stringMatching(/Subscribe/)] })
+    const rental = await createWalkInRental({ siteId: SITE_ID, items: [{ rentalItemId: 'ri', quantity: 1 }], durationType: 'days', paymentType: 'cash' })
+    expect(rental).toMatchObject({ status: 'error', errors: [expect.stringMatching(/Subscribe/)] })
+    expect(mockApply).not.toHaveBeenCalled()
+    expect(vi.mocked(checkChargeAllowed).mock.calls.map((c) => c[0])).toEqual(['card-present', 'cash', 'cash'])
+    vi.mocked(checkChargeAllowed).mockResolvedValue({ allowed: true } as any)
+  })
+})
+
 describe('collectReservationPayment (machine-delegating)', () => {
   const CONSUMER = 'https://consumer.example'
   beforeEach(() => { process.env.CONSUMER_APP_URL = CONSUMER })

@@ -592,22 +592,16 @@ export function ProjectionCard({
         </div>
 
         <ul className="mt-3 space-y-2">
-          {proj.tiers.map((l) => {
-            const best = proj.cheapest === l.tier
-            return (
-              <li key={l.tier} className={`rounded-xl border p-3 transition ${best ? 'border-green-300 bg-green-50' : 'border-gray-200'}`}>
-                <div className="flex items-baseline justify-between gap-2">
-                  <p className="font-semibold text-gray-900">{l.name}</p>
-                  <p className="shrink-0 whitespace-nowrap text-sm text-gray-600">{l.monthlyPrice ? t('pj_fee', { fee: eur(l.monthlyPrice) }) : t('pj_noFee')}</p>
-                </div>
-                {/* Its own line: squeezed next to the name it wrapped mid-badge on phones. */}
-                {best && <span className="mt-1 inline-block animate-[pop_200ms_ease-out] whitespace-nowrap rounded-full bg-green-600 px-2 py-0.5 text-[11px] font-semibold text-white">{t('pj_cheapest')}</span>}
-                <p className="mt-1 text-sm text-gray-700">{t('pj_keep', { keep: eur(l.keepPerBed), price: eur(p), pct: l.commissionPercent })}</p>
-                {l.breakEvenBedDays !== null && <p className="text-xs text-gray-500">{t('pj_breakEven', { days: l.breakEvenBedDays })}</p>}
-                {l.monthlyCost !== null && <p key={l.monthlyCost} className="mt-1 animate-[pop_160ms_ease-out] text-sm font-semibold text-gray-900">{t('pj_month', { cost: eur(l.monthlyCost) })}</p>}
-              </li>
-            )
-          })}
+          {proj.tiers.map((l) => (
+            <li key={l.tier} className="rounded-xl border border-gray-200 p-3 transition">
+              <div className="flex items-baseline justify-between gap-2">
+                <p className="font-semibold text-gray-900">{l.name}</p>
+                <p className="shrink-0 whitespace-nowrap text-sm text-gray-600">{t('pj_fee', { fee: eur(l.monthlyPrice) })}</p>
+              </div>
+              <p className="mt-1 text-sm text-gray-700">{t('pj_keep', { keep: eur(l.keepPerBed), price: eur(p), fee: eur(l.perSaleFee) })}</p>
+              {l.monthlyCost !== null && <p key={l.monthlyCost} className="mt-1 animate-[pop_160ms_ease-out] text-sm font-semibold text-gray-900">{t('pj_month', { cost: eur(l.monthlyCost) })}</p>}
+            </li>
+          ))}
         </ul>
 
         {online === null ? (

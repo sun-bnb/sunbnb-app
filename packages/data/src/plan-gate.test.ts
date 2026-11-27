@@ -26,11 +26,16 @@ describe('canAddHamacas', () => {
 
 describe('gateFor / CHARGE_GATES', () => {
   const kinds = Object.keys(CHARGE_GATES) as (keyof typeof CHARGE_GATES)[]
-  it('every plan allows every charge kind', () => {
+  it('the plan and Custom allow every charge kind', () => {
     for (const k of kinds) {
-      expect(gateFor(TIER_FEATURE_DEFAULTS.STARTER, CHARGE_GATES[k]).allowed).toBe(true)
       expect(gateFor(TIER_FEATURE_DEFAULTS.PRO, CHARGE_GATES[k]).allowed).toBe(true)
       expect(gateFor(TIER_FEATURE_DEFAULTS.BUSINESS, CHARGE_GATES[k]).allowed).toBe(true)
+    }
+  })
+  it('not subscribed (STARTER) is refused every kind: online, venue card, cash, pay-on-site, go-live', () => {
+    expect(kinds).toEqual(expect.arrayContaining(['card-present', 'cash', 'pay-on-site', 'go-live']))
+    for (const k of kinds) {
+      expect(gateFor(TIER_FEATURE_DEFAULTS.STARTER, CHARGE_GATES[k])).toMatchObject({ allowed: false, feature: 'ONLINE_PAYMENTS' })
     }
   })
   it('an agreement that switches online payments off refuses every charge kind', () => {

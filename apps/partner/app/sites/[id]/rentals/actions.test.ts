@@ -564,7 +564,7 @@ describe('setRentalPaymentType — plan gating (CR-002)', () => {
     vi.mocked(getEffectiveSubscriptionForUser).mockResolvedValueOnce(gratis)
     const res = await setRentalPaymentType(SITE_ID, 'paid')
     expect(res.status).toBe('error')
-    expect(res.errors?.[0]).toMatch(/upgrade/i)
+    expect(res.errors?.[0]).toMatch(/not included in your plan/i)
     expect(vi.mocked(prisma.site.update)).not.toHaveBeenCalled()
   })
 

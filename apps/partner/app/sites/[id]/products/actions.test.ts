@@ -450,7 +450,7 @@ describe('plan gating (CR-002)', () => {
     vi.mocked(getEffectiveSubscriptionForUser).mockResolvedValueOnce(gratis)
     const res = await toggleAppSales(SITE_ID, true)
     expect(res.status).toBe('error')
-    expect(res.errors?.[0]).toMatch(/upgrade/i)
+    expect(res.errors?.[0]).toMatch(/not included in your plan/i)
     expect(vi.mocked(prisma.site.update)).not.toHaveBeenCalled()
   })
 

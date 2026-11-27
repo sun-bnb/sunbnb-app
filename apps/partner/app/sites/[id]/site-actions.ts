@@ -9,7 +9,7 @@ import { getEffectiveSubscriptionForUser } from '@repo/data/subscription'
 import { deriveTimeZoneFromCoords } from '@repo/data/site-day'
 import { resolveBrandRender } from '@repo/data/brand-manifest'
 import { createSiteWithCode } from '@/lib/site-create'
-import { planGateError, sitePlanGateError } from '@/lib/plan-features'
+import { planGateError, sitePlanGateError, paymentsGateError } from '@/lib/plan-features'
 
 // ─── Save Schematic Canvas Dimensions ───────────────────────────────────────
 
@@ -138,13 +138,8 @@ export async function saveGeneral(input: {
       select: { type: true },
     })
     if (current?.type !== 'unpaid') {
-      const effective = await getEffectiveSubscriptionForUser(session.user.id)
-      if (!effective.features.OFF_PLATFORM_BILLING) {
-        return {
-          status: 'error',
-          errors: ['Off-platform billing requires a Pro/Business plan or an admin override'],
-        }
-      }
+      const gate = await planGateError(session.user.id, ['OFF_PLATFORM_BILLING'])
+      if (gate) return { status: 'error', errors: [gate] }
     }
   }
 
@@ -247,13 +242,8 @@ export async function submitForm(
       ? await prisma.site.findUnique({ where: { id: siteId }, select: { type: true } })
       : null
     if (current?.type !== 'unpaid') {
-      const effective = await getEffectiveSubscriptionForUser(session.user.id)
-      if (!effective.features.OFF_PLATFORM_BILLING) {
-        return {
-          status: 'error',
-          errors: ['Off-platform billing requires a Pro/Business plan or an admin override'],
-        }
-      }
+      const gate = await planGateError(session.user.id, ['OFF_PLATFORM_BILLING'])
+      if (gate) return { status: 'error', errors: [gate] }
     }
   }
 
@@ -323,6 +313,11 @@ export async function setSiteStatus(id: string, status: string) {
 
   if (!isValidSiteStatus(status)) {
     return { status: 'error', errors: ['Invalid site status'] }
+  }
+  // Going live needs a plan; hiding a site is always allowed.
+  if (status === 'active') {
+    const gated = await paymentsGateError('go-live', { siteId: id })
+    if (gated) return { status: 'error', errors: [gated] }
   }
 
   await prisma.site.update({ where: { id }, data: { status } })

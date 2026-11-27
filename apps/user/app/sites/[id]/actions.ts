@@ -8,6 +8,7 @@ import { reserveWithConflictGuard, createRentalBookingsWithGuard } from '@repo/d
 import { reservationListPrice } from '@repo/data/reservation-price'
 import { sendConfirmationEmail } from '@repo/data/reservation-emails'
 import { siteAnchoredDay } from '@repo/data/site-day'
+import { checkChargeAllowed } from '@repo/data/plan-gate'
 import { getAvailabilityForItems } from '@/service/availabilityService'
 import { isValidEntityId } from '@/app/api/_lib/payment-ids'
 import { InventoryItem } from '../types'
@@ -104,6 +105,10 @@ export async function saveReservationForMultipleItems(
 
   const site = await prisma.site.findUnique({ where: { id: reservation.siteId } })
   if (!site) return { status: 'error', errors: ['Site not found'] }
+  // A venue whose owner has not subscribed takes no bookings: paid ones would fail at payment,
+  // pay-on-site ones are refused here (plan-gate 'pay-on-site').
+  const reservationGate = await checkChargeAllowed(site.type === 'paid' ? 'reservation' : 'pay-on-site', { siteId: site.id })
+  if (!reservationGate.allowed) return { status: 'error', errors: [reservationGate.message] }
 
   // Venue-anchor the day boundaries to the site's civil day, not the browser's
   // (track 017 P3). For a 'days' reservation `from`/`to` are calendar days: the
@@ -302,6 +307,11 @@ export async function saveRentalBooking(input: {
 
   const site = await prisma.site.findUnique({ where: { id: input.siteId } })
   if (!site) return { status: 'error', errors: ['Site not found'] }
+  const rentalGate = await checkChargeAllowed(
+    (site.rentalPaymentType ?? site.type) === 'paid' ? 'rental' : 'pay-on-site',
+    { siteId: site.id },
+  )
+  if (!rentalGate.allowed) return { status: 'error', errors: [rentalGate.message] }
 
   const from = new Date(input.from)
   const to = new Date(input.to)

@@ -79,8 +79,10 @@ vi.mock('@repo/data/payment', () => ({
 // Mock @repo/data/subscription for saveGeneral which calls getEffectiveSubscriptionForUser
 vi.mock('@repo/data/subscription', () => ({
   getEffectiveSubscriptionForUser: vi.fn().mockResolvedValue({
-    features: { OFF_PLATFORM_BILLING: false },
+    tier: 'PRO',
+    features: { OFF_PLATFORM_BILLING: true, ONLINE_PAYMENTS: true, FOOD_AND_BEVERAGE: true },
   }),
+  setupFeatures: vi.fn((e: { features: Record<string, boolean> }) => e.features),
   resolveEffectiveFeatures: vi.fn().mockResolvedValue({}),
   canCreateSite: vi.fn().mockResolvedValue({ allowed: true, currentCount: 0, maxSites: 5, tier: 'PRO', overridden: false }),
 }))

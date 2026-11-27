@@ -52,12 +52,11 @@ not visible in the schema.
 - `computeVatAndBaseAmounts(gross, vatRate)` — reverse VAT: `base = round(gross / (1 + rate/100))`
 - `resolveServiceFee(siteFees, accountFees, settingsFees, serviceCode, tier?)` — three-tier cascade, first match wins
 - `calculateServiceFeeAmount(fee, referenceAmount)` — fixed (`feeAmount`) or percentage calculation
-- `serviceFeeForUnits(fee, { total, units })` — THE commission rule for every charge-time fee
-  (Mollie `applicationFee`, Stripe `application_fee_amount`, Viva `isvAmount`) AND every PLATFORM
-  invoice, so collected === invoiced. Fixed fee: per unit (bed / rental booking line); percentage:
-  once on the total paid. Reservation units = items, rental units = bookings. Orders/tabs/deposits
-  use `calculateServiceFeeAmount` (single unit, identical result). Pinned by
-  `payment.commission-parity.integration.test.ts`.
+- `serviceFeeForPayment(fee, { total })` — THE commission rule for every charge-time fee
+  (Mollie `applicationFee`, Stripe `application_fee_amount`, Viva `isvAmount`, card at the venue
+  included) AND every PLATFORM invoice, so collected === invoiced. Fixed fee: ONCE per payment
+  (the €0.49 per-sale plan fee, 2026-11-27; it was per bed before); percentage: once on the total
+  paid. Pinned by `payment.commission-parity.integration.test.ts`.
 - `computeInvoiceHash({ seriesKey, invoiceNumber, invoicedAt, totalAmount, issuerVatNumber,
   previousHash })` — versioned SHA-256 chain (`invoice-series.ts`); `seriesKey` binds a record to its issuer's chain
 

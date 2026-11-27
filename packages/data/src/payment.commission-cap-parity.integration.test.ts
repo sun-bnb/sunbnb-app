@@ -35,9 +35,10 @@ import {
   processConfirmedRentalBooking,
   resolveServiceFee,
   calculateServiceFeeAmount,
+  serviceFeeForPayment,
 } from './payment'
 import { capMonthKey, CAP_ENTRY_STATUS, releaseAbandonedCapEntries } from './commission-cap'
-import { PRICING_TIERS, PRICING_TIER_ORDER, COMMISSIONED_SERVICE_CODES } from './pricing-tiers'
+import { PRICING_TIER_ORDER, COMMISSIONED_SERVICE_CODES, platformPerSaleFee } from './pricing-tiers'
 
 const OPTS = { redirectUrl: 'https://x/r', webhookUrl: 'https://x/w' }
 
@@ -72,7 +73,7 @@ function stubMollie(paymentId: string) {
  * published plan has a cap today, so the plan row is given the CR-002 terms
  * explicitly (2% on sunbeds + rentals, 0% F&B, EUR 199 per site per month).
  */
-const CAPPED_RATES: Record<string, number> = { 'sunbed-rental': 2, 'equipment-rental': 2, 'food-and-beverage': 0 }
+const CAPPED_RATES: Record<string, number> = { 'sunbed-rental': 2, 'equipment-rental': 2, 'food-and-beverage': 0, 'no-show-deposit': 0 }
 async function cappedPlanSite(accountFee?: Record<string, unknown>) {
   const user = await createTestUser()
   await createTestPartnerAccount(user.id, { mollieAccessToken: 'tok', mollieProfileId: 'pfl_1' })
@@ -218,7 +219,7 @@ describe('commission cap (capped plan): collected === invoiced', () => {
   })
 })
 
-describe('CR-002 (M-68): card at the venue takes 0 commission and never touches the cap', () => {
+describe('card at the venue takes the same fee as online and counts toward the cap (2026-11-27)', () => {
   /** A completed card-present reservation of EUR `total`, invoiced through processConfirmedReservation. */
   async function cardPresent(userId: string, siteId: string, total: number, ref: string) {
     const a = await createTestInventoryItem(userId, siteId, { number: Math.floor(Math.random() * 1e6) })
@@ -229,59 +230,54 @@ describe('CR-002 (M-68): card at the venue takes 0 commission and never touches 
     return { res, platform, partner }
   }
 
-  it('Viva terminal (viva_): PARTNER invoice gross, NO PLATFORM invoice, no cap entry', async () => {
+  it('Viva terminal (viva_): PARTNER invoice gross, PLATFORM invoice carries the plan fee', async () => {
     const { user, site } = await cappedPlanSite()
     const { res, platform, partner } = await cardPresent(user.id, site.id, 100, 'viva_sess-cardpresent-1')
     expect(partner.totalAmount).toBe(100)
-    expect(platform).toBeNull() // collected (ISV fee 0) === invoiced (0)
-    expect(await prisma.commissionCapEntry.count({ where: { sourceKey: `reservation:${res.id}` } })).toBe(0)
-    expect(await prisma.commissionCapEntry.count({ where: { siteId: site.id } })).toBe(0)
+    expect(platform?.totalAmount).toBe(2)
+    expect(await prisma.commissionCapEntry.count({ where: { sourceKey: `reservation:${res.id}` } })).toBe(1)
   })
 
-  it('Tap to Pay (stripe_pi_): PLATFORM invoice carries the processing pass-through only, no commission, no cap entry', async () => {
+  it('Tap to Pay (stripe_pi_): PLATFORM invoice carries the fee plus the processing pass-through', async () => {
     const { user, site } = await cappedPlanSite()
     const { platform } = await cardPresent(user.id, site.id, 100, 'stripe_pi_cardpresent_1')
-    // A Stripe ref still gets a processing-only PLATFORM invoice; its whole total is the pass-through.
     expect(platform).not.toBeNull()
     expect(platform!.processingFee).toBeGreaterThan(0)
-    expect(platform!.totalAmount).toBe(platform!.processingFee)
-    expect(await prisma.commissionCapEntry.count({ where: { siteId: site.id } })).toBe(0)
+    expect(platform!.totalAmount).toBeCloseTo(2 + platform!.processingFee!, 2)
   })
 
-  it('card-present sales leave the month\'s headroom intact: EUR 198 used + a EUR 500 card sale → the next online booking still takes the EUR 1.00 headroom', async () => {
+  it('card-present sales use the month\'s headroom: EUR 198 used + a EUR 100 card sale → EUR 1.00', async () => {
     const { user, site } = await cappedPlanSite()
     await usedBefore(site.id, 198)
-    await cardPresent(user.id, site.id, 500, 'viva_sess-cardpresent-2')
-    await cardPresent(user.id, site.id, 500, 'stripe_pi_cardpresent_2')
-    const r = await reservationAllPaths(user.id, site.id, 100, 'tr_cap9')
-    expect(r).toEqual({ viva: 1, stripe: 1, mollie: 1, invoice: 1 })
+    const { platform } = await cardPresent(user.id, site.id, 100, 'viva_sess-cardpresent-2')
+    expect(platform?.totalAmount).toBe(1)
   })
 
-  it('even a negotiated account fee is not charged on card at the venue', async () => {
+  it('a negotiated account fee applies on card at the venue too', async () => {
     const { user, site } = await cappedPlanSite({ serviceCode: 'sunbed-rental', chargeType: 'percentage', percentage: 5, feeAmount: null })
     const { platform } = await cardPresent(user.id, site.id, 100, 'viva_sess-cardpresent-3')
-    expect(platform).toBeNull()
+    expect(platform?.totalAmount).toBe(5)
   })
 })
 
-describe('plan rates: the same % on F&B as on sunbeds; negotiated fees still win', () => {
+describe('the plan: EUR 0.49 once per sale, on every sale type; negotiated fees still win', () => {
   const platformRows = PRICING_TIER_ORDER.flatMap((tier) =>
     COMMISSIONED_SERVICE_CODES.map((code) => ({
       siteId: null, accountId: null, serviceCode: code, subscriptionTier: tier as SubscriptionTier,
-      chargeType: 'percentage', percentage: PRICING_TIERS[tier].commissionPercent[code], feeAmount: null,
+      chargeType: 'fixed', percentage: null, feeAmount: platformPerSaleFee(tier),
     })),
   ) as never[]
 
-  it.each(PRICING_TIER_ORDER)('%s: a EUR 100 F&B order takes the plan rate', (tier) => {
-    const fee = resolveServiceFee([], [], platformRows, 'food-and-beverage', tier)
-    expect(calculateServiceFeeAmount(fee, 100)).toBe(PRICING_TIERS[tier].commissionPercent['sunbed-rental'])
+  it.each(COMMISSIONED_SERVICE_CODES)('%s: a EUR 100 sale on the plan takes EUR 0.49', (code) => {
+    const fee = resolveServiceFee([], [], platformRows, code, 'PRO')
+    expect(serviceFeeForPayment(fee, { total: 100 })).toBe(0.49)
   })
 
-  it('a site fee beats an account fee beats the plan rate', () => {
+  it('a site fee beats an account fee beats the plan fee', () => {
     const site = [{ siteId: 's', accountId: null, serviceCode: 'sunbed-rental', chargeType: 'percentage', percentage: 1, feeAmount: null }] as never[]
-    const account = [{ siteId: null, accountId: 'a', serviceCode: 'sunbed-rental', chargeType: 'percentage', percentage: 4, feeAmount: null }] as never[]
+    const account = [{ siteId: null, accountId: 'a', serviceCode: 'sunbed-rental', chargeType: 'fixed', percentage: null, feeAmount: 0.25 }] as never[]
     expect(calculateServiceFeeAmount(resolveServiceFee(site, account, platformRows, 'sunbed-rental', 'PRO'), 100)).toBe(1)
-    expect(calculateServiceFeeAmount(resolveServiceFee([], account, platformRows, 'sunbed-rental', 'PRO'), 100)).toBe(4)
-    expect(calculateServiceFeeAmount(resolveServiceFee([], [], platformRows, 'sunbed-rental', 'PRO'), 100)).toBe(3)
+    expect(calculateServiceFeeAmount(resolveServiceFee([], account, platformRows, 'sunbed-rental', 'PRO'), 100)).toBe(0.25)
+    expect(calculateServiceFeeAmount(resolveServiceFee([], [], platformRows, 'sunbed-rental', 'PRO'), 100)).toBe(0.49)
   })
 })

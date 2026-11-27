@@ -78,7 +78,9 @@ const startTap = async () => {
 }
 
 describe('collect.start tap-to-pay', () => {
-  it('writes stripe_pi_ ref + processing, returns the tapToPay tuple, fee = pass-through only (CR-002: no commission on card at the venue)', async () => {
+  it('writes stripe_pi_ ref + processing, returns the tapToPay tuple, fee = per-sale fee + pass-through', async () => {
+    const settings = await createTestSettings()
+    await createTestServiceFee(settings.id, { siteId: site.id, serviceCode: 'sunbed-rental', chargeType: 'fixed', feeAmount: 0.49, percentage: null })
     const { r, res } = await startTap()
     expect(res.outcome).toBe('applied')
     if (res.outcome === 'applied') {
@@ -93,7 +95,7 @@ describe('collect.start tap-to-pay', () => {
     expect(after.anonId).toBeNull()
     expect(m.createTerminalPaymentIntent).toHaveBeenCalledWith(expect.objectContaining({
       amount: 10, stripeAccount: ACCT,
-      applicationFee: 0.4, // CR-002 default (c): no commission; pass-through round(10*1.5% + 0.25) = 0.40
+      applicationFee: 0.89, // per-sale fee 0.49 + pass-through round(10*1.5% + 0.25) = 0.40
       meta: { type: 'reservation', entityId: r.id, siteId: site.id, collect: true },
     }))
   })
@@ -116,11 +118,11 @@ describe('collect.start tap-to-pay', () => {
     expect((await reload(r.id)).status).toBe('paid-in-cash')
   })
 
-  it('even a 150% site fee takes no commission on Tap to Pay: pass-through only (CR-002 default (c))', async () => {
+  it('a fee above the sale amount is clamped below it by the fee policy', async () => {
     const settings = await createTestSettings()
     await createTestServiceFee(settings.id, { siteId: site.id, chargeType: 'percentage', percentage: 150 })
     await startTap()
-    expect(m.createTerminalPaymentIntent.mock.calls[0]![0].applicationFee).toBe(0.4)
+    expect(m.createTerminalPaymentIntent.mock.calls[0]![0].applicationFee).toBeLessThan(10)
   })
 
   it('demo mode keeps the pi_demo_ short-circuit and never touches Stripe', async () => {

@@ -63,7 +63,7 @@ type FormData = {
 
 const emptyForm: FormData = {
   settingsId: "",
-  chargeType: "percentage",
+  chargeType: "fixed", // plan fees are a fixed amount per sale (2026-11-27)
   feeAmount: "",
   percentage: "",
   serviceCode: "",
@@ -72,9 +72,9 @@ const emptyForm: FormData = {
 
 const tierTabs = [
   { value: "", label: "Default" },
-  { value: "STARTER", label: "Starter" },
-  { value: "PRO", label: "Pro" },
-  { value: "BUSINESS", label: "Business" },
+  { value: "STARTER", label: "Not subscribed" },
+  { value: "PRO", label: "Sunbnb (plan)" },
+  { value: "BUSINESS", label: "Custom" },
 ]
 
 const chargeTypes = [

@@ -29,10 +29,13 @@ export {
   UNLIMITED_SITES,
   COMMISSIONED_SERVICE_CODES,
   CAPPED_SERVICE_CODES,
+  PUBLISHED_TIER_ORDER,
+  PLAN_PER_SALE_FEE,
+  platformPerSaleFee,
   planRowMaxSites,
 } from './pricing-tiers'
 export type { PricingTierSpec, CommissionedServiceCode } from './pricing-tiers'
-import { DEFAULT_TIER, PRICING_TIERS, UNLIMITED_SITES } from './pricing-tiers'
+import { DEFAULT_TIER, FEATURED_TIER, PRICING_TIERS, UNLIMITED_SITES } from './pricing-tiers'
 
 // ─── Feature Catalog ────────────────────────────────────────────────────────
 
@@ -94,6 +97,19 @@ export function resolveEffectiveFeatures(
     out[key] = overrides?.[key] ?? TIER_FEATURE_DEFAULTS[t]?.[key] ?? false
   }
   return out
+}
+
+/**
+ * The features a partner may SET UP (site type, products, rentals). A partner who has
+ * not subscribed (DEFAULT_TIER) sets up as on the plan, so it can prepare its venue
+ * before subscribing; taking payments is gated separately (`@repo/data/plan-gate`
+ * CHARGE_GATES, on the effective features). Pure.
+ */
+export function setupFeatures(effective: {
+  tier: SubscriptionTier
+  features: Record<SubscriptionFeatureKey, boolean>
+}): Record<SubscriptionFeatureKey, boolean> {
+  return effective.tier === DEFAULT_TIER ? { ...TIER_FEATURE_DEFAULTS[FEATURED_TIER] } : effective.features
 }
 
 // ─── Subscription Resolver ──────────────────────────────────────────────────
@@ -231,12 +247,12 @@ export type PlanChangeResult =
  * THE writer of a partner's plan (Subscription.planId), for the partner's
  * subscription page and for admin.
  *
- * - A partner moves itself here only onto a FREE self-serve plan (Starter), and only
- *   while it has no paid Stripe subscription. A paid plan is bought through Stripe
- *   Checkout (`syncStripeSubscription` sets it from the webhook); a paying partner
- *   changes or cancels through the Stripe billing portal (cancel → back to Starter
- *   in `handleSubscriptionCanceled`).
- * - Plans with `selfServe: false` (none today) are custom agreements set up by us:
+ * - A partner moves itself here only onto a FREE self-serve tier (STARTER, "not
+ *   subscribed"), and only while it has no paid Stripe subscription. The plan is bought
+ *   through Stripe Checkout (`syncStripeSubscription` sets it from the webhook); a paying
+ *   partner changes or cancels through the Stripe billing portal (cancel → back to
+ *   STARTER in `handleSubscriptionCanceled`, which stops payments).
+ * - Plans with `selfServe: false` (Custom) are agreements set up by us:
  *   a partner can neither pick nor leave one, and leaving one drops its agreement —
  *   the CustomSubscription row and the partner-level ServiceFee rows.
  * - A partner's move to a plan whose limits it already exceeds is refused, with

@@ -1,5 +1,6 @@
 import prisma from '@repo/data/PrismaCient'
 import { getSiteFeeContext } from '@repo/data/payment'
+import { setupFeatures } from '@repo/data/subscription'
 import { resolveServiceFee } from '@repo/data/payment'
 import {
   isSelectableProvider,
@@ -87,7 +88,12 @@ export default async function SitePage(
   if (site.userId) {
     const ctx = await getSiteFeeContext(params.id)
     ;(site as any).subscriptionTier = ctx.tier
+    // Setup features (a partner who has not subscribed sets up as on the plan) + whether
+    // the account can take payments / go live now (the General tab's visibility card).
     ;(site as any).subscriptionFeatures = ctx.features
+      ? setupFeatures({ tier: ctx.tier ?? 'STARTER', features: ctx.features })
+      : null
+    site.canTakePayments = ctx.features?.ONLINE_PAYMENTS ?? false
     // Provider-neutral payment state (track 028): token-free readiness of the site's
     // EFFECTIVE provider + how a card can be taken in person. Never ship the token.
     const readinessAccount = toReadinessAccount(ctx.partnerAccount ?? {})

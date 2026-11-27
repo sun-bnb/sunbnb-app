@@ -5,6 +5,7 @@ import {
   createTestSite,
   createTestPartnerAccount,
   createTestSubscription,
+  ensureOwnerOnPlan,
 } from '@/app/test/fixtures'
 
 // ---------------------------------------------------------------------------
@@ -263,6 +264,7 @@ describe('setSiteStatus', () => {
   it('persists a valid status change to the database', async () => {
     const user = await createTestUser()
     const site = await createTestSite(user.id, { status: 'hidden' })
+    await ensureOwnerOnPlan(user.id)
     mockUserId = user.id
 
     const result = await setSiteStatus(site.id, 'active')

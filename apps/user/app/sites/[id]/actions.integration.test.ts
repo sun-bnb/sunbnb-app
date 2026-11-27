@@ -20,12 +20,19 @@ import { getAvailabilityForItems } from '@/service/availabilityService'
 import { cleanDatabase, disconnectDatabase, prisma } from '@/app/test/setup'
 import {
   createTestUser,
-  createTestSite,
+  createTestSite as createBareTestSite,
+  putOwnerOnPro,
   createTestInventoryItem,
   createTestSunbedGroup,
   createTestRentalItem,
   createTestRentalBooking,
 } from '@/app/test/fixtures'
+
+/** A venue whose owner is on the plan (an owner with no plan takes no bookings). */
+async function createTestSite(userId: string, overrides: Record<string, any> = {}) {
+  await putOwnerOnPro(userId)
+  return createBareTestSite(userId, overrides)
+}
 
 const mockAuth = vi.mocked(auth)
 // The action validates via the SCOPED variant since track 020 P2.

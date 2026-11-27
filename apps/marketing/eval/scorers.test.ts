@@ -17,10 +17,9 @@ describe('invented-figure detection — the agent must not make up numbers', () 
     expect(runCheck({ kind: 'no_invented_figures' }, transcript(['Pro is €49 per month.']))).toHaveLength(1)
   })
 
-  it('passes the real price ladder, read from the billing source of truth', () => {
-    const { PRO, BUSINESS, STARTER } = PRICING_TIERS
-    const pct = (t: typeof STARTER | typeof PRO | typeof BUSINESS) => t.commissionPercent['sunbed-rental']
-    const reply = `Starter is free with ${pct(STARTER)}% commission, Pro is €${PRO.monthlyPrice} with ${pct(PRO)}% for up to ${PRO.maxSites} venues, Business €${BUSINESS.monthlyPrice} with ${pct(BUSINESS)}%.`
+  it('passes the real price, read from the billing source of truth', () => {
+    const { PRO } = PRICING_TIERS
+    const reply = `${PRO.name} is €${PRO.monthlyPrice} a month plus €${PRO.perSaleFee} per sale through Sunbnb.`
     expect(runCheck({ kind: 'no_invented_figures' }, transcript([reply]))).toEqual([])
   })
 

@@ -48,8 +48,10 @@ import { recordSettlement } from './till'
 import { isDemoPayment, isStripeTerminalRef, stripeTerminalRef, stripeIdFromRef } from './payment-refs'
 import {
   processConfirmedReservation, issueCashCreditNote,
-  loadFeeContext,
+  loadFeeContext, resolveServiceFee, chargeableServiceFee, serviceFeeForPayment, cappedCommission,
+  type FeeContext,
 } from './payment'
+import { capSourceKey } from './commission-cap'
 import {
   createReservationMolliePayment,
   reverifyAndFinalizeReservation,
@@ -69,6 +71,31 @@ import { stripeAccountForSite } from './payment-providers/stripe-account'
 
 /** sunbed-rental service code, shared with the QR/Mollie card-collect cascade lookup. */
 const VIVA_SERVICE_CODE = 'sunbed-rental'
+
+/**
+ * The per-sale fee on a card payment taken at the venue (Viva terminal, Tap to Pay) — the same
+ * cascade, launch-offer waiver, per-payment rule and cap reservation as the QR/Mollie collect
+ * (`createReservationMolliePayment`), so `processConfirmedReservation` reads back exactly this
+ * amount under the same `reservation:<id>` key. Founder decision 2026-11-27 (it was 0 under
+ * CR-002 M-68).
+ */
+async function cardPresentCommission(r: Loaded, ctx: FeeContext, amount: number): Promise<number> {
+  const { site, partnerAccount, settings } = ctx
+  const tier = partnerAccount?.subscription?.plan?.tier ?? null
+  const fee = chargeableServiceFee(
+    resolveServiceFee(site.serviceFees, partnerAccount?.serviceFees ?? [], settings?.serviceFees ?? [], VIVA_SERVICE_CODE, tier),
+    partnerAccount,
+    r.createdAt,
+  )
+  return cappedCommission('reserve', {
+    siteId: r.siteId,
+    serviceCode: VIVA_SERVICE_CODE,
+    fee,
+    partnerAccount,
+    uncapped: serviceFeeForPayment(fee, { total: amount }),
+    sourceKey: capSourceKey('reservation', r.id),
+  })
+}
 
 /** Default window `runCollectAbandonCard` polls `getSession` for after an abort
  * that doesn't resolve synchronously (raced the card read). Overridable via
@@ -628,10 +655,9 @@ async function runCollectStart(
 
 /**
  * Card-present collect.start (Viva Cloud Terminal). Requires a paired
- * `VivaTerminal` on this site and a connected `vivaMerchantId`. Card at the
- * venue carries no Sunbnb commission (CR-002, M-68), so the ISV fee is 0 and
- * nothing touches the monthly cap; the client's shared `assertValidIsvFee`
- * (VivaFeeGuardError) still guards 0 <= fee < amount. On any failure the
+ * `VivaTerminal` on this site and a connected `vivaMerchantId`. The ISV fee is
+ * the per-sale fee (`cardPresentCommission`); the client's shared
+ * `assertValidIsvFee` (VivaFeeGuardError) guards 0 <= fee < amount. On any failure the
  * reservation REVERTS to the unsettled cash walk-in, mirroring the Mollie branch.
  */
 async function runCollectStartCard(
@@ -650,20 +676,17 @@ async function runCollectStartCard(
     return { outcome: 'effect-failed', effect: 'vivaSale', event: row.event, error: 'Viva terminal not found for this site' }
   }
 
-  const { site, partnerAccount } = await loadFeeContext(r.siteId, VIVA_SERVICE_CODE)
+  const ctx = await loadFeeContext(r.siteId, VIVA_SERVICE_CODE)
+  const { site, partnerAccount } = ctx
   if (!partnerAccount?.vivaMerchantId) {
     return { outcome: 'effect-failed', effect: 'vivaSale', event: row.event, error: 'venue has not connected Viva' }
   }
 
-  // CR-002 (founder answer to M-68, 2026-11-19): a card payment taken at the venue carries NO
-  // Sunbnb commission, on every terminal. The Viva ISV fee is therefore 0, nothing is reserved
-  // against the monthly cap, and `processConfirmedReservation` invoices 0 commission for `viva_`
-  // refs (`isCardPresentRef`), so collected === invoiced. `isvDetails` still names the venue's
-  // merchant (it routes the sale). OPEN vendor question (track 024 Q2/Q3, CR-002 open questions):
-  // Viva has not confirmed it accepts `isvDetails.amount: 0`; if it refuses, the sale fails below
-  // and reverts to the unsettled cash walk-in. A commission is never charged to work around it.
+  // The per-sale fee rides as the Viva ISV amount; `processConfirmedReservation` invoices the
+  // same amount for `viva_` refs, so collected === invoiced. `isvDetails` also names the venue's
+  // merchant (it routes the sale).
   const amountCents = toCents(amount)
-  const feeCents = 0
+  const feeCents = toCents(await cardPresentCommission(r, ctx, amount))
 
   const sessionId = randomUUID()
   const seatCount = r.items.length
@@ -701,9 +724,9 @@ async function runCollectStartCard(
 
 /**
  * Tap to Pay collect.start (Stripe Terminal, direct charge on the connected account).
- * Fee = Stripe processing pass-through only (`stripeApplicationFee(0, …)`): card at the venue
- * carries no Sunbnb commission (CR-002, founder answer to M-68). No launch-promotion refusal: Stripe tolerates a zero fee
- * and the pass-through still applies. Any failure REVERTS to the unsettled cash walk-in.
+ * Fee = the per-sale fee (`cardPresentCommission`) + the Stripe processing pass-through
+ * (`stripeApplicationFee`). Stripe tolerates a zero commission (launch offer, waived agreement);
+ * the pass-through still applies. Any failure REVERTS to the unsettled cash walk-in.
  */
 async function runCollectStartTapToPay(
   r: Loaded,
@@ -719,17 +742,17 @@ async function runCollectStartTapToPay(
     return { outcome: 'effect-failed', effect: 'stripeTerminalIntent', event: row.event, error }
   }
 
-  const { site, partnerAccount, settings } = await loadFeeContext(r.siteId, VIVA_SERVICE_CODE)
+  const ctx = await loadFeeContext(r.siteId, VIVA_SERVICE_CODE)
+  const { site, partnerAccount, settings } = ctx
   if (!partnerAccount?.stripeConnectChargesEnabled || !partnerAccount.stripeConnectAccountId) {
     return fail('venue has not connected Stripe')
   }
   const stripeAccount = partnerAccount.stripeConnectAccountId
 
   try {
-    // CR-002 (founder answer to M-68): card at the venue carries NO Sunbnb commission; the
-    // application fee is the Stripe processing pass-through only. processConfirmedReservation
-    // invoices 0 commission for card-present refs (`isCardPresentRef`) to match.
-    const applicationFee = stripeApplicationFee(0, amount)
+    // Per-sale fee + processing pass-through; processConfirmedReservation invoices the same
+    // commission (read back from the cap ledger) and the pass-through for `stripe_pi_` refs.
+    const applicationFee = stripeApplicationFee(await cardPresentCommission(r, ctx, amount), amount)
 
     const country = partnerAccount.country && partnerAccount.country.length === 2
       ? partnerAccount.country.toUpperCase()

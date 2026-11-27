@@ -1,17 +1,18 @@
 /**
  * Plan gating and hamaca limits — SERVER-ONLY.
  *
- * Each plan's defaults come from the catalogue (PRICING_TIERS → TIER_FEATURE_DEFAULTS):
- * online card payments and food-and-drink ordering are on for every plan today, and
- * off-platform billing (an unpaid, pay-on-site site) needs Pro or Business. A
- * per-partner `CustomSubscription.featureOverrides` wins over the plan default.
- * Kept as live machinery so a plan or an agreement can switch a feature off later
- * (CR-002 ran a free plan without online payments).
+ * Each plan's defaults come from the catalogue (PRICING_TIERS → TIER_FEATURE_DEFAULTS).
+ * `ONLINE_PAYMENTS` is the "takes payments through Sunbnb" switch: off on STARTER (not
+ * subscribed), on for the plan and Custom. A partner who has not subscribed can set up
+ * sites but cannot take any payment — online, QR, card at the venue, cash — cannot take
+ * pay-on-site bookings and cannot make a site visible (2026-11-27). A per-partner
+ * `CustomSubscription.featureOverrides` wins over the plan default.
  *
- * The UI hides gated options, but the guest UI is not a security boundary: every
- * charge-creating path (Mollie routes, `createOnlineCheckout` for Stripe / Viva) calls
- * `checkChargeAllowed` itself, resolving the partner from the payable's site or, for
- * tabs and table deposits, from `Restaurant.partnerAccountId` (a User.id).
+ * The UI hides gated options, but the UI is not a security boundary: every
+ * charge-creating path (Mollie routes, `createOnlineCheckout` for Stripe / Viva, the staff
+ * collect / settle actions, guest pay-on-site bookings) calls `checkChargeAllowed` itself,
+ * resolving the partner from the payable's site or, for tabs and table deposits, from
+ * `Restaurant.partnerAccountId` (a User.id).
  *
  * Hamacas: one `InventoryItem` row = one lounger (a balinese bed is one row). Parasols
  * are `SunbedGroup` units and never count. No plan limits them today (null); a venue
@@ -27,15 +28,26 @@ export const CHARGE_GATES = {
   order: ['ONLINE_PAYMENTS', 'FOOD_AND_BEVERAGE'],
   tab: ['ONLINE_PAYMENTS', 'FOOD_AND_BEVERAGE'],
   'table-deposit': ['ONLINE_PAYMENTS', 'FOOD_AND_BEVERAGE'],
+  /** Staff: card at the venue (Viva terminal, Tap to Pay) or a QR collect. */
+  'card-present': ['ONLINE_PAYMENTS'],
+  /** Staff: recording a cash payment (walk-in settle, cash tab close). */
+  cash: ['ONLINE_PAYMENTS'],
+  /** Guest: a booking on an unpaid (pay-on-site) site. */
+  'pay-on-site': ['ONLINE_PAYMENTS'],
+  /** Partner: making a site visible to guests. */
+  'go-live': ['ONLINE_PAYMENTS'],
 } as const satisfies Record<string, readonly SubscriptionFeatureKey[]>
 
 export type ChargeKind = keyof typeof CHARGE_GATES
+
+/** The kinds a guest pays online for (Mollie routes, `createOnlineCheckout`). */
+export type OnlineChargeKind = 'reservation' | 'rental' | 'order' | 'tab' | 'table-deposit'
 
 export type GateResult = { allowed: true } | { allowed: false; feature: SubscriptionFeatureKey; message: string }
 
 /** Guest-facing refusal copy (API error strings; the guest UI already hides the option). */
 export const PLAN_GATE_MESSAGES: Record<SubscriptionFeatureKey, string> = {
-  ONLINE_PAYMENTS: 'This venue takes payment on site only',
+  ONLINE_PAYMENTS: 'This venue is not taking bookings through Sunbnb yet',
   FOOD_AND_BEVERAGE: 'Food and drink ordering is not available at this venue',
   OFF_PLATFORM_BILLING: 'Pay-on-site mode is not available for this venue',
 }
@@ -158,7 +170,7 @@ export function hamacaLimitMessage(r: Pick<HamacaLimitResult, 'current' | 'limit
 // ─── Online checkout (Stripe / Viva) ───────────────────────────────────────
 
 export type CheckoutGateInput = {
-  kind: ChargeKind
+  kind: OnlineChargeKind
   reservationId?: string
   orderId?: string
   rentalBookingIds?: string[]

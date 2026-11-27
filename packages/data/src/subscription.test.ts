@@ -9,6 +9,8 @@ import {
   CAPPED_SERVICE_CODES,
   DEFAULT_TIER,
   FEATURED_TIER,
+  PUBLISHED_TIER_ORDER,
+  platformPerSaleFee,
   planRowMaxSites,
   planFitIssues,
   UNLIMITED_SITES,
@@ -43,22 +45,22 @@ describe('resolveEffectiveSubscription', () => {
     expect(result.maxSites).toBe(5)
   })
 
-  it('falls back to plan maxSites when custom.maxSites is null', () => {
+  it('no plan sets a site limit: unlimited when custom.maxSites is null', () => {
     const result = resolveEffectiveSubscription(
       makePlan({ maxSites: 3 }),
       { maxSites: null },
     )
-    expect(result.maxSites).toBe(3)
+    expect(result.maxSites).toBe(UNLIMITED_SITES)
   })
 
-  it('falls back to 1 when both plan and custom are null', () => {
+  it('unlimited when both plan and custom are null', () => {
     const result = resolveEffectiveSubscription(null, null)
-    expect(result.maxSites).toBe(1)
+    expect(result.maxSites).toBe(UNLIMITED_SITES)
   })
 
-  it('falls back to 1 when plan is null and custom is null', () => {
+  it('unlimited when plan is null and custom is null', () => {
     const result = resolveEffectiveSubscription(null, { maxSites: null })
-    expect(result.maxSites).toBe(1)
+    expect(result.maxSites).toBe(UNLIMITED_SITES)
   })
 
   it('isCustom is true when custom record exists with a non-null maxSites', () => {
@@ -89,17 +91,17 @@ describe('resolveEffectiveSubscription', () => {
     expect(result.tier).toBe('PRO')
   })
 
-  it('name falls back to Starter when plan is null', () => {
+  it('name falls back to "Not subscribed" when plan is null', () => {
     const result = resolveEffectiveSubscription(null, null)
-    expect(result.name).toBe('Starter')
+    expect(result.name).toBe('Not subscribed')
   })
 
   it('name comes from the catalogue, not the stored row name', () => {
     const result = resolveEffectiveSubscription(
-      makePlan({ tier: 'PRO', name: 'Temporada' }),
+      makePlan({ tier: 'PRO', name: 'Pro' }),
       null,
     )
-    expect(result.name).toBe('Pro')
+    expect(result.name).toBe('Sunbnb')
   })
 
   it('monthlyPrice falls back to 0 when plan is null', () => {
@@ -205,99 +207,65 @@ describe('resolveEffectiveFeatures', () => {
 
 // ─── PRICING_TIERS (the published catalogue) ────────────────────────────────
 //
-// Starter free + 6%, Pro EUR 29 / month + 3%, Business EUR 79 / month + 1.5%,
-// 1 / 3 / 10 sites, the same rate on every purchase type.
+// One plan (EUR 29 / month + EUR 0.49 per sale) plus Custom (quote-only). STARTER is
+// "not subscribed": the signup default, never published, cannot take payments.
 
 describe('PRICING_TIERS', () => {
-  it('covers every tier the enum can hold, free first', () => {
+  it('covers every tier the enum can hold; the default is not subscribed', () => {
     expect(PRICING_TIER_ORDER).toEqual(Object.keys(PRICING_TIERS))
-    expect(PRICING_TIER_ORDER[0]).toBe('STARTER')
     expect(DEFAULT_TIER).toBe('STARTER')
   })
 
-  it('names are Starter, Pro and Business; Pro is featured', () => {
-    expect(PRICING_TIER_ORDER.map((t) => PRICING_TIERS[t].name)).toEqual(['Starter', 'Pro', 'Business'])
+  it('publishes the plan and Custom, in that order; the plan is the featured one', () => {
+    expect(PUBLISHED_TIER_ORDER).toEqual(['PRO', 'BUSINESS'])
+    expect(PUBLISHED_TIER_ORDER.map((t) => PRICING_TIERS[t].name)).toEqual(['Sunbnb', 'Custom'])
     expect(FEATURED_TIER).toBe('PRO')
+    expect(PRICING_TIERS.STARTER.published).toBe(false)
   })
 
-  it('only Business carries the branded booking page', () => {
-    expect(PRICING_TIER_ORDER.filter((t) => PRICING_TIERS[t].brandedBookingPage)).toEqual(['BUSINESS'])
+  it('the plan: EUR 29 / month, EUR 0.49 per sale, self-serve', () => {
+    expect(PRICING_TIERS.PRO.monthlyPrice).toBe(29)
+    expect(PRICING_TIERS.PRO.perSaleFee).toBe(0.49)
+    expect(PRICING_TIERS.PRO.selfServe).toBe(true)
+    expect(PRICING_TIERS.PRO.quoteOnly).toBe(false)
   })
 
-  it('monthly price: Starter free, Pro 29, Business 79', () => {
-    expect(PRICING_TIER_ORDER.map((t) => PRICING_TIERS[t].monthlyPrice)).toEqual([0, 29, 79])
+  it('Custom is quote-only and set up by us; its platform default is the plan fee', () => {
+    expect(PRICING_TIERS.BUSINESS.quoteOnly).toBe(true)
+    expect(PRICING_TIERS.BUSINESS.selfServe).toBe(false)
+    expect(PRICING_TIERS.BUSINESS.perSaleFee).toBeNull()
+    expect(PRICING_TIER_ORDER.map((t) => platformPerSaleFee(t))).toEqual([0.49, 0.49, 0.49])
   })
 
-  it('commission: 6% / 3% / 1.5%, the same on every purchase type', () => {
-    const expected = { STARTER: 6, PRO: 3, BUSINESS: 1.5 } as const
+  it('no site limit, no sunbed limit and no commission cap on any tier', () => {
     for (const tier of PRICING_TIER_ORDER) {
-      for (const code of COMMISSIONED_SERVICE_CODES) {
-        expect(PRICING_TIERS[tier].commissionPercent[code]).toBe(expected[tier])
-      }
-    }
-  })
-
-  it('sites 1 / 3 / 10; no sunbed limit and no commission cap on any plan', () => {
-    expect(PRICING_TIER_ORDER.map((t) => PRICING_TIERS[t].maxSites)).toEqual([1, 3, 10])
-    expect(PRICING_TIER_ORDER.map((t) => planRowMaxSites(t))).toEqual([1, 3, 10])
-    for (const tier of PRICING_TIER_ORDER) {
+      expect(PRICING_TIERS[tier].maxSites).toBeNull()
+      expect(planRowMaxSites(tier)).toBe(UNLIMITED_SITES)
       expect(PRICING_TIERS[tier].maxHamacasPerSite).toBeNull()
       expect(PRICING_TIERS[tier].monthlyCommissionCapPerSite).toBeNull()
     }
   })
 
-  it('every plan is public and self-serve', () => {
-    for (const tier of PRICING_TIER_ORDER) {
-      expect(PRICING_TIERS[tier].quoteOnly).toBe(false)
-      expect(PRICING_TIERS[tier].selfServe).toBe(true)
+  it('not subscribed takes no payments; the plan and Custom take everything', () => {
+    expect(resolveEffectiveFeatures('STARTER', null)).toEqual({
+      ONLINE_PAYMENTS: false, FOOD_AND_BEVERAGE: false, OFF_PLATFORM_BILLING: false,
+    })
+    for (const tier of ['PRO', 'BUSINESS'] as const) {
+      expect(resolveEffectiveFeatures(tier, null)).toEqual({
+        ONLINE_PAYMENTS: true, FOOD_AND_BEVERAGE: true, OFF_PLATFORM_BILLING: true,
+      })
+      expect(PRICING_TIERS[tier].brandedBookingPage).toBe(true)
     }
   })
 
-  it('moving up never costs capacity, and lowers the commission', () => {
-    for (let i = 1; i < PRICING_TIER_ORDER.length; i++) {
-      const lo = PRICING_TIERS[PRICING_TIER_ORDER[i - 1]!]
-      const hi = PRICING_TIERS[PRICING_TIER_ORDER[i]!]
-      expect(planRowMaxSites(PRICING_TIER_ORDER[i]!)).toBeGreaterThan(planRowMaxSites(PRICING_TIER_ORDER[i - 1]!))
-      for (const code of COMMISSIONED_SERVICE_CODES) {
-        expect(hi.commissionPercent[code]).toBeLessThan(lo.commissionPercent[code])
-      }
-    }
-  })
-
-  it('every plan takes online payments and food and drink orders', () => {
-    for (const tier of PRICING_TIER_ORDER) {
-      expect(resolveEffectiveFeatures(tier, null).ONLINE_PAYMENTS).toBe(true)
-      expect(resolveEffectiveFeatures(tier, null).FOOD_AND_BEVERAGE).toBe(true)
-    }
-  })
-
-  it('off-platform billing (pay on site) needs Pro or Business', () => {
-    expect(PRICING_TIER_ORDER.map((t) => resolveEffectiveFeatures(t, null).OFF_PLATFORM_BILLING)).toEqual([
-      false,
-      true,
-      true,
-    ])
-  })
-
-  it('an entitlement is never withdrawn by moving up', () => {
-    const keys = Object.keys(TIER_FEATURE_DEFAULTS.STARTER) as (keyof typeof TIER_FEATURE_DEFAULTS.STARTER)[]
-    for (const key of keys) {
-      let seenTrue = false
-      for (const tier of PRICING_TIER_ORDER) {
-        const value = resolveEffectiveFeatures(tier, null)[key]
-        if (seenTrue) expect(value).toBe(true)
-        if (value) seenTrue = true
-      }
-    }
-  })
-
-  it('names every consumer purchase type, and caps only sunbeds and rentals', () => {
+  it('names every sale type, and caps only sunbeds and rentals', () => {
     // Seeding a code here creates its platform fee rows; omitting one silently
-    // drops that purchase type to the tier-null default (a flat EUR 1).
+    // drops that sale type to the tier-null default (a flat EUR 1).
     expect([...COMMISSIONED_SERVICE_CODES]).toEqual([
       'sunbed-rental',
       'food-and-beverage',
       'equipment-rental',
+      'no-show-deposit',
     ])
     expect([...CAPPED_SERVICE_CODES]).toEqual(['sunbed-rental', 'equipment-rental'])
   })
@@ -339,9 +307,9 @@ describe('resolveEffectiveSubscription — hamacas and cap', () => {
 })
 
 describe('site limits', () => {
-  it('Business allows 10 sites', () => {
+  it('Custom has no site limit unless the agreement sets one', () => {
     const r = resolveEffectiveSubscription(makePlan({ tier: 'BUSINESS', maxSites: 10 }), null)
-    expect(r.maxSites).toBe(10)
+    expect(r.maxSites).toBe(UNLIMITED_SITES)
   })
 
   it('an agreement limit wins', () => {
@@ -357,20 +325,8 @@ describe('site limits', () => {
 describe('planFitIssues', () => {
   const site = (id: string, hamacas: number) => ({ id, name: `Site ${id}`, hamacas })
 
-  it('fits Starter with one site of any size', () => {
-    expect(planFitIssues('STARTER', [site('a', 500)])).toBeNull()
-  })
-
-  it('names the site limit Starter would be over', () => {
-    expect(planFitIssues('STARTER', [site('a', 150), site('b', 20)])).toEqual({
-      sites: { current: 2, limit: 1 },
-      hamacas: [],
-    })
-  })
-
-  it('Pro allows 3 sites, Business 10', () => {
-    expect(planFitIssues('PRO', [site('a', 300), site('b', 1), site('c', 1)])).toBeNull()
-    expect(planFitIssues('PRO', [site('a', 1), site('b', 1), site('c', 1), site('d', 1)])?.sites).toEqual({ current: 4, limit: 3 })
-    expect(planFitIssues('BUSINESS', Array.from({ length: 10 }, (_, i) => site(String(i), 900)))).toBeNull()
+  it('no tier is over a limit, whatever the venues', () => {
+    const many = Array.from({ length: 20 }, (_, i) => site(String(i), 900))
+    for (const tier of PRICING_TIER_ORDER) expect(planFitIssues(tier, many)).toBeNull()
   })
 })
