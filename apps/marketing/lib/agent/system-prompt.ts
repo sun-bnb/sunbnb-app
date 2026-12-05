@@ -15,9 +15,10 @@ function describeProjection(p: unknown): string {
   const proj = p as { input?: { price?: number; onlinePerDay?: number | null }; tiers?: { name: string; monthlyPrice?: number; perSaleFee?: number; monthlyCost: number | null }[] } | null
   if (!proj?.input?.price || !proj.tiers) return ''
   // Projections saved before 2026-11-27 carry the old commission ladder: skip their plan lines.
+  // Since track 035 the per-sale fee is the guest's, so older 'at most' monthly figures are not restated.
   const lines = proj.tiers
     .filter((t) => typeof t.perSaleFee === 'number')
-    .map((t) => `${t.name}: €${t.monthlyPrice} a month + €${t.perSaleFee} per sale${t.monthlyCost !== null ? `, at most €${t.monthlyCost} for a 30-day month (one sunbed per booking)` : ''}`)
+    .map((t) => `${t.name}: €${t.monthlyPrice} a month; guests pay a €${t.perSaleFee} service fee per booking on top of the venue's price`)
   return `\n\nTHE PROSPECT'S OWN ESTIMATES (they entered these on the page; restate them as THEIR figures, never extend, extrapolate or add new numbers):\n- Their price: €${proj.input.price} per sunbed per day${proj.input.onlinePerDay != null ? `\n- Their estimate: ${proj.input.onlinePerDay} sunbeds booked online on a typical day` : ''}\n${lines.map((l) => `- ${l}`).join('\n')}`
 }
 

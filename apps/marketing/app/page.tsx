@@ -78,6 +78,8 @@ export default async function LandingPage({
     ['assistant', {}],
     ['paid', {}],
     ['cost', { price: euro(plan.monthlyPrice), fee: euro(plan.perSaleFee ?? 0) }],
+    ['guests', { fee: euro(plan.perSaleFee ?? 0) }],
+    ['safer', {}],
     ['languages', {}],
   ] as const
 

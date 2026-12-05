@@ -598,7 +598,7 @@ export function ProjectionCard({
                 <p className="font-semibold text-gray-900">{l.name}</p>
                 <p className="shrink-0 whitespace-nowrap text-sm text-gray-600">{t('pj_fee', { fee: eur(l.monthlyPrice) })}</p>
               </div>
-              <p className="mt-1 text-sm text-gray-700">{t('pj_keep', { keep: eur(l.keepPerBed), price: eur(p), fee: eur(l.perSaleFee) })}</p>
+              <p className="mt-1 text-sm text-gray-700">{t('pj_keep', { keep: eur(l.keepPerBed), guest: eur(l.guestPays), fee: eur(l.perSaleFee) })}</p>
               {l.monthlyCost !== null && <p key={l.monthlyCost} className="mt-1 animate-[pop_160ms_ease-out] text-sm font-semibold text-gray-900">{t('pj_month', { cost: eur(l.monthlyCost) })}</p>}
             </li>
           ))}

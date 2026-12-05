@@ -34,7 +34,7 @@ export function renderFactSheet(): string {
     const extras = [p.offPlatformBilling ? 'pay-on-site (availability-only) venues' : null, p.brandedBookingPage ? 'branded booking page' : null]
       .filter(Boolean)
       .join(', ')
-    return `- ${p.name} (the plan): €${p.monthlyPrice} a month plus €${(p.perSaleFee ?? 0).toFixed(2)} per sale made through Sunbnb, ${sites}${extras ? `; includes ${extras}` : ''}.`
+    return `- ${p.name} (the plan): €${p.monthlyPrice} a month for the venue, ${sites}${extras ? `; includes ${extras}` : ''}. Guests pay a €${(p.perSaleFee ?? 0).toFixed(2)} Sunbnb service fee per sale made through Sunbnb, on top of the venue's price.`
   }).join('\n')
 
   return [
@@ -46,7 +46,7 @@ export function renderFactSheet(): string {
     '',
     'PRICING',
     plans,
-    'A sale is one payment: a sunbed booking (however many sunbeds), a food & drink order, a tab or a rental. The per-sale fee applies online, by QR and on card at the venue; cash is free. It is deducted from the venue\'s revenue; guests pay only the venue\'s listed price.',
+    'A sale is one payment: a sunbed booking (however many sunbeds), a food & drink order, a tab or a rental. The service fee is paid by the guest on top of the venue\'s price, online, by QR and on card at the venue; cash has no fee. The venue keeps its full price: the fee never comes out of its sales and Sunbnb never invoices it to the venue. A venue that wants an exact total for the guest simply sets its price that much lower. The fee is refunded to the guest when a booking is refunded in full.',
     'There is no free plan. A venue can be set up before subscribing, but takes no bookings or payments until it subscribes.',
     'The plan is billed monthly by card and can be cancelled at any time.',
     'Card processing is billed at the provider\'s cost as its own line, separate from the Sunbnb fee.',

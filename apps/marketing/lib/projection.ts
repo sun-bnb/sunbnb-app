@@ -8,10 +8,9 @@
  *  - every output carries a `trace`: the formula with their numbers, shown on "How is this
  *    calculated?".
  *
- * The plan (2026-11-27): a monthly price plus a fixed fee per sale. A sale is one payment, so a
- * guest booking several sunbeds at once pays the fee once; we don't know how the prospect's
- * sunbeds group into bookings, so the figures assume one sunbed per booking — the most it can
- * cost them. Custom (quote-only) has no public price and is never projected.
+ * The plan (track 035, 2026-12-05): a monthly price; the per-sale fee is a Sunbnb service fee the
+ * GUEST pays on top of the venue's price (once per payment). So the venue keeps its whole price and
+ * its only cost is the monthly price. Custom (quote-only) has no public price and is never projected.
  */
 import { PRICING_TIERS, PRICING_TIER_ORDER } from '@repo/data/pricing-tiers'
 
@@ -35,11 +34,13 @@ export interface TierLine {
   tier: Tier
   name: string
   monthlyPrice: number
-  /** The fixed fee per sale (one payment), in euros. */
+  /** The guest's service fee per sale (one payment), in euros — paid by the guest, not the venue. */
   perSaleFee: number
-  /** What the venue keeps of one online sunbed-day sold on its own (the most the fee can take). */
+  /** What the venue keeps of one online sunbed-day: its whole price. */
   keepPerBed: number
-  /** Only with onlinePerDay: Sunbnb's cost for a 30-day month (plan fee + per-sale fees, at most). */
+  /** What the guest pays for one sunbed booked on its own: the venue's price + the service fee. */
+  guestPays: number
+  /** Only with onlinePerDay: the venue's Sunbnb cost for a 30-day month (the monthly price). */
   monthlyCost: number | null
   trace: string[]
 }
@@ -78,19 +79,17 @@ export function project(input: ProjectionInput): Projection {
   const tiers: TierLine[] = PROJECTED_TIERS.map((tier) => {
     const t = PRICING_TIERS[tier]
     const fee = t.perSaleFee ?? 0
-    const keepPerBed = r2(Math.max(0, price - fee))
+    const keepPerBed = price
+    const guestPays = r2(price + fee)
     const trace = [
-      `${t.name}: ${eur(fee)} per sale. One sunbed at ${eur(price)} booked on its own: you keep ${eur(keepPerBed)}; a guest booking several sunbeds at once pays the fee once.`,
+      `${t.name}: you keep your whole price, ${eur(price)}. The guest pays ${eur(guestPays)}: your price plus Sunbnb's ${eur(fee)} service fee, once per booking however many sunbeds.`,
     ]
     let monthlyCost: number | null = null
     if (online !== null) {
-      const sales = online * MONTH_DAYS
-      monthlyCost = r2(t.monthlyPrice + fee * sales)
-      trace.push(
-        `${t.name} for a ${MONTH_DAYS}-day month: ${eur(t.monthlyPrice)} + ${eur(fee)} × ${sales} sales = ${eur(monthlyCost)} at most (one sunbed per booking; less when guests book several together).`,
-      )
+      monthlyCost = t.monthlyPrice
+      trace.push(`${t.name} for a ${MONTH_DAYS}-day month: ${eur(t.monthlyPrice)}, however many you sell. The service fee is paid by your guests.`)
     }
-    return { tier, name: t.name, monthlyPrice: t.monthlyPrice, perSaleFee: fee, keepPerBed, monthlyCost, trace }
+    return { tier, name: t.name, monthlyPrice: t.monthlyPrice, perSaleFee: fee, keepPerBed, guestPays, monthlyCost, trace }
   })
 
   const trace = monthlyOnline === null ? [] : [`Online in a ${MONTH_DAYS}-day month: ${online} sunbeds × ${eur(price)} × ${MONTH_DAYS} = ${eur(monthlyOnline)} (your estimate).`]

@@ -12,13 +12,14 @@ describe('project — only the catalogue and their own numbers', () => {
     const plan = project({ price: 20, sunbeds: 60 }).tiers[0]!
     expect(plan.perSaleFee).toBe(PRICING_TIERS.PRO.perSaleFee)
     expect(plan.monthlyPrice).toBe(PRICING_TIERS.PRO.monthlyPrice)
-    expect(plan.keepPerBed + plan.perSaleFee).toBe(20)
+    expect(plan.keepPerBed).toBe(20)
+    expect(plan.guestPays).toBe(20 + PRICING_TIERS.PRO.perSaleFee!)
   })
 
-  it('the month figure is the plan fee plus one fee per online sunbed-day (the most it can cost)', () => {
+  it('the month figure is the monthly price only: the per-sale fee is paid by guests', () => {
     const plan = project({ price: 20, sunbeds: 60, onlinePerDay: 10 }).tiers[0]!
-    expect(plan.monthlyCost).toBe(Math.round((29 + 0.49 * 10 * 30) * 100) / 100)
-    expect(plan.trace.join(' ')).toMatch(/at most/)
+    expect(plan.monthlyCost).toBe(PRICING_TIERS.PRO.monthlyPrice)
+    expect(plan.trace.join(' ')).toMatch(/paid by your guests/)
   })
 
   it('without their own online estimate there are NO monthly figures', () => {
@@ -47,7 +48,7 @@ describe('project — only the catalogue and their own numbers', () => {
       for (const online of [null, 0, 1, 60]) {
         const p = project({ price, sunbeds: 60, onlinePerDay: online })
         for (const t of p.tiers) {
-          for (const v of [t.perSaleFee, t.keepPerBed, t.monthlyCost ?? 0]) {
+          for (const v of [t.perSaleFee, t.keepPerBed, t.guestPays, t.monthlyCost ?? 0]) {
             expect(Number.isFinite(v)).toBe(true)
             expect(v).toBeGreaterThanOrEqual(0)
           }
