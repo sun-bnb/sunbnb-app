@@ -15,13 +15,12 @@
  */
 
 import prisma from '@repo/data/PrismaCient'
-import { applyTransition } from '@repo/data/reservation-machine-apply'
-import { processConfirmedReservation } from '@repo/data/payment'
 import { NextRequest } from 'next/server'
 import { getRequestIdentity, verifyOwnership } from '@/app/api/_lib/auth'
 import { isDemoPayment, isValidEntityId } from '@/app/api/_lib/payment-ids'
 import { getPaymentStatus, isPaymentSucceeded, isPaymentFailed } from '@/app/api/_lib/payment-provider'
-import { RESERVATION_PROCESSING, RESERVATION_PAYMENT_FAILED } from '@repo/data/reservation-status'
+import { onPaymentState } from '@/app/api/_lib/payment-events'
+import { RESERVATION_PROCESSING } from '@repo/data/reservation-status'
 
 // ─── Route Handler ──────────────────────────────────────────────────────────
 
@@ -68,17 +67,19 @@ export async function GET(
   if (reservation.status === RESERVATION_PROCESSING && reservation.paymentRef) {
     try {
       if (isDemoPayment(reservation.paymentRef)) {
-        // Demo mode: process immediately without provider verification
-        await processConfirmedReservation(reservation.id)
+        // Demo mode: confirm immediately without provider verification
+        await onPaymentState(null, reservation.paymentRef, 'paid')
       } else {
         // Real payment: verify with the payment provider (Mollie)
         const paymentStatus = await getPaymentStatus(reservation.paymentRef)
 
+        // Guarded confirm / fail keyed by the ref (track 036): a payment the reservation can no
+        // longer honour is refunded (the re-fetch below then shows its real status), and a stale
+        // ref's failure never touches a newer attempt.
         if (isPaymentSucceeded(paymentStatus)) {
-          await processConfirmedReservation(reservation.id)
+          await onPaymentState(null, reservation.paymentRef, 'paid')
         } else if (isPaymentFailed(paymentStatus)) {
-          // Payment failed, canceled, or expired — machine pay.fail (track 018).
-          await applyTransition(reservation.id, 'pay.fail')
+          await onPaymentState(null, reservation.paymentRef, 'failed')
         }
         // else: still processing (Mollie 'open'/'pending') — wait
       }

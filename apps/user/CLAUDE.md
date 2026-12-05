@@ -97,7 +97,7 @@ The payment step (`payment/Payment.tsx`) renders inside the reservation flow —
 | `/api/cron/send-reminders` | GET | Daily 07:00 UTC reminder emails (`CRON_SECRET`) |
 | `/api/cron/prune-telemetry` | GET | Daily 03:20 UTC bounded `device_telemetry` retention sweep (`CRON_SECRET`) |
 | `/api/cron/table-reminders` | GET | Table-reservation reminders (`CRON_SECRET`, `restaurants` flag; not in `vercel.json`) |
-| `/api/cron/table-deposit-cleanup` | GET | Reap stale deposit holds >20 min (`CRON_SECRET`; not in `vercel.json`) |
+| `/api/cron/table-deposit-cleanup` | GET | Close checkout, then reap stale deposit holds >20 min; paid ones confirmed (`CRON_SECRET`, every 15 min) |
 | `/api/hw/[code]/state` | GET | HW device seat state + telemetry uplink (track 019) — **`HW-API.md`** |
 | `/api/hw/[code]/telemetry` | POST | HW legacy telemetry escape hatch → `204` — **`HW-API.md`** |
 
@@ -135,8 +135,9 @@ Webhook/reconcile/create semantics: `.claude/wiki/subsystems/payments.md`; route
   reservationId? })` — dispatch by ref prefix (`providerFromRef`): Mollie, demo, Stripe
   (`stripe_cs_`/`stripe_pi_`, connected account from the entity's partner), Viva online (`vso_`, via
   `getOnlineAdapter('viva')`). `viva-terminal` is never polled here; its refund needs `reservationId`.
-- **`payment-events.ts`**: `parsePaymentMeta`, `findPaymentEntity(ref)`, `onPaymentState(meta, ref,
-  'paid'|'failed')` — the one confirm/revert dispatcher shared by webhooks, reconcile and polls.
+- **`payment-events.ts`**: `parsePaymentMeta`, `findPaymentEntity(ref)`, `onPaymentState(meta|null, ref,
+  'paid'|'failed'|'refunded', {providerAmount})` — the one dispatcher (webhooks, polls, reconcile) onto the
+  guarded `@repo/data/payment-confirm` functions; returns the outcome. `attempt-claim.ts`, `open-checkout.ts`.
 
 ## State Management
 

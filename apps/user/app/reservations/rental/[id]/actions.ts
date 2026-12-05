@@ -5,8 +5,10 @@ import { auth } from '@/app/auth'
 import prisma from '@repo/data/PrismaCient'
 import { isDemoPayment, isValidEntityId } from '@/app/api/_lib/payment-ids'
 import { issueRefund } from '@/app/api/_lib/payment-provider'
+import { closeOpenCheckout } from '@/app/api/_lib/open-checkout'
 import {
   RENTAL_COMPLETE,
+  RENTAL_PROCESSING,
   RENTAL_CANCELED,
   RENTAL_REFUNDED,
   OP_PICKED_UP,
@@ -97,10 +99,28 @@ export async function cancelRentalBooking(bookingId: string, anonId?: string) {
     return { status: 'error', errors: ['Cannot cancel a booking that has already been picked up'] }
   }
 
+  // ── Checkout still open? Close it first (track 036 M2/M4) ─────────────────
+  // A booking canceled while its hosted checkout is open must not be revived by a late payment:
+  // the attempt is abandoned (checkout closed where the provider allows) so a payment that still
+  // lands is refunded in full. If the money had ALREADY arrived, the booking is confirmed here and
+  // falls through to the normal paid-cancel refund below.
+  let status = booking.status
+  if (status === RENTAL_PROCESSING && booking.paymentRef) {
+    try {
+      const outcome = await closeOpenCheckout('rental-booking', [bookingId])
+      if (outcome === 'paid') {
+        const fresh = await prisma.rentalBooking.findUnique({ where: { id: bookingId }, select: { status: true } })
+        status = fresh?.status ?? status
+      }
+    } catch (error) {
+      console.error(`[cancelRentalBooking] Could not close the open checkout for ${bookingId}:`, error)
+    }
+  }
+
   // ── Refund if paid ────────────────────────────────────────────────────────
   // Rentals share a paymentRef across multiple bookings (processConfirmedRentalBooking
   // groups by paymentRef). Issue exactly one refund for the whole group.
-  const isPaid = booking.status === RENTAL_COMPLETE
+  const isPaid = status === RENTAL_COMPLETE
   const hasRealPayment = booking.paymentRef && !isDemoPayment(booking.paymentRef)
 
   if (isPaid && hasRealPayment) {

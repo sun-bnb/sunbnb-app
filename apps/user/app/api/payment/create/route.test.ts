@@ -100,7 +100,7 @@ describe('POST /api/payment/create', () => {
   })
   it.each([
     ['invalid_amount', 400], ['not_found', 404], ['bad_state', 409],
-    ['provider_not_ready', 400], ['provider_error', 502], ['no_checkout', 502],
+    ['provider_not_ready', 400], ['provider_error', 502], ['no_checkout', 502], ['in_progress', 409],
   ])('maps %s to %i', async (reason, status) => {
     mockCreate.mockResolvedValue({ status: 'error', reason, error: 'x' })
     expect((await POST(req(resBody))).status).toBe(status)
@@ -181,6 +181,12 @@ describe('POST /api/payment/create', () => {
     it('does not double-release on provider_error (createOnlineCheckout already did)', async () => {
       mockCreate.mockResolvedValue({ status: 'error', reason: 'provider_error', error: 'x' })
       await POST(req(tabBody))
+      expect(mockRelease).not.toHaveBeenCalled()
+    })
+    it('in_progress: 409 and the tab claim is NOT released (the in-flight request owns it)', async () => {
+      mockCreate.mockResolvedValue({ status: 'error', reason: 'in_progress', error: 'Payment already in progress' })
+      const res = await POST(req(tabBody))
+      expect(res.status).toBe(409)
       expect(mockRelease).not.toHaveBeenCalled()
     })
     it('does not claim when redirect origin is invalid', async () => {

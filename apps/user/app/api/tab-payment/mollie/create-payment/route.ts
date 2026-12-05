@@ -33,10 +33,12 @@ import { loadTabFeeContext, calculateTabTotal } from '@repo/data/payment'
 import { guestChargeForTab, markTabCheckoutStarted } from '@repo/data/guest-charge'
 import { isTestMode } from '@repo/data/env'
 import { createMolliePaymentWithFeeFallback } from '@repo/data/mollie-app-fee'
-import { TAB_OPEN, TAB_PENDING_PAYMENT, TAB_TERMINAL_STATUSES } from '@repo/data/reservation-status'
+import { claimTabForPayment, releaseTabClaim } from '@repo/data/checkout'
+import { attachRef, claimAttempt, releaseAttempt } from '@repo/data/payment-attempt'
 import { NextRequest } from 'next/server'
 import { getMollieClientForPartner, getValidMollieToken } from '@/app/api/_lib/mollie'
 import { isValidEntityId } from '@/app/api/_lib/payment-ids'
+import { answerBusyClaim } from '@/app/api/_lib/attempt-claim'
 
 export async function POST(request: NextRequest) {
   const body = await request.json()
@@ -70,42 +72,16 @@ export async function POST(request: NextRequest) {
 
   // ── Claim the tab atomically (TAB_OPEN → TAB_PENDING_PAYMENT) ───────────
   // This blocks concurrent second payers and freezes ordering so the total
-  // computed next cannot drift.
-  const claimResult = await prisma.tableTab.updateMany({
-    where: { id: tabId, status: TAB_OPEN },
-    data: { status: TAB_PENDING_PAYMENT },
-  })
+  // computed next cannot drift. `claimTabForPayment` also reopens a DEAD claim (a payer that
+  // crashed before the ref was recorded) instead of wedging the tab (track 036 G5).
+  const claimResult = await claimTabForPayment(tabId)
+  if (claimResult === 'not_found') return Response.json({ error: 'Tab not found' }, { status: 404 })
+  if (claimResult === 'in_progress') return Response.json({ error: 'Payment already in progress' }, { status: 409 })
+  if (claimResult === 'closed') return Response.json({ error: 'Tab is already closed' }, { status: 409 })
+  if (claimResult === 'invalid') return Response.json({ error: 'Tab cannot be paid in its current state' }, { status: 409 })
 
-  if (claimResult.count === 0) {
-    // Claim failed — find out why
-    const tab = await prisma.tableTab.findUnique({
-      where: { id: tabId },
-      select: { id: true, status: true },
-    })
-
-    if (!tab) {
-      return Response.json({ error: 'Tab not found' }, { status: 404 })
-    }
-
-    if (tab.status === TAB_PENDING_PAYMENT) {
-      return Response.json({ error: 'Payment already in progress' }, { status: 409 })
-    }
-
-    if ((TAB_TERMINAL_STATUSES as readonly string[]).includes(tab.status)) {
-      return Response.json({ error: 'Tab is already closed' }, { status: 409 })
-    }
-
-    // Unknown state — safe fallback
-    return Response.json({ error: 'Tab cannot be paid in its current state' }, { status: 409 })
-  }
-
-  // Helper to revert the claim on any failure after this point
-  const revertClaim = async () => {
-    await prisma.tableTab.updateMany({
-      where: { id: tabId, status: TAB_PENDING_PAYMENT },
-      data: { status: TAB_OPEN, paymentRef: null, guestServiceFee: null },
-    })
-  }
+  // Revert the claim on any failure after this point (also closes the tab's active attempt)
+  const revertClaim = () => releaseTabClaim(tabId)
 
   // ── Compute payableTotal (NEVER from client) ─────────────────────────────
   const totals = await calculateTabTotal(tabId)
@@ -227,6 +203,20 @@ export async function POST(request: NextRequest) {
   // ── Create payment on the partner's Mollie account ───────────────────────
   // Own-account fallback: platform-operated venues (partner OAuth = our own
   // Mollie org) get a one-shot retry without the applicationFee.
+  // ATOMIC ATTEMPT CLAIM before the provider is called (track 036 M1).
+  const attemptClaim = await claimAttempt({
+    provider: 'mollie',
+    kind: 'tab',
+    entityId: tabId,
+    siteId: tab.siteId,
+    restaurantId: tab.restaurantId,
+    partnerAccountId: partnerAccount.userId,
+    amount: charge.guestTotal,
+    guestServiceFee: charge.fee,
+  })
+  if (attemptClaim.status === 'busy') return answerBusyClaim(attemptClaim.attempt) // the winner owns the tab claim
+  const attemptId = attemptClaim.attempt.id
+
   let payment
   try {
     const result = await createMolliePaymentWithFeeFallback(
@@ -261,6 +251,7 @@ export async function POST(request: NextRequest) {
     )
     payment = result.payment
   } catch (error: any) {
+    await releaseAttempt(attemptId)
     await revertClaim()
     console.error('[TabPayment] Mollie error:', {
       title: error?.title,
@@ -282,10 +273,12 @@ export async function POST(request: NextRequest) {
     return Response.json({ error: 'Failed to create payment' }, { status: 500 })
   }
 
-  // Store paymentRef on the tab (keep status TAB_PENDING_PAYMENT)
-  await markTabCheckoutStarted(tabId, payment.id, charge.fee)
-
   const checkoutUrl = payment.getCheckoutUrl()
+
+  // Ref on the ATTEMPT first, then on the tab (stays TAB_PENDING_PAYMENT): a crash between the
+  // two still leaves the Mollie payment findable by ref.
+  await attachRef(attemptId, payment.id, { checkoutUrl: checkoutUrl ?? null })
+  await markTabCheckoutStarted(tabId, payment.id, charge.fee)
   if (!checkoutUrl) {
     // Revert is not critical here — the paymentRef is already set. But we should
     // inform the caller so they can poll.

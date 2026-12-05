@@ -1,33 +1,26 @@
 /**
- * Provider-neutral payment-state handlers (track 028, P1c).
+ * Provider-neutral payment-state handlers (track 028 P1c, track 036 M4/M5).
  *
- * Moved verbatim out of the Mollie webhook so the webhook, the reconcile sweep
- * and (later) other providers' webhooks apply the SAME domain effects for
- * "this payment is paid / failed / refunded". Log prefixes keep the
- * `[Mollie Webhook]` tag on purpose (zero behaviour diff; tests pin them).
+ * Webhooks, return routes, entity poll routes and reconcile all funnel into `onPaymentState`,
+ * which delegates to the GUARDED data-layer functions (`@repo/data/payment-confirm`): a paid event
+ * confirms only a payable that currently holds the ref and is awaiting payment (money for anything
+ * else is refunded in full), a failure event touches only the payable whose CURRENT ref it
+ * carries, and a refund event settles the guest fee. The domain writes live in `@repo/data`;
+ * this file keeps only the glue (and the table-deposit confirmation email).
  */
 
 import prisma from '@repo/data/PrismaCient'
 import { applyTransition } from '@repo/data/reservation-machine-apply'
 import {
-  processConfirmedReservation,
-  processConfirmedOrder,
-  processConfirmedRentalBooking,
-  processConfirmedTabPayment,
-} from '@repo/data/payment'
-import {
-  RESERVATION_PAID_IN_CASH,
-  ORDER_PAYMENT_FAILED,
-  ORDER_REFUNDED,
-  RENTAL_PAYMENT_FAILED,
-  RENTAL_REFUNDED,
-  TAB_PENDING_PAYMENT,
-} from '@repo/data/reservation-status'
-import {
-  markDepositHeld,
-  DEPOSIT_STATUS,
-  confirmationEmailHtml,
-} from '@repo/table-reservations-core'
+  confirmPaidByRef,
+  failPaymentByRef,
+  findPaymentEntityByRef,
+  settleRefundedByRef,
+  type ConfirmResult,
+  type FailResult,
+} from '@repo/data/payment-confirm'
+import { ORDER_REFUNDED, RENTAL_REFUNDED } from '@repo/data/reservation-status'
+import { confirmationEmailHtml } from '@repo/table-reservations-core'
 import { sendEmail } from '@repo/data/email'
 
 export interface PaymentMeta {
@@ -66,21 +59,18 @@ export function parsePaymentMeta(metadata: unknown): PaymentMeta | null {
   return parsed
 }
 
-async function handlePaymentPaid(meta: PaymentMeta, paymentId: string): Promise<void> {
-  if (meta.type === 'reservation') {
-    await processConfirmedReservation(meta.entityId)
-  } else if (meta.type === 'order') {
-    await processConfirmedOrder(meta.entityId)
-  } else if (meta.type === 'rental-booking') {
-    // Use the paymentRef (Mollie payment ID) to find all bookings in this group
-    await processConfirmedRentalBooking(paymentId)
-  } else if (meta.type === 'table-deposit') {
-    // Confirm only on the PENDING → HELD transition so Mollie retries don't
-    // re-send the confirmation email. The booking only becomes real now, so
-    // the confirmation is sent here (mirrors the demo path in
-    // apps/user/app/sites/[id]/table/actions.ts).
+/** What `onPaymentState` did, by event: paid -> ConfirmResult, failed -> FailResult, refunded -> `{ outcome: 'refund_settled' }`. */
+export type PaymentEventResult = ConfirmResult | FailResult | { outcome: 'refund_settled' }
+
+/**
+ * Send the table-deposit confirmation email. Call ONLY when this call performed the confirmation
+ * (`confirmPaidByRef` outcome `confirmed`), so it goes out exactly once whichever of webhook /
+ * poll / reconcile wins. Never throws.
+ */
+export async function sendDepositConfirmation(reservationId: string): Promise<void> {
+  try {
     const tr = await prisma.tableReservation.findUnique({
-      where: { id: meta.entityId },
+      where: { id: reservationId },
       select: {
         id: true,
         guestEmail: true,
@@ -93,155 +83,76 @@ async function handlePaymentPaid(meta: PaymentMeta, paymentId: string): Promise<
         restaurant: { select: { name: true, slug: true, tagline: true } },
       },
     })
-    if (tr && tr.depositStatus === DEPOSIT_STATUS.PENDING) {
-      await markDepositHeld(meta.entityId, paymentId)
-      if (tr.restaurant && tr.guestEmail) {
-        try {
-          await sendEmail({
-            to: tr.guestEmail,
-            subject: `Reservation confirmed at ${tr.restaurant.name}`,
-            html: confirmationEmailHtml(tr, tr.restaurant, null),
-          })
-        } catch (err) {
-          console.error('[Mollie Webhook] table-deposit confirmation email failed', err)
-        }
-      }
-    }
-  } else if (meta.type === 'tab') {
-    // processConfirmedTabPayment is idempotent: creates invoices, stamps paymentRef
-    // on orders, sets tab TAB_PAID + closedAt + nulls openTableId.
-    await processConfirmedTabPayment(meta.entityId)
-  } else {
-    console.warn('[Mollie Webhook] Unknown payment type in metadata:', meta.type)
+    if (!tr?.restaurant || !tr.guestEmail) return
+    await sendEmail({
+      to: tr.guestEmail,
+      subject: `Reservation confirmed at ${tr.restaurant.name}`,
+      html: confirmationEmailHtml(tr, tr.restaurant, null),
+    })
+  } catch (err) {
+    console.error('[payment-events] table-deposit confirmation email failed', err)
   }
 }
 
-async function handlePaymentFailed(meta: PaymentMeta): Promise<void> {
-  if (meta.type === 'reservation') {
-    // Machine pay.fail — STATE decides the revert (track 018): a QR collection
-    // (walkin·collecting) reverts to unsettled cash with the ref cleared (the
-    // occupied bed survives); a genuine online reservation (online·processing)
-    // goes payment_failed. The metadata.collect flag is no longer load-bearing.
-    await applyTransition(meta.entityId, 'pay.fail')
-  } else if (meta.type === 'order') {
-    await prisma.order.updateMany({
-      where: { id: meta.entityId },
-      data: { status: ORDER_PAYMENT_FAILED },
-    })
-  } else if (meta.type === 'rental-booking') {
-    // Update all bookings that share this payment group
-    const bookingIds = meta.bookingIds ?? [meta.entityId]
-    if (meta.collect) {
-      // A QR walk-in rental collection that fails reverts to paid-in-cash so an
-      // already-handed-over rental is never stranded as payment_failed.
-      await prisma.rentalBooking.updateMany({
-        where: { id: { in: bookingIds } },
-        data: { status: RESERVATION_PAID_IN_CASH, paymentRef: null, guestServiceFee: null },
-      })
-    } else {
-      await prisma.rentalBooking.updateMany({
-        where: { id: { in: bookingIds } },
-        data: { status: RENTAL_PAYMENT_FAILED },
-      })
-    }
-  } else if (meta.type === 'tab') {
-    // Revert the tab so the party can retry payment. Guard on TAB_PENDING_PAYMENT
-    // so a late failure event never reopens a tab that was already TAB_PAID.
-    await prisma.tableTab.updateMany({
-      where: { id: meta.entityId, status: TAB_PENDING_PAYMENT },
-      data: { status: 'open', paymentRef: null, guestServiceFee: null },
-    })
+/** Post-confirm side effects that `processConfirmed*` do not own (only the deposit email today). */
+export async function afterConfirmed(result: ConfirmResult): Promise<void> {
+  if (result.outcome === 'confirmed' && result.kind === 'table-deposit' && result.entityId) {
+    await sendDepositConfirmation(result.entityId)
   }
 }
 
-async function handlePaymentRefunded(meta: PaymentMeta): Promise<void> {
+async function applyRefundedStatus(ref: string): Promise<void> {
+  // Only the payable that CURRENTLY holds this ref (a refund of a superseded attempt is not its business).
+  const meta = await findPaymentEntityByRef(ref)
+  if (!meta) return
   if (meta.type === 'reservation') {
     // Machine pay.refund.webhook (online·complete OR QR-collected walkin → refunded).
     await applyTransition(meta.entityId, 'pay.refund.webhook')
   } else if (meta.type === 'order') {
-    await prisma.order.updateMany({
-      where: { id: meta.entityId },
-      data: { status: ORDER_REFUNDED },
-    })
+    await prisma.order.updateMany({ where: { id: meta.entityId }, data: { status: ORDER_REFUNDED } })
   } else if (meta.type === 'rental-booking') {
-    const bookingIds = meta.bookingIds ?? [meta.entityId]
     await prisma.rentalBooking.updateMany({
-      where: { id: { in: bookingIds } },
+      where: { id: { in: meta.bookingIds ?? [meta.entityId] } },
       data: { status: RENTAL_REFUNDED },
     })
   } else if (meta.type === 'tab') {
-    // Tab refunds are out of v1 scope — handled by staff-side flows in phase 5.
-    // Log and no-op; do NOT attempt to mutate the tab status.
+    // Tab refunds are out of v1 scope — handled by staff-side flows. No status mutation.
     console.warn('[Mollie Webhook] Tab refund received — not handled in v1:', meta.entityId)
   }
 }
 
+/**
+ * Apply a provider payment state. `meta` (from provider metadata) is informational only: the
+ * payable is always resolved from the REF, and may legitimately be null — a paid event for a
+ * deleted / unknown payable must still reach `confirmPaidByRef` so the money is refunded (G1).
+ *
+ * @param opts.providerAmount euros the provider reports, checked against venue + fee (G16).
+ */
 export async function onPaymentState(
-  meta: PaymentMeta,
+  _meta: PaymentMeta | null,
   paymentRef: string,
   state: 'paid' | 'failed' | 'refunded',
-): Promise<void> {
+  opts: { providerAmount?: number | null } = {},
+): Promise<PaymentEventResult> {
   switch (state) {
-    case 'paid':
-      return handlePaymentPaid(meta, paymentRef)
+    case 'paid': {
+      const result = await confirmPaidByRef(paymentRef, { providerAmount: opts.providerAmount })
+      await afterConfirmed(result)
+      return result
+    }
     case 'failed':
-      return handlePaymentFailed(meta)
+      return failPaymentByRef(paymentRef)
     case 'refunded':
-      return handlePaymentRefunded(meta)
+      await applyRefundedStatus(paymentRef)
+      await settleRefundedByRef(paymentRef)
+      return { outcome: 'refund_settled' }
   }
 }
 
 /**
- * Resolve which entity owns a paymentRef, in the same scan order as
- * `findPartnerAccountForPayment` (tab, reservation, order, rental, deposit).
- * Rentals return every booking sharing the ref (one payment per group).
+ * Which payable currently holds a paymentRef (same scan order as `findPartnerAccountForPayment`:
+ * tab, reservation, order, rental, deposit). Delegates to `@repo/data/payment-confirm`.
  */
 export async function findPaymentEntity(paymentRef: string): Promise<PaymentMeta | null> {
-  const tab = await prisma.tableTab.findFirst({
-    where: { paymentRef },
-    select: { id: true, siteId: true, restaurantId: true },
-  })
-  if (tab) {
-    return { type: 'tab', entityId: tab.id, siteId: tab.siteId ?? undefined, restaurantId: tab.restaurantId }
-  }
-
-  const reservation = await prisma.reservation.findFirst({
-    where: { paymentRef },
-    select: { id: true, siteId: true },
-  })
-  if (reservation) {
-    return { type: 'reservation', entityId: reservation.id, siteId: reservation.siteId ?? undefined }
-  }
-
-  const order = await prisma.order.findFirst({
-    where: { paymentRef },
-    select: { id: true, siteId: true },
-  })
-  if (order) {
-    return { type: 'order', entityId: order.id, siteId: order.siteId ?? undefined }
-  }
-
-  const bookings = await prisma.rentalBooking.findMany({
-    where: { paymentRef },
-    select: { id: true, siteId: true },
-  })
-  const first = bookings?.[0]
-  if (first) {
-    return {
-      type: 'rental-booking',
-      entityId: first.id,
-      siteId: first.siteId ?? undefined,
-      bookingIds: bookings.map((b) => b.id),
-    }
-  }
-
-  const tableReservation = await prisma.tableReservation.findFirst({
-    where: { paymentRef },
-    select: { id: true, restaurantId: true },
-  })
-  if (tableReservation) {
-    return { type: 'table-deposit', entityId: tableReservation.id, restaurantId: tableReservation.restaurantId }
-  }
-
-  return null
+  return findPaymentEntityByRef(paymentRef)
 }

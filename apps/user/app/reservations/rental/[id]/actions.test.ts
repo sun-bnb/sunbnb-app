@@ -17,10 +17,15 @@ vi.mock('@/app/api/_lib/payment-provider', () => ({
   issueRefund: vi.fn().mockResolvedValue(undefined),
 }))
 
+vi.mock('@/app/api/_lib/open-checkout', () => ({
+  closeOpenCheckout: vi.fn().mockResolvedValue('closed'),
+}))
+
 import { cancelRentalBooking } from './actions'
 import { auth } from '@/app/auth'
 import prisma from '@repo/data/PrismaCient'
 import { issueRefund } from '@/app/api/_lib/payment-provider'
+import { closeOpenCheckout } from '@/app/api/_lib/open-checkout'
 import {
   RENTAL_COMPLETE,
   RENTAL_CANCELED,
@@ -284,5 +289,65 @@ describe('cancelRentalBooking', () => {
     // Email is fire-and-forget via dynamic import; we verify the mock was set up
     // but cannot assert it was called synchronously — it's best-effort
     // (the test verifies success path; email invocation is non-blocking)
+  })
+
+  // ── Checkout still open (track 036 M2/M4) ───────────────────────────────────
+
+  describe('canceling while the hosted checkout is open (processing)', () => {
+    const processing = (overrides: Record<string, unknown> = {}) =>
+      makePaidBooking({ status: 'processing', ...overrides })
+
+    it('closes the checkout BEFORE canceling, so a late payment is refunded rather than revived', async () => {
+      mockAuth.mockResolvedValue({ user: { id: 'user-1' } } as any)
+      vi.mocked(prisma.rentalBooking.findUnique).mockResolvedValue(processing() as any)
+      vi.mocked(prisma.rentalBooking.updateMany).mockResolvedValue({ count: 1 } as any)
+      vi.mocked(closeOpenCheckout).mockResolvedValue('closed')
+
+      const res = await cancelRentalBooking('booking-1')
+      expect(res.status).toBe('ok')
+      expect(closeOpenCheckout).toHaveBeenCalledWith('rental-booking', ['booking-1'])
+      expect(vi.mocked(closeOpenCheckout).mock.invocationCallOrder[0]!).toBeLessThan(
+        vi.mocked(prisma.rentalBooking.updateMany).mock.invocationCallOrder[0]!,
+      )
+      expect(prisma.rentalBooking.updateMany).toHaveBeenCalledWith({
+        where: { paymentRef: 'tr_mollieRef123' },
+        data: { status: RENTAL_CANCELED },
+      })
+      expect(mockIssueRefund).not.toHaveBeenCalled() // nothing was paid
+    })
+
+    it('the money had ALREADY arrived: the booking is confirmed, then the normal paid-cancel refund runs', async () => {
+      mockAuth.mockResolvedValue({ user: { id: 'user-1' } } as any)
+      vi.mocked(prisma.rentalBooking.findUnique)
+        .mockResolvedValueOnce(processing() as any) // the action's own read
+        .mockResolvedValueOnce({ status: RENTAL_COMPLETE } as any) // re-read after the confirm
+      vi.mocked(prisma.rentalBooking.updateMany).mockResolvedValue({ count: 1 } as any)
+      vi.mocked(closeOpenCheckout).mockResolvedValue('paid')
+      mockIssueRefund.mockResolvedValue(undefined)
+
+      const res = await cancelRentalBooking('booking-1')
+      expect(res.status).toBe('ok')
+      expect(mockIssueRefund).toHaveBeenCalledWith('tr_mollieRef123')
+    })
+
+    it('an unreadable provider does not block the cancel (a late payment is refunded: the booking is no longer in flight)', async () => {
+      mockAuth.mockResolvedValue({ user: { id: 'user-1' } } as any)
+      vi.mocked(prisma.rentalBooking.findUnique).mockResolvedValue(processing() as any)
+      vi.mocked(prisma.rentalBooking.updateMany).mockResolvedValue({ count: 1 } as any)
+      vi.mocked(closeOpenCheckout).mockRejectedValue(new Error('provider down'))
+      vi.spyOn(console, 'error').mockImplementation(() => {})
+
+      const res = await cancelRentalBooking('booking-1')
+      expect(res.status).toBe('ok')
+      expect(prisma.rentalBooking.updateMany).toHaveBeenCalled()
+    })
+
+    it('a pending booking (no checkout started) never touches the checkout closer', async () => {
+      mockAuth.mockResolvedValue({ user: { id: 'user-1' } } as any)
+      vi.mocked(prisma.rentalBooking.findUnique).mockResolvedValue(makePendingBooking() as any)
+      vi.mocked(prisma.rentalBooking.updateMany).mockResolvedValue({ count: 1 } as any)
+      await cancelRentalBooking('booking-1')
+      expect(closeOpenCheckout).not.toHaveBeenCalled()
+    })
   })
 })

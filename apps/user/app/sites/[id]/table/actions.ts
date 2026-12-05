@@ -23,6 +23,7 @@ import {
 } from '@repo/table-reservations-core'
 import { sendEmail } from '@repo/data/email'
 import { issueRefund } from '@/app/api/_lib/payment-provider'
+import { closeOpenCheckout } from '@/app/api/_lib/open-checkout'
 
 const DEMO_MODE = process.env.NEXT_PUBLIC_DEMO_MODE === 'true'
 
@@ -195,12 +196,16 @@ export async function initiateDemoTableDeposit(
 
   const paymentRef = `pi_demo_${Date.now()}`
 
+  let transitioned = false
   try {
-    await markDepositHeld(tr.id, paymentRef)
+    // Compare-and-set: only the call that moves pending_payment → confirmed sends the email.
+    transitioned = (await markDepositHeld(tr.id, paymentRef)).transitioned
   } catch (err) {
     console.error('[initiateDemoTableDeposit] markDepositHeld failed', err)
     return { status: 'error', errors: ['Failed to confirm deposit'] }
   }
+
+  if (!transitioned) return { status: 'ok', reservationId: tr.id }
 
   // Fetch restaurant for the email
   const restaurant = await prisma.restaurant.findUnique({
@@ -329,6 +334,32 @@ export async function cancelTableBooking(
     return { status: 'error', errors: ['Not authorized'] }
   }
 
+  // A deposit checkout may still be open (pending_payment). Close it BEFORE the cancel so a late
+  // payment is refunded rather than revived; money that already arrived confirms the booking
+  // first and then follows the normal paid-cancel refund policy below. Owner-checked first: a
+  // stranger must not be able to abandon someone else's checkout.
+  const pre = await prisma.tableReservation.findUnique({
+    where: { id: reservationId },
+    select: { userId: true, anonId: true, status: true, depositStatus: true, paymentRef: true },
+  })
+  const owns =
+    !!pre &&
+    ((identity.userId && pre.userId && identity.userId === pre.userId) ||
+      (identity.anonId && pre.anonId && identity.anonId === pre.anonId))
+  if (
+    pre &&
+    owns &&
+    pre.status === TABLE_RESERVATION_STATUS.PENDING_PAYMENT &&
+    pre.depositStatus === DEPOSIT_STATUS.PENDING &&
+    pre.paymentRef
+  ) {
+    try {
+      await closeOpenCheckout('table-deposit', [reservationId])
+    } catch (err) {
+      console.error('[table-booking] could not close the open deposit checkout', err)
+    }
+  }
+
   const res = await cancelTableReservation(reservationId, identity)
   if (res.status === 'error' || !res.reservation) {
     return { status: res.status, errors: res.errors }
@@ -367,17 +398,24 @@ export async function cancelTableBooking(
 
     // Timely cancel (before the deadline) refunds the deposit; a late cancel
     // forfeits it (kept HELD for the partner). Null deadline = always refund.
-    try {
-      if (
-        r.depositStatus === DEPOSIT_STATUS.HELD &&
-        r.paymentRef &&
-        !isPastCancellationDeadline(r.from, restaurant.cancellationDeadlineHours)
-      ) {
+    // `issueRefund` dispatches on the ref prefix, so Mollie, Stripe and Viva deposits all refund.
+    // A failed refund is NOT swallowed: the deposit stays HELD (a retry of the cancel re-runs the
+    // refund) and the guest is told.
+    if (
+      r.depositStatus === DEPOSIT_STATUS.HELD &&
+      r.paymentRef &&
+      !isPastCancellationDeadline(r.from, restaurant.cancellationDeadlineHours)
+    ) {
+      try {
         await issueRefund(r.paymentRef)
         await refundDeposit(reservationId)
+      } catch (err) {
+        console.error('[table-booking] deposit refund on cancel failed', err)
+        return {
+          status: 'error',
+          errors: ['Your booking was canceled but the deposit refund failed — please contact the venue'],
+        }
       }
-    } catch (err) {
-      console.error('[table-booking] deposit refund on cancel failed', err)
     }
   }
 

@@ -24,6 +24,7 @@ import { POST } from './route'
 import prisma from '@repo/data/PrismaCient'
 import { loadFeeContext } from '@repo/data/payment'
 import { guestChargeForOrder, markOrderCheckoutStarted } from '@repo/data/guest-charge'
+import { claimAttempt, attachRef, releaseAttempt, waitForAttempt } from '@repo/data/payment-attempt'
 
 const ORDER_ID = 'clxo0000000000000000000000'
 const REDIRECT_URL = 'https://app.sunbnb.app/order/complete'
@@ -45,10 +46,12 @@ beforeEach(() => {
     userId: 'user-1',
     anonId: null,
     paymentRef: null,
+    status: 'pending',
     paymentAmount: 10,
     createdAt: new Date(),
   } as any)
   vi.mocked(prisma.order.update).mockResolvedValue({} as any)
+  vi.mocked(claimAttempt).mockResolvedValue({ status: 'claimed', attempt: { id: 'attempt-1' } } as any)
   vi.mocked(loadFeeContext).mockResolvedValue({
     site: { id: 'site-1', serviceFees: [] },
     partnerAccount: {
@@ -101,4 +104,58 @@ describe('POST /api/order-payment/mollie/create-payment', () => {
     expect(mockPaymentsCreate.mock.calls[1]![0]).not.toHaveProperty('applicationFee')
     expect(mockPaymentsCreate.mock.calls[1]![0].amount.value).toBe('10.49')
   })
+
+  it('claims the attempt BEFORE the provider create and gives the attempt the ref BEFORE the order', async () => {
+    await POST(makeRequest())
+    expect(claimAttempt).toHaveBeenCalledWith(
+      expect.objectContaining({ provider: 'mollie', kind: 'order', entityId: ORDER_ID, amount: 10.49, guestServiceFee: 0.49 }),
+    )
+    expect(attachRef).toHaveBeenCalledWith('attempt-1', 'tr_order1', { checkoutUrl: 'https://checkout.mollie.com/o' })
+    const order = (fn: unknown) => vi.mocked(fn as never).mock.invocationCallOrder[0]!
+    expect(order(claimAttempt)).toBeLessThan(mockPaymentsCreate.mock.invocationCallOrder[0]!)
+    expect(mockPaymentsCreate.mock.invocationCallOrder[0]!).toBeLessThan(order(attachRef))
+    expect(order(attachRef)).toBeLessThan(order(markOrderCheckoutStarted))
+  })
+
+  it('double click: the loser gets the winner\'s checkout and no second Mollie payment is minted', async () => {
+    vi.mocked(claimAttempt).mockResolvedValue({
+      status: 'busy',
+      attempt: { id: 'a0', status: 'open', ref: 'tr_winner', checkoutUrl: 'https://checkout.mollie.com/w' },
+    } as any)
+    const res = await POST(makeRequest())
+    expect(res.status).toBe(200)
+    expect(await res.json()).toEqual({ checkoutUrl: 'https://checkout.mollie.com/w', paymentId: 'tr_winner' })
+    expect(mockPaymentsCreate).not.toHaveBeenCalled()
+    expect(markOrderCheckoutStarted).not.toHaveBeenCalled()
+  })
+
+  it('the winner is still creating -> 409 in_progress', async () => {
+    vi.mocked(claimAttempt).mockResolvedValue({ status: 'busy', attempt: { id: 'a0', status: 'creating', ref: null } } as any)
+    vi.mocked(waitForAttempt).mockResolvedValue({ id: 'a0', status: 'creating', ref: null } as any)
+    const res = await POST(makeRequest())
+    expect(res.status).toBe(409)
+    expect(mockPaymentsCreate).not.toHaveBeenCalled()
+  })
+
+  it('a provider failure closes the attempt and fails the order', async () => {
+    vi.spyOn(console, 'error').mockImplementation(() => {})
+    mockPaymentsCreate.mockRejectedValue({ statusCode: 500, message: 'down' })
+    const res = await POST(makeRequest())
+    expect(res.status).toBe(500)
+    expect(releaseAttempt).toHaveBeenCalledWith('attempt-1')
+    expect(prisma.order.update).toHaveBeenCalledWith({ where: { id: ORDER_ID }, data: { status: 'payment_failed' } })
+  })
+
+  it.each(['payment_failed', 'processing', 'canceled', 'complete'])(
+    'refuses an order that is not pending (status %s) before any claim or provider call',
+    async (status) => {
+      vi.mocked(prisma.order.findUnique).mockResolvedValue({
+        id: ORDER_ID, siteId: 'site-1', userId: 'user-1', anonId: null, paymentRef: null, status, paymentAmount: 10,
+      } as any)
+      const res = await POST(makeRequest())
+      expect(res.status).toBe(400)
+      expect(claimAttempt).not.toHaveBeenCalled()
+      expect(mockPaymentsCreate).not.toHaveBeenCalled()
+    },
+  )
 })

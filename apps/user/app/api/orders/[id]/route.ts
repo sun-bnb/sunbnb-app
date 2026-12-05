@@ -15,12 +15,12 @@
  */
 
 import prisma from '@repo/data/PrismaCient'
-import { processConfirmedOrder } from '@repo/data/payment'
+import { onPaymentState } from '@/app/api/_lib/payment-events'
 import { NextRequest } from 'next/server'
 import { getRequestIdentity, verifyOwnership } from '@/app/api/_lib/auth'
 import { isDemoPayment, isValidEntityId } from '@/app/api/_lib/payment-ids'
 import { getPaymentStatus, isPaymentSucceeded, isPaymentFailed } from '@/app/api/_lib/payment-provider'
-import { ORDER_PROCESSING, ORDER_PAYMENT_FAILED } from '@repo/data/reservation-status'
+import { ORDER_PROCESSING } from '@repo/data/reservation-status'
 
 // ─── Route Handler ──────────────────────────────────────────────────────────
 
@@ -68,19 +68,16 @@ export async function GET(
     try {
       if (isDemoPayment(order.paymentRef)) {
         // Demo mode: process immediately without provider verification
-        await processConfirmedOrder(order.id)
+        await onPaymentState(null, order.paymentRef, 'paid')
       } else {
         // Real payment: verify with the payment provider (Mollie)
         const paymentStatus = await getPaymentStatus(order.paymentRef)
 
         if (isPaymentSucceeded(paymentStatus)) {
-          await processConfirmedOrder(order.id)
+          await onPaymentState(null, order.paymentRef, 'paid')
         } else if (isPaymentFailed(paymentStatus)) {
-          // Payment failed, canceled, or expired
-          await prisma.order.update({
-            where: { id: order.id },
-            data: { status: ORDER_PAYMENT_FAILED },
-          })
+          // Payment failed, canceled, or expired: acts only if this ref is still the order's current one
+          await onPaymentState(null, order.paymentRef, 'failed')
         }
         // else: still processing (Mollie 'open'/'pending') — wait
       }

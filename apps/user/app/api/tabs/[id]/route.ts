@@ -18,7 +18,7 @@
  */
 
 import prisma from '@repo/data/PrismaCient'
-import { processConfirmedTabPayment } from '@repo/data/payment'
+import { onPaymentState } from '@/app/api/_lib/payment-events'
 import { NextRequest } from 'next/server'
 import { isValidEntityId } from '@/app/api/_lib/payment-ids'
 import { getPaymentStatus, isPaymentSucceeded, isPaymentFailed } from '@/app/api/_lib/payment-provider'
@@ -50,15 +50,11 @@ export async function GET(
 
       if (isPaymentSucceeded(paymentStatus)) {
         // Payment landed but webhook was missed — process now (idempotent)
-        await processConfirmedTabPayment(tab.id)
+        await onPaymentState(null, tab.paymentRef, 'paid')
       } else if (isPaymentFailed(paymentStatus)) {
-        // Payment failed/canceled/expired — revert the claim so the party can retry.
-        // Guard on TAB_PENDING_PAYMENT so a stale failure event can never reopen
-        // a tab already transitioned to TAB_PAID by a concurrent webhook delivery.
-        await prisma.tableTab.updateMany({
-          where: { id: tab.id, status: TAB_PENDING_PAYMENT },
-          data: { status: 'open', paymentRef: null, guestServiceFee: null },
-        })
+        // Payment failed/canceled/expired — reopen the tab (and close its attempt) so the party
+        // can retry at once. Guarded on THIS ref still being the tab's current one.
+        await onPaymentState(null, tab.paymentRef, 'failed')
       }
       // else: still in-flight (Mollie 'open'/'pending') — wait, return current state
 

@@ -105,6 +105,7 @@ export async function POST(request: NextRequest) {
       provider_422: 422,
       provider_error: 500,
       no_checkout: 500,
+      in_progress: 409, // another request holds the checkout claim (track 036 M1)
     }
     return Response.json({ error: result.error }, { status: statusByReason[result.reason] ?? 500 })
   }

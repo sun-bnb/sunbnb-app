@@ -1,10 +1,22 @@
 /**
  * POST|GET /api/reconcile
  *
- * Reconciliation endpoint for stuck payments. Finds reservations, orders,
- * rental bookings, dine-in tabs and table-reservation deposits that have been
- * awaiting payment for too long and resolves them by checking the actual
- * provider (Mollie / demo) payment status.
+ * Reconciliation endpoint for stuck payments (track 036 M5). Resolves payments that were left
+ * awaiting an outcome by checking the actual provider (Mollie / Stripe / Viva / demo) state.
+ *
+ *   1. ATTEMPT-DRIVEN: stale `creating` / `open` `PaymentAttempt` rows (oldest first, bounded) go
+ *      through `reconcileAttempt` -> the guarded `confirmPaidByRef` / `failPaymentByRef` /
+ *      `settleRefundedByRef`. This reaches payables that no longer exist (a paid-late payment is
+ *      refunded) and frees wedged tab claims.
+ *   2. PAYABLE SWEEP (safety net): reservations, orders, rental groups, tabs and deposits stuck
+ *      with a ref for >15 min that step 1 did not already handle. A payable WITH an active attempt
+ *      is driven through `reconcileAttempt` (gets the provider amount); one WITHOUT (pre-ledger
+ *      payables in flight at deploy, demo refs) goes through the legacy status check ->
+ *      `onPaymentState`, which reaches the same guarded functions.
+ *   3. `retryOrphanRefunds`: refunds of unhonourable payments that the provider refused earlier.
+ *
+ * Card-present (`viva_`) refs are never swept here: the partner app owns them (its Viva terminal
+ * lives in that process). Optional `?siteId=` scopes every step to one site.
  *
  * Triggered by Vercel Cron (GET, every 15 min — see vercel.json) or a manual
  * call. Authorization: `Bearer ${RECONCILIATION_SECRET}` OR `Bearer ${CRON_SECRET}`
@@ -12,28 +24,28 @@
  */
 
 import prisma from '@repo/data/PrismaCient'
-import { applyTransition } from '@repo/data/reservation-machine-apply'
-import {
-  processConfirmedReservation,
-  processConfirmedOrder,
-} from '@repo/data/payment'
 import {
   RESERVATION_PROCESSING,
-  RESERVATION_PAYMENT_FAILED,
   ORDER_PROCESSING,
-  ORDER_PAYMENT_FAILED,
   RENTAL_PROCESSING,
   TAB_PENDING_PAYMENT,
+  ATTEMPT_ACTIVE_STATUSES,
 } from '@repo/data/reservation-status'
 import { DEPOSIT_STATUS } from '@repo/table-reservations-core'
 import { providerFromRef } from '@repo/data/payment-refs'
+import {
+  listStaleAttempts,
+  reconcileAttempt,
+  retryOrphanRefunds,
+} from '@repo/data/payment-confirm'
+import { findAttemptByRef, type PaymentAttempt } from '@repo/data/payment-attempt'
 import { NextRequest } from 'next/server'
 import {
   getPaymentStatus,
   isPaymentSucceeded,
   isPaymentFailed,
 } from '@/app/api/_lib/payment-provider'
-import { findPaymentEntity, onPaymentState } from '@/app/api/_lib/payment-events'
+import { afterConfirmed, onPaymentState } from '@/app/api/_lib/payment-events'
 
 export const dynamic = 'force-dynamic'
 
@@ -72,30 +84,85 @@ function isSweepableLive(ref: string | null | undefined): ref is string {
 }
 
 type Bucket = { processed: number; failed: number; errors: number }
+type Buckets = Record<'reservations' | 'orders' | 'rentals' | 'tabs' | 'deposits', Bucket>
 
-/** Resolve one ref against the provider and apply the domain effect via the shared handlers. */
+/** Per-sweep bound (oldest first); the next run continues where this one stopped. */
+const BATCH = 50
+const PAYABLE_BATCH = 100
+
+const BUCKET_OF_KIND: Record<string, keyof Buckets> = {
+  reservation: 'reservations',
+  order: 'orders',
+  'rental-booking': 'rentals',
+  tab: 'tabs',
+  'table-deposit': 'deposits',
+}
+
+/** Count an outcome of the guarded functions in a bucket. */
+function count(bucket: Bucket, outcome: string) {
+  switch (outcome) {
+    case 'confirmed':
+    case 'already':
+    case 'orphan_refunded':
+    case 'orphan_refund_failed':
+    case 'orphan_refunding':
+    case 'refund_settled':
+      bucket.processed++
+      break
+    case 'failed':
+    case 'stale':
+    case 'ignored':
+    case 'released':
+      bucket.failed++
+      break
+    case 'error':
+    case 'unknown_ref':
+      bucket.errors++
+      break
+    // 'pending': still in flight — next sweep
+  }
+}
+
+/** Drive one attempt from the provider's state and count it in its kind's bucket. */
+async function driveAttempt(attempt: PaymentAttempt, results: Buckets) {
+  const bucket = results[BUCKET_OF_KIND[attempt.kind] ?? 'orders']
+  const { action, result } = await reconcileAttempt(attempt)
+  if (action === 'confirmed' && result && 'kind' in result) await afterConfirmed(result as Parameters<typeof afterConfirmed>[0])
+  count(bucket, action)
+}
+
+/**
+ * Resolve one payable's ref. With an active attempt: the attempt-driven path (provider amount
+ * included). Without: the legacy status check applied through `onPaymentState`.
+ */
 async function reconcileRef(
   ref: string,
   bucket: Bucket,
   label: string,
   entityId: string,
+  results: Buckets,
   opts: { paidOnly?: boolean } = {},
 ) {
   try {
+    const attempt = await findAttemptByRef(ref)
+    if (attempt && ATTEMPT_ACTIVE_STATUSES.includes(attempt.status as never)) {
+      await driveAttempt(attempt, results)
+      return
+    }
     const status = await getPaymentStatus(ref)
     const succeeded = isPaymentSucceeded(status)
     if (!succeeded && !isPaymentFailed(status)) return // still pending — next sweep
-    // paidOnly: a failed/expired outcome is left to the webhook / poll (see rental sweep).
+    // paidOnly: a pre-ledger rental has no attempt to say whether it was a staff QR collect (a
+    // failed collect must revert to paid-in-cash, not payment_failed) — leave its failure to the
+    // webhook / poll.
     if (!succeeded && opts.paidOnly) return
-    const meta = await findPaymentEntity(ref)
-    if (!meta) {
+    const res = await onPaymentState(null, ref, succeeded ? 'paid' : 'failed')
+    if (res.outcome === 'unknown_ref') {
       console.error(`[Reconcile] No entity found for ${label} ${entityId} (ref ${ref})`)
       bucket.errors++
       return
     }
-    await onPaymentState(meta, ref, succeeded ? 'paid' : 'failed')
-    if (succeeded) bucket.processed++
-    else bucket.failed++
+    count(bucket, succeeded ? (res.outcome === 'confirmed' ? 'confirmed' : 'already') : 'failed')
   } catch (error) {
     console.error(`[Reconcile] Error processing ${label} ${entityId}:`, error)
     bucket.errors++
@@ -123,7 +190,7 @@ async function reconcile(request: NextRequest) {
   // Site-keyed kinds (reservations, orders, rentals) filter on their own `siteId`; a dine-in tab
   // on its dual-written `siteId` or its restaurant's site link; a table deposit on its
   // restaurant's site link. A STANDALONE restaurant (no site link) is therefore never reached by
-  // a scoped sweep — only by the global one.
+  // a scoped sweep — only by the global one. Attempts scope the same way (`listStaleAttempts`).
   const scopeParam = request.nextUrl.searchParams.get('siteId')
   if (scopeParam !== null && !SITE_ID.test(scopeParam)) {
     return Response.json({ error: 'Invalid siteId' }, { status: 400 })
@@ -135,15 +202,37 @@ async function reconcile(request: NextRequest) {
   const byRestaurantSite = scopeParam ? { restaurant: { siteId: scopeParam } } : {}
 
   const cutoff = new Date(Date.now() - STALE_THRESHOLD_MINUTES * 60 * 1000)
-  const results = {
+  const results: Buckets = {
     reservations: { processed: 0, failed: 0, errors: 0 },
     orders: { processed: 0, failed: 0, errors: 0 },
     rentals: { processed: 0, failed: 0, errors: 0 },
     tabs: { processed: 0, failed: 0, errors: 0 },
     deposits: { processed: 0, failed: 0, errors: 0 },
   }
+  /** Refs already driven in this run (an attempt and its payable are one payment, handled once). */
+  const handled = new Set<string>()
 
-  // ── Reconcile stuck reservations ──────────────────────────────────────
+  // ── 1. Attempt-driven sweep ───────────────────────────────────────────
+
+  const attempts = await listStaleAttempts({
+    olderThanMs: STALE_THRESHOLD_MINUTES * 60 * 1000,
+    siteId: scopeParam ?? undefined,
+    take: BATCH,
+  })
+  for (const attempt of attempts) {
+    if (attempt.ref) {
+      if (providerFromRef(attempt.ref) === 'viva-terminal') continue // partner floor flow owns card-present
+      handled.add(attempt.ref)
+    }
+    try {
+      await driveAttempt(attempt, results)
+    } catch (error) {
+      console.error(`[Reconcile] Error processing attempt ${attempt.id}:`, error)
+      results[BUCKET_OF_KIND[attempt.kind] ?? 'orders'].errors++
+    }
+  }
+
+  // ── 2. Payable sweep (stuck with a ref, not already handled) ──────────
 
   const stuckReservations = await prisma.reservation.findMany({
     where: {
@@ -152,31 +241,15 @@ async function reconcile(request: NextRequest) {
       paymentRef: { not: null },
       updatedAt: { lt: cutoff },
     },
+    orderBy: { updatedAt: 'asc' },
+    take: PAYABLE_BATCH,
   })
-
   for (const reservation of stuckReservations) {
-    if (!isSweepable(reservation.paymentRef)) continue
-    try {
-      const status = await getPaymentStatus(reservation.paymentRef!)
-
-      if (isPaymentSucceeded(status)) {
-        await processConfirmedReservation(reservation.id)
-        results.reservations.processed++
-      } else if (isPaymentFailed(status)) {
-        await applyTransition(reservation.id, 'pay.fail') // machine revert (track 018)
-        results.reservations.failed++
-      }
-      // else: still pending — leave it for the next sweep
-    } catch (error) {
-      console.error(
-        `[Reconcile] Error processing reservation ${reservation.id}:`,
-        error
-      )
-      results.reservations.errors++
-    }
+    const ref = reservation.paymentRef
+    if (!isSweepable(ref) || handled.has(ref)) continue
+    handled.add(ref)
+    await reconcileRef(ref, results.reservations, 'reservation', reservation.id, results)
   }
-
-  // ── Reconcile stuck orders ────────────────────────────────────────────
 
   const stuckOrders = await prisma.order.findMany({
     where: {
@@ -185,35 +258,17 @@ async function reconcile(request: NextRequest) {
       paymentRef: { not: null },
       updatedAt: { lt: cutoff },
     },
+    orderBy: { updatedAt: 'asc' },
+    take: PAYABLE_BATCH,
   })
-
   for (const order of stuckOrders) {
-    if (!isSweepable(order.paymentRef)) continue
-    try {
-      const status = await getPaymentStatus(order.paymentRef!)
-
-      if (isPaymentSucceeded(status)) {
-        await processConfirmedOrder(order.id)
-        results.orders.processed++
-      } else if (isPaymentFailed(status)) {
-        await prisma.order.update({
-          where: { id: order.id },
-          data: { status: ORDER_PAYMENT_FAILED },
-        })
-        results.orders.failed++
-      }
-      // else: still pending — leave it for the next sweep
-    } catch (error) {
-      console.error(
-        `[Reconcile] Error processing order ${order.id}:`,
-        error
-      )
-      results.orders.errors++
-    }
+    const ref = order.paymentRef
+    if (!isSweepable(ref) || handled.has(ref)) continue
+    handled.add(ref)
+    await reconcileRef(ref, results.orders, 'order', order.id, results)
   }
 
-  // ── Reconcile stuck rental bookings (one payment per booking group) ───
-
+  // Rental bookings: one payment per booking group (swept once, not once per booking).
   const stuckRentals = await prisma.rentalBooking.findMany({
     where: {
       ...bySite,
@@ -221,20 +276,15 @@ async function reconcile(request: NextRequest) {
       paymentRef: { not: null },
       updatedAt: { lt: cutoff },
     },
+    orderBy: { updatedAt: 'asc' },
+    take: PAYABLE_BATCH,
   })
-  const seenRentalRefs = new Set<string>()
   for (const rental of stuckRentals) {
     const ref = rental.paymentRef
-    if (!isSweepableLive(ref) || seenRentalRefs.has(ref)) continue
-    seenRentalRefs.add(ref)
-    // paidOnly: `findPaymentEntity` cannot tell whether a rental was a partner QR collect
-    // (Mollie metadata `collect`), and a failed collect must revert to paid-in-cash while a
-    // failed online payment goes to payment_failed. Only the webhook and the
-    // `api/rental-bookings/[id]` poll carry that context, so a failed/expired rental is left to them.
-    await reconcileRef(ref, results.rentals, 'rental booking', rental.id, { paidOnly: true })
+    if (!isSweepableLive(ref) || handled.has(ref)) continue
+    handled.add(ref)
+    await reconcileRef(ref, results.rentals, 'rental booking', rental.id, results, { paidOnly: true })
   }
-
-  // ── Reconcile stuck dine-in tabs ──────────────────────────────────────
 
   const stuckTabs = await prisma.tableTab.findMany({
     where: {
@@ -243,13 +293,15 @@ async function reconcile(request: NextRequest) {
       paymentRef: { not: null },
       updatedAt: { lt: cutoff },
     },
+    orderBy: { updatedAt: 'asc' },
+    take: PAYABLE_BATCH,
   })
   for (const tab of stuckTabs) {
-    if (!isSweepableLive(tab.paymentRef)) continue
-    await reconcileRef(tab.paymentRef, results.tabs, 'tab', tab.id)
+    const ref = tab.paymentRef
+    if (!isSweepableLive(ref) || handled.has(ref)) continue
+    handled.add(ref)
+    await reconcileRef(ref, results.tabs, 'tab', tab.id, results)
   }
-
-  // ── Reconcile stuck table-reservation deposits ────────────────────────
 
   const stuckDeposits = await prisma.tableReservation.findMany({
     where: {
@@ -258,18 +310,32 @@ async function reconcile(request: NextRequest) {
       paymentRef: { not: null },
       updatedAt: { lt: cutoff },
     },
+    orderBy: { updatedAt: 'asc' },
+    take: PAYABLE_BATCH,
   })
   for (const deposit of stuckDeposits) {
-    if (!isSweepableLive(deposit.paymentRef)) continue
-    await reconcileRef(deposit.paymentRef, results.deposits, 'table deposit', deposit.id)
+    const ref = deposit.paymentRef
+    if (!isSweepableLive(ref) || handled.has(ref)) continue
+    handled.add(ref)
+    await reconcileRef(ref, results.deposits, 'table deposit', deposit.id, results)
   }
 
-  console.log('[Reconcile] Complete:', results)
+  // ── 3. Refunds the provider refused earlier ───────────────────────────
+
+  let orphanRefunds = { attempted: 0, refunded: 0, failed: 0 }
+  try {
+    orphanRefunds = await retryOrphanRefunds({ siteId: scopeParam ?? undefined, take: BATCH })
+  } catch (error) {
+    console.error('[Reconcile] retryOrphanRefunds failed:', error)
+  }
+
+  console.log('[Reconcile] Complete:', results, orphanRefunds)
 
   return Response.json({
     status: 'ok',
     ...(scopeParam ? { siteId: scopeParam } : {}),
     checked: {
+      attempts: attempts.length,
       reservations: stuckReservations.length,
       orders: stuckOrders.length,
       rentals: stuckRentals.length,
@@ -277,5 +343,6 @@ async function reconcile(request: NextRequest) {
       deposits: stuckDeposits.length,
     },
     results,
+    orphanRefunds,
   })
 }

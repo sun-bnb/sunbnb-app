@@ -31,6 +31,7 @@ import {
   MollieReconnectRequiredError,
 } from '@/app/api/_lib/mollie'
 import { parsePaymentMeta, onPaymentState } from '@/app/api/_lib/payment-events'
+import { findAttemptByRef } from '@repo/data/payment-attempt'
 
 // ─── Route Handler ──────────────────────────────────────────────────────────
 
@@ -57,7 +58,10 @@ export async function POST(request: NextRequest) {
   // Resolve the partner this payment belongs to, then get a VALID token via the
   // centralized manager (refreshes + backfills expiry) rather than reading the
   // raw stored token — otherwise an expired token would 401 here.
-  const partnerAccountId = await findPartnerAccountForPayment(paymentId)
+  // The payable may be gone (cleanup deleted it): the attempt row still names the partner, so a
+  // late payment can still be re-fetched and refunded (track 036 G1).
+  const partnerAccountId =
+    (await findPartnerAccountForPayment(paymentId)) ?? (await findAttemptByRef(paymentId))?.partnerAccountId ?? null
   if (!partnerAccountId) {
     console.error('[Mollie Webhook] Cannot find partner account for payment:', paymentId)
     // Return 200 to prevent Mollie from retrying — we can't process this
@@ -90,34 +94,33 @@ export async function POST(request: NextRequest) {
     return Response.json({ error: 'Failed to fetch payment' }, { status: 500 })
   }
 
-  // Parse metadata to identify the entity
+  // Metadata is informational only: the payable is resolved from the REF (it may no longer exist,
+  // in which case a paid event is refunded by the guarded confirm).
   const meta = parsePaymentMeta(payment.metadata)
-  if (!meta?.type || !meta?.entityId) {
-    console.warn('[Mollie Webhook] Payment missing metadata:', paymentId)
-    // Return 200 — nothing we can do without metadata
-    return Response.json({ received: true })
-  }
+  const amountValue = Number((payment as { amount?: { value?: string } }).amount?.value)
+  const providerAmount = Number.isFinite(amountValue) ? amountValue : null
 
   // Handle based on payment status
   const status = payment.status as string
   try {
     switch (status) {
       case 'paid': {
-        console.log('[Mollie Webhook] Payment paid:', paymentId, meta.type, meta.entityId)
-        await onPaymentState(meta, paymentId, 'paid')
+        console.log('[Mollie Webhook] Payment paid:', paymentId, meta?.type, meta?.entityId)
+        const result = await onPaymentState(meta, paymentId, 'paid', { providerAmount })
+        console.log('[Mollie Webhook] Paid outcome:', paymentId, result.outcome)
         break
       }
 
       case 'failed':
       case 'canceled':
       case 'expired': {
-        console.log(`[Mollie Webhook] Payment ${status}:`, paymentId, meta.type, meta.entityId)
+        console.log(`[Mollie Webhook] Payment ${status}:`, paymentId, meta?.type, meta?.entityId)
         await onPaymentState(meta, paymentId, 'failed')
         break
       }
 
       case 'refunded': {
-        console.log('[Mollie Webhook] Payment refunded:', paymentId, meta.type, meta.entityId)
+        console.log('[Mollie Webhook] Payment refunded:', paymentId, meta?.type, meta?.entityId)
         await onPaymentState(meta, paymentId, 'refunded')
         break
       }

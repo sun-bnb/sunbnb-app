@@ -210,14 +210,19 @@ export async function POST(request: NextRequest) {
     }
 
     // createOnlineCheckout releases the tab claim itself on provider_error; release on every
-    // other failure (idempotent: only reverts a TAB_PENDING_PAYMENT tab).
-    if (claimedTabId && result.reason !== 'provider_error') await releaseTabClaim(claimedTabId)
+    // other failure (idempotent: only reverts a TAB_PENDING_PAYMENT tab) EXCEPT `in_progress`:
+    // another in-flight request owns the attempt and the tab claim (track 036 M1).
+    if (claimedTabId && result.reason !== 'provider_error' && result.reason !== 'in_progress') {
+      await releaseTabClaim(claimedTabId)
+    }
 
     switch (result.reason) {
       case 'invalid_amount':
         return err('Invalid payment amount', 400)
       case 'not_found':
         return err('Not found', 404)
+      case 'in_progress':
+        return err('Payment already in progress', 409)
       case 'bad_state':
         return err('This item cannot be paid in its current state', 409)
       case 'provider_not_ready':

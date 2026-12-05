@@ -21,7 +21,7 @@ const loc = (r: Response) => {
 
 beforeEach(() => {
   vi.clearAllMocks()
-  mockOnState.mockResolvedValue(undefined)
+  mockOnState.mockResolvedValue({ outcome: 'confirmed' })
 })
 
 describe('GET /api/payment/viva/return', () => {
@@ -39,12 +39,22 @@ describe('GET /api/payment/viva/return', () => {
     expect(mockFind).not.toHaveBeenCalled()
   })
 
-  it('unknown entity -> /?payment=unknown, no state change', async () => {
+  it('unknown entity (no t) -> /?payment=unknown, nothing fetched or changed', async () => {
     mockFind.mockResolvedValue(null)
-    const res = await GET(req(`s=${CODE}&t=tx1`))
+    const res = await GET(req(`s=${CODE}`))
     expect(loc(res)).toBe('/?payment=unknown')
     expect(mockFind).toHaveBeenCalledWith(`vso_${CODE}`)
     expect(mockGetTx).not.toHaveBeenCalled()
+    expect(mockOnState).not.toHaveBeenCalled()
+  })
+
+  it('G1: a paid transaction whose payable is gone still reaches the guarded handler (refund), then /?payment=unknown', async () => {
+    mockFind.mockResolvedValue(null)
+    mockGetTx.mockResolvedValue({ state: 'paid', orderCode: CODE, amountCents: 1500 })
+    mockOnState.mockResolvedValue({ outcome: 'orphan_refunded' })
+    const res = await GET(req(`s=${CODE}&t=tx1`))
+    expect(mockOnState).toHaveBeenCalledWith(null, `vso_${CODE}`, 'paid', { providerAmount: 15 })
+    expect(loc(res)).toBe('/?payment=unknown')
   })
 
   it('reservation -> /payment/complete with anonId', async () => {
@@ -93,10 +103,10 @@ describe('GET /api/payment/viva/return', () => {
     beforeEach(() => mockFind.mockResolvedValue(meta))
 
     it('matching paid transaction -> onPaymentState paid', async () => {
-      mockGetTx.mockResolvedValue({ state: 'paid', orderCode: CODE })
+      mockGetTx.mockResolvedValue({ state: 'paid', orderCode: CODE, amountCents: 2000 })
       await GET(req(`s=${CODE}&t=tx1`))
       expect(mockGetTx).toHaveBeenCalledWith('tx1')
-      expect(mockOnState).toHaveBeenCalledWith(meta, `vso_${CODE}`, 'paid')
+      expect(mockOnState).toHaveBeenCalledWith(meta, `vso_${CODE}`, 'paid', { providerAmount: 20 })
     })
 
     it('mismatched orderCode -> no state change', async () => {

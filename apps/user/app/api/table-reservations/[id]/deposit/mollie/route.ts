@@ -25,6 +25,8 @@ import { getMollieClientForPartner, getValidMollieToken } from '@/app/api/_lib/m
 import { isValidEntityId } from '@/app/api/_lib/payment-ids'
 import { TABLE_RESERVATION_STATUS, DEPOSIT_STATUS } from '@repo/table-reservations-core'
 import { isFlagEnabled } from '@/app/flags'
+import { attachRef, claimAttempt, releaseAttempt, ATTEMPT_ABANDONED } from '@repo/data/payment-attempt'
+import { answerBusyClaim } from '@/app/api/_lib/attempt-claim'
 
 export async function POST(
   request: NextRequest,
@@ -218,6 +220,20 @@ export async function POST(
     }
   }
 
+  // ATOMIC CLAIM before the provider is called (track 036 M1): one concurrent request mints the
+  // Mollie payment; the loser gets the winner's checkout (or 409 while it is still creating).
+  const claim = await claimAttempt({
+    provider: 'mollie',
+    kind: 'table-deposit',
+    entityId: tableReservationId,
+    restaurantId: tableReservation.restaurantId,
+    partnerAccountId: partnerAccount.userId,
+    amount: depositAmount,
+    guestServiceFee: null,
+  })
+  if (claim.status === 'busy') return answerBusyClaim(claim.attempt)
+  const attemptId = claim.attempt.id
+
   let payment
   try {
     payment = await mollie.payments.create({
@@ -237,6 +253,7 @@ export async function POST(
       ...(isTestMode() && { testmode: true }),
     })
   } catch (error: any) {
+    await releaseAttempt(attemptId)
     console.error('[MollieDeposit] Mollie error:', {
       title: error?.title,
       detail: error?.detail,
@@ -257,16 +274,32 @@ export async function POST(
     return Response.json({ error: 'Failed to create payment' }, { status: 500 })
   }
 
-  // Store paymentRef server-side before redirecting
-  await prisma.tableReservation.update({
-    where: { id: tableReservationId },
-    data: { paymentRef: payment.id },
-  })
-
   const checkoutUrl = payment.getCheckoutUrl()
   if (!checkoutUrl) {
     console.error('[MollieDeposit] No checkout URL returned for payment:', payment.id)
+    // A payment WAS minted: keep its ref on the (closed) attempt so a late payment is refunded.
+    await attachRef(attemptId, payment.id).catch(() => undefined)
+    await releaseAttempt(attemptId)
     return Response.json({ error: 'Failed to get checkout URL' }, { status: 500 })
+  }
+
+  // Ref on the ATTEMPT first, then on the reservation: a crash between the two still leaves the
+  // payment findable by ref.
+  await attachRef(attemptId, payment.id, { checkoutUrl })
+  const stored = await prisma.tableReservation.updateMany({
+    where: {
+      id: tableReservationId,
+      paymentRef: null,
+      status: TABLE_RESERVATION_STATUS.PENDING_PAYMENT,
+      depositStatus: DEPOSIT_STATUS.PENDING,
+    },
+    data: { paymentRef: payment.id },
+  })
+  if (stored.count === 0) {
+    // The hold left the flow while we were creating the payment (canceled / confirmed / cleaned
+    // up). Close the attempt but KEEP its ref: a payment on it is refunded, never revived.
+    await releaseAttempt(attemptId, ATTEMPT_ABANDONED)
+    return Response.json({ error: 'Reservation is no longer awaiting a deposit' }, { status: 409 })
   }
 
   return Response.json({

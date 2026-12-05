@@ -1,18 +1,16 @@
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest'
 import { NextRequest } from 'next/server'
 
-const { mockFind, mockOnState, mockGetTx } = vi.hoisted(() => ({
-  mockFind: vi.fn(),
+const { mockOnState, mockGetTx } = vi.hoisted(() => ({
   mockOnState: vi.fn(),
   mockGetTx: vi.fn(),
 }))
-vi.mock('@/app/api/_lib/payment-events', () => ({ findPaymentEntity: mockFind, onPaymentState: mockOnState }))
+vi.mock('@/app/api/_lib/payment-events', () => ({ onPaymentState: mockOnState }))
 vi.mock('@repo/data/viva', () => ({ getVivaCheckoutClient: () => ({ getTransaction: mockGetTx }) }))
 
 import { GET, POST } from './route'
 
 const CODE = '1234567890123456'
-const META = { type: 'reservation', entityId: 'r1' }
 const post = (body: unknown) =>
   new NextRequest('http://localhost:3002/api/webhooks/viva', {
     method: 'POST',
@@ -25,8 +23,7 @@ const event = (id: number, orderCode: number | string = Number(CODE)) => ({
 
 beforeEach(() => {
   vi.clearAllMocks()
-  mockFind.mockResolvedValue(META)
-  mockOnState.mockResolvedValue(undefined)
+  mockOnState.mockResolvedValue({ outcome: 'confirmed' })
 })
 afterEach(() => {
   delete process.env.VIVA_WEBHOOK_VERIFICATION_KEY
@@ -49,7 +46,7 @@ describe('POST /api/webhooks/viva', () => {
     const order: string[] = []
     mockGetTx.mockImplementation(async () => {
       order.push('fetch')
-      return { state: 'paid', orderCode: CODE }
+      return { state: 'paid', orderCode: CODE, amountCents: 4000 }
     })
     mockOnState.mockImplementation(async () => {
       order.push('state')
@@ -58,7 +55,7 @@ describe('POST /api/webhooks/viva', () => {
     expect(res.status).toBe(200)
     expect(order).toEqual(['fetch', 'state'])
     expect(mockGetTx).toHaveBeenCalledWith('tx-1')
-    expect(mockOnState).toHaveBeenCalledWith(META, `vso_${CODE}`, 'paid')
+    expect(mockOnState).toHaveBeenCalledWith(null, `vso_${CODE}`, 'paid', { providerAmount: 40 })
   })
 
   it('body says paid but re-fetch is pending -> no call', async () => {
@@ -68,28 +65,27 @@ describe('POST /api/webhooks/viva', () => {
   })
 
   it('re-fetched state wins over the event type (1798 but actually paid -> paid)', async () => {
-    mockGetTx.mockResolvedValue({ state: 'paid', orderCode: CODE })
+    mockGetTx.mockResolvedValue({ state: 'paid', orderCode: CODE, amountCents: 1000 })
     await POST(post(event(1798)))
-    expect(mockOnState).toHaveBeenCalledWith(META, `vso_${CODE}`, 'paid')
+    expect(mockOnState).toHaveBeenCalledWith(null, `vso_${CODE}`, 'paid', { providerAmount: 10 })
   })
 
   it('orderCode mismatch -> no call', async () => {
     mockGetTx.mockResolvedValue({ state: 'paid', orderCode: '9999999999999999' })
     await POST(post(event(1796)))
-    expect(mockFind).not.toHaveBeenCalled()
     expect(mockOnState).not.toHaveBeenCalled()
   })
 
   it('1798 -> failed', async () => {
     mockGetTx.mockResolvedValue({ state: 'failed', orderCode: CODE })
     await POST(post(event(1798)))
-    expect(mockOnState).toHaveBeenCalledWith(META, `vso_${CODE}`, 'failed')
+    expect(mockOnState).toHaveBeenCalledWith(null, `vso_${CODE}`, 'failed', { providerAmount: null })
   })
 
   it('1797 -> refunded', async () => {
     mockGetTx.mockResolvedValue({ state: 'refunded', orderCode: CODE })
     await POST(post(event(1797)))
-    expect(mockOnState).toHaveBeenCalledWith(META, `vso_${CODE}`, 'refunded')
+    expect(mockOnState).toHaveBeenCalledWith(null, `vso_${CODE}`, 'refunded', { providerAmount: null })
   })
 
   it('unknown event type -> 200 without fetching', async () => {
@@ -98,11 +94,23 @@ describe('POST /api/webhooks/viva', () => {
     expect(mockGetTx).not.toHaveBeenCalled()
   })
 
-  it('unknown entity -> 200 ignore', async () => {
-    mockGetTx.mockResolvedValue({ state: 'paid', orderCode: CODE })
-    mockFind.mockResolvedValue(null)
+  it('G1: no payable holds the ref (deleted by cleanup) -> STILL handed to the guarded handler (refund), 200', async () => {
+    mockGetTx.mockResolvedValue({ state: 'paid', orderCode: CODE, amountCents: 2500 })
+    mockOnState.mockResolvedValue({ outcome: 'orphan_refunded' })
     expect((await POST(post(event(1796)))).status).toBe(200)
-    expect(mockOnState).not.toHaveBeenCalled()
+    expect(mockOnState).toHaveBeenCalledWith(null, `vso_${CODE}`, 'paid', { providerAmount: 25 })
+  })
+
+  it('an unreadable amount is not checked (null)', async () => {
+    mockGetTx.mockResolvedValue({ state: 'paid', orderCode: CODE, amountCents: null })
+    await POST(post(event(1796)))
+    expect(mockOnState).toHaveBeenCalledWith(null, `vso_${CODE}`, 'paid', { providerAmount: null })
+  })
+
+  it('a ref nobody knows (unknown_ref) -> 200', async () => {
+    mockGetTx.mockResolvedValue({ state: 'paid', orderCode: CODE })
+    mockOnState.mockResolvedValue({ outcome: 'unknown_ref' })
+    expect((await POST(post(event(1796)))).status).toBe(200)
   })
 
   it('malformed bodies -> 400', async () => {

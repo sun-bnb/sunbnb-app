@@ -15,12 +15,31 @@ import {
   getStripeConnectClient,
   fetchCheckoutState,
   fetchPaymentIntentState,
-  unflattenMeta,
 } from '@repo/data/stripe'
-import { stripeCheckoutRef, stripeTerminalRef, type PaymentState } from '@repo/data/payment-refs'
+import {
+  isStripeCheckoutRef,
+  stripeCheckoutRef,
+  stripeIdFromRef,
+  stripeTerminalRef,
+  type PaymentState,
+} from '@repo/data/payment-refs'
+import { findAttemptByRef } from '@repo/data/payment-attempt'
 import { findPaymentEntity, onPaymentState } from '@/app/api/_lib/payment-events'
 
-type Meta = NonNullable<ReturnType<typeof unflattenMeta>>
+
+/** Euros Stripe says were collected (re-fetched on the connected account); null when unreadable (= not checked). */
+async function fetchPaidAmount(stripe: Stripe, ref: string, account: string): Promise<number | null> {
+  try {
+    const id = stripeIdFromRef(ref)
+    const cents = isStripeCheckoutRef(ref)
+      ? (await stripe.checkout.sessions.retrieve(id, undefined, { stripeAccount: account })).amount_total
+      : (await stripe.paymentIntents.retrieve(id, undefined, { stripeAccount: account })).amount_received
+    return typeof cents === 'number' ? cents / 100 : null
+  } catch (err) {
+    console.error('[Stripe Connect Webhook] could not read the paid amount', err)
+    return null
+  }
+}
 
 export async function POST(request: NextRequest) {
   const secret = process.env.STRIPE_CONNECT_WEBHOOK_SECRET
@@ -45,7 +64,6 @@ export async function POST(request: NextRequest) {
   try {
     let ref: string
     let state: PaymentState
-    let meta: Meta | null
 
     switch (event.type) {
       case 'checkout.session.completed':
@@ -56,7 +74,6 @@ export async function POST(request: NextRequest) {
         ref = stripeCheckoutRef(session.id)
         const fresh = await fetchCheckoutState(session.id, account)
         state = fresh.state
-        meta = fresh.meta ?? unflattenMeta(session.metadata)
         break
       }
 
@@ -65,12 +82,11 @@ export async function POST(request: NextRequest) {
       case 'payment_intent.canceled': {
         const pi = event.data.object as Stripe.PaymentIntent
         ref = stripeTerminalRef(pi.id)
-        const entity = await findPaymentEntity(ref)
+        // A terminal payment is known by its payable OR (payable deleted) its attempt row.
         // Checkout-created PIs are handled through the session events.
-        if (!entity) return Response.json({ received: true, ignored: 'not a terminal payment' })
+        if (!(await findPaymentEntity(ref)) && !(await findAttemptByRef(ref))) return Response.json({ received: true, ignored: 'not a terminal payment' })
         const fresh = await fetchPaymentIntentState(pi.id, account)
         state = fresh.state
-        meta = fresh.meta ?? entity
         break
       }
 
@@ -89,7 +105,6 @@ export async function POST(request: NextRequest) {
           ref = stripeCheckoutRef(sessionId)
         }
         state = 'refunded'
-        meta = null
         break
       }
 
@@ -100,10 +115,11 @@ export async function POST(request: NextRequest) {
     // Expired / failed events are only failures while the re-fetched state says so.
     if (state === 'pending') return Response.json({ received: true })
 
-    const resolved = meta ?? (await findPaymentEntity(ref))
-    if (!resolved) return Response.json({ received: true, ignored: 'unknown payment' })
-
-    await onPaymentState(resolved, ref, state)
+    // The payable is resolved from the REF inside the guarded handlers and may be gone (a paid
+    // event for it is then refunded, a failure for a superseded ref only closes its attempt).
+    // For a paid event the amount comes from the re-fetched session / PaymentIntent (G16).
+    const providerAmount = state === 'paid' ? await fetchPaidAmount(stripe, ref, account) : null
+    await onPaymentState(null, ref, state, { providerAmount })
   } catch (error) {
     console.error(`[Stripe Connect Webhook] Error handling ${event.type}:`, error)
     return Response.json({ error: 'Webhook handler failed' }, { status: 500 })

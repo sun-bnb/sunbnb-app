@@ -20,13 +20,14 @@ import { GET } from './route'
 import { auth } from '@/app/auth'
 import prisma from '@repo/data/PrismaCient'
 import { applyTransition } from '@repo/data/reservation-machine-apply'
-import { processConfirmedReservation } from '@repo/data/payment'
+import { confirmPaidByRef, failPaymentByRef } from '@repo/data/payment-confirm'
 import { getPaymentStatus, isPaymentSucceeded, isPaymentFailed } from '@/app/api/_lib/payment-provider'
 
 const mockAuth = vi.mocked(auth)
 const mockFindUnique = vi.mocked(prisma.reservation.findUnique)
 const mockUpdate = vi.mocked(prisma.reservation.update)
-const mockProcessReservation = vi.mocked(processConfirmedReservation)
+const mockConfirm = vi.mocked(confirmPaidByRef)
+const mockFail = vi.mocked(failPaymentByRef)
 const mockGetPaymentStatus = vi.mocked(getPaymentStatus)
 const mockIsPaymentSucceeded = vi.mocked(isPaymentSucceeded)
 const mockIsPaymentFailed = vi.mocked(isPaymentFailed)
@@ -119,7 +120,7 @@ describe('GET /api/reservations/[id]', () => {
 
     const res = await GET(makeRequest('res-1'), { params: Promise.resolve({ id: 'res-1' }) })
     expect(res.status).toBe(200)
-    expect(mockProcessReservation).toHaveBeenCalledWith('res-1')
+    expect(mockConfirm).toHaveBeenCalledWith('pi_demo_123', { providerAmount: undefined })
   })
 
   it('verifies real payment with provider when processing', async () => {
@@ -139,7 +140,7 @@ describe('GET /api/reservations/[id]', () => {
 
     const res = await GET(makeRequest('res-1'), { params: Promise.resolve({ id: 'res-1' }) })
     expect(res.status).toBe(200)
-    expect(mockProcessReservation).toHaveBeenCalledWith('res-1')
+    expect(mockConfirm).toHaveBeenCalledWith('pi_real_123', { providerAmount: undefined })
   })
 
   it('marks reservation as failed when payment failed', async () => {
@@ -161,8 +162,9 @@ describe('GET /api/reservations/[id]', () => {
     mockIsPaymentFailed.mockReturnValue(true)
     const res = await GET(makeRequest('res-1'), { params: Promise.resolve({ id: 'res-1' }) })
     expect(res.status).toBe(200)
-    // Machine pay.fail (track 018) — revert is state-derived in the interpreter.
-    expect(vi.mocked(applyTransition)).toHaveBeenCalledWith('res-1', 'pay.fail')
+    // Guarded fail (track 036): keyed by the ref; the machine pay.fail runs inside the data layer.
+    expect(mockFail).toHaveBeenCalledWith('pi_real_123')
+    expect(vi.mocked(applyTransition)).not.toHaveBeenCalled()
   })
 
   it('returns current state when payment is still processing', async () => {
@@ -184,6 +186,6 @@ describe('GET /api/reservations/[id]', () => {
     expect(res.status).toBe(200)
     const body = await res.json()
     expect(body.status).toBe('processing')
-    expect(mockProcessReservation).not.toHaveBeenCalled()
+    expect(mockConfirm).not.toHaveBeenCalled()
   })
 })

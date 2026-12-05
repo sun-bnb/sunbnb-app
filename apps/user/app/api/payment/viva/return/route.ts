@@ -66,13 +66,16 @@ export async function GET(request: NextRequest) {
 
   const ref = vivaCheckoutRefFromOrder(s)
   const meta = await findPaymentEntity(ref)
-  if (!meta) return redirectTo(request, '/?payment=unknown')
 
   if (t) {
     try {
       const tx = await getVivaCheckoutClient().getTransaction(t)
       if (tx.orderCode === s && tx.state === 'paid') {
-        await onPaymentState(meta, ref, 'paid')
+        // Guarded confirm: a payment the payable can no longer honour is refunded, not revived.
+        // It also runs when the payable is gone (only its attempt remembers the ref).
+        await onPaymentState(meta, ref, 'paid', {
+          providerAmount: tx.amountCents !== null ? tx.amountCents / 100 : null,
+        })
       }
     } catch (err) {
       // Best effort: the status poll / webhook will catch up.
@@ -80,5 +83,6 @@ export async function GET(request: NextRequest) {
     }
   }
 
+  if (!meta) return redirectTo(request, '/?payment=unknown')
   return redirectTo(request, await returnPath(meta))
 }

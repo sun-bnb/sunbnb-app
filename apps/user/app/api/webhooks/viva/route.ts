@@ -9,7 +9,7 @@
 import { NextRequest, NextResponse } from 'next/server'
 import { vivaCheckoutRefFromOrder } from '@repo/data/payment-refs'
 import { getVivaCheckoutClient } from '@repo/data/viva'
-import { findPaymentEntity, onPaymentState } from '@/app/api/_lib/payment-events'
+import { onPaymentState } from '@/app/api/_lib/payment-events'
 
 const TRANSACTION_ID = /^[A-Za-z0-9_-]{1,64}$/
 const ORDER_CODE = /^\d{10,20}$/
@@ -57,10 +57,11 @@ export async function POST(request: NextRequest) {
     }
 
     const ref = vivaCheckoutRefFromOrder(orderCode)
-    const meta = await findPaymentEntity(ref)
-    if (!meta) return NextResponse.json({ received: true })
-
-    await onPaymentState(meta, ref, tx.state)
+    // No payable-found gate: the ref may belong to a deleted payable that only its attempt row
+    // remembers. The guarded handlers refund a paid event they cannot honour; a ref nobody knows
+    // is logged by them and acknowledged (200) like before.
+    const providerAmount = tx.state === 'paid' && tx.amountCents !== null ? tx.amountCents / 100 : null
+    await onPaymentState(null, ref, tx.state, { providerAmount })
     return NextResponse.json({ received: true })
   } catch (err) {
     console.error('[Viva Webhook] handler error', err instanceof Error ? err.message : 'unknown')

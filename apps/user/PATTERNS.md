@@ -142,10 +142,17 @@ the status write. Single-writer ratchet: `packages/data/src/reservation-machine-
   `/?payment=unknown`.
 - **`/payment/viva/stub`** — dev-only fake checkout (`VIVA_MODE=stub`, else 404); Pay/Fail actions
   flip the in-process stub state (on `globalThis`) then redirect to the return route.
-- **`/api/reconcile`** — `viva-terminal` refs are never swept (the floor flow confirms); demo refs are
-  skipped on the newer sweeps. Rentals are **paid-only**: a failed/expired rental is left to the
-  webhook and the `/api/rental-bookings/[id]` poll, since only they know whether it was a partner QR
-  collect (revert to paid-in-cash) or an online failure (`payment_failed`).
+- **`/api/reconcile`** (track 036 M5) — attempt-driven first (`listStaleAttempts` take 50 →
+  `reconcileAttempt`, bucketed by kind), then the per-kind payable sweep for anything not yet handled
+  (a payable WITH an active attempt goes through `reconcileAttempt`; one WITHOUT — pre-ledger / demo —
+  through `getPaymentStatus` → `onPaymentState`), then `retryOrphanRefunds`. `viva-terminal` refs are
+  never swept. A legacy (no-attempt) rental is paid-only: only an attempt knows collect-vs-online.
+- **Guarded events** — `onPaymentState(meta|null, ref, state, {providerAmount})` delegates to
+  `confirmPaidByRef` / `failPaymentByRef` / `settleRefundedByRef` (`@repo/data/payment-confirm`); the
+  payable is resolved by REF (meta is informational, may be null: a paid event for a deleted payable
+  is refunded). Deposit email only when the outcome is `confirmed`. Inline Mollie create routes
+  (order/tab/deposit) use `claimAttempt` → `attachRef` (before the payable write) / `releaseAttempt`;
+  `in_progress` → 409. Consumer cancel closes an open checkout first (`_lib/open-checkout.ts`).
 - **Demo tab payment** (`initiateDemoTabPayment`) — on a `processConfirmedTabPayment` error it does
   NOT revert; the poll route retries.
 

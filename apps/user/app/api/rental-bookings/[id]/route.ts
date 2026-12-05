@@ -8,12 +8,12 @@
  */
 
 import prisma from '@repo/data/PrismaCient'
-import { processConfirmedRentalBooking } from '@repo/data/payment'
+import { onPaymentState } from '@/app/api/_lib/payment-events'
 import { NextRequest } from 'next/server'
 import { getRequestIdentity, verifyOwnership } from '@/app/api/_lib/auth'
 import { isDemoPayment, isValidEntityId } from '@/app/api/_lib/payment-ids'
 import { getPaymentStatus, isPaymentSucceeded, isPaymentFailed } from '@/app/api/_lib/payment-provider'
-import { RENTAL_PROCESSING, RENTAL_PAYMENT_FAILED } from '@repo/data/reservation-status'
+import { RENTAL_PROCESSING } from '@repo/data/reservation-status'
 
 export async function GET(
   request: NextRequest,
@@ -57,17 +57,15 @@ export async function GET(
   if (booking.status === RENTAL_PROCESSING && booking.paymentRef) {
     try {
       if (isDemoPayment(booking.paymentRef)) {
-        await processConfirmedRentalBooking(booking.paymentRef)
+        await onPaymentState(null, booking.paymentRef, 'paid')
       } else {
         const paymentStatus = await getPaymentStatus(booking.paymentRef)
 
         if (isPaymentSucceeded(paymentStatus)) {
-          await processConfirmedRentalBooking(booking.paymentRef)
+          await onPaymentState(null, booking.paymentRef, 'paid')
         } else if (isPaymentFailed(paymentStatus)) {
-          await prisma.rentalBooking.updateMany({
-            where: { paymentRef: booking.paymentRef },
-            data: { status: RENTAL_PAYMENT_FAILED },
-          })
+          // The attempt knows whether this was a staff collect (reverts to paid-in-cash) or online
+          await onPaymentState(null, booking.paymentRef, 'failed')
         }
       }
 

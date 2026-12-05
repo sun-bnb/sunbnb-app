@@ -4,6 +4,7 @@ vi.mock('@/app/auth', () => ({ auth: vi.fn() }))
 vi.mock('@/app/flags', () => ({ isFlagEnabled: vi.fn().mockResolvedValue(true) }))
 vi.mock('@repo/data/email', () => ({ sendEmail: vi.fn() }))
 vi.mock('@/app/api/_lib/payment-provider', () => ({ issueRefund: vi.fn() }))
+vi.mock('@/app/api/_lib/open-checkout', () => ({ closeOpenCheckout: vi.fn().mockResolvedValue('closed') }))
 // Partial-mock core: keep the real pure helpers (isPastCancellationDeadline,
 // DEPOSIT_STATUS, status constants) and stub only the DB-coupled writes the
 // actions call, so the timeliness branch runs against the real deadline math.
@@ -17,6 +18,7 @@ vi.mock('@repo/table-reservations-core', async (importOriginal) => {
     findWaitlistCandidateForFreedReservation: vi.fn(),
     markWaitlistNotified: vi.fn(),
     createCombinationReservation: vi.fn(),
+    markDepositHeld: vi.fn(),
   }
 })
 
@@ -24,6 +26,7 @@ import prisma from '@repo/data/PrismaCient'
 import { auth } from '@/app/auth'
 import { isFlagEnabled } from '@/app/flags'
 import { issueRefund } from '@/app/api/_lib/payment-provider'
+import { closeOpenCheckout } from '@/app/api/_lib/open-checkout'
 import {
   cancelTableReservation,
   refundDeposit,
@@ -140,6 +143,90 @@ describe('cancelTableBooking — deposit refund timeliness', () => {
     expect(res.status).toBe('error')
     expect(res.errors).toEqual(['Not authorized'])
     expect(issueRefund).not.toHaveBeenCalled()
+  })
+})
+
+describe('cancelTableBooking — refunds on every rail, failures surfaced (track 036 M8)', () => {
+  it.each(['tr_mollie1', 'stripe_cs_abc', 'vso_1234567890123456'])(
+    'refunds a held %s deposit through the neutral issueRefund',
+    async (ref) => {
+      vi.mocked(issueRefund).mockResolvedValue(undefined)
+      vi.mocked(cancelTableReservation).mockResolvedValue({
+        status: 'ok',
+        reservation: reservation({ paymentRef: ref }),
+      } as any)
+      restaurant(null)
+
+      const res = await cancelTableBooking(RESERVATION_ID, ANON_ID)
+      expect(res.status).toBe('ok')
+      expect(issueRefund).toHaveBeenCalledWith(ref)
+      expect(refundDeposit).toHaveBeenCalledWith(RESERVATION_ID)
+    },
+  )
+
+  it('a FAILED deposit refund is returned as an error (not swallowed) and the deposit stays HELD', async () => {
+    vi.spyOn(console, 'error').mockImplementation(() => {})
+    vi.mocked(issueRefund).mockRejectedValueOnce(new Error('Stripe refused'))
+    vi.mocked(cancelTableReservation).mockResolvedValue({
+      status: 'ok',
+      reservation: reservation({ paymentRef: 'stripe_cs_abc' }),
+    } as any)
+    restaurant(null)
+
+    const res = await cancelTableBooking(RESERVATION_ID, ANON_ID)
+    expect(res.status).toBe('error')
+    expect(res.errors?.[0]).toContain('deposit refund failed')
+    expect(refundDeposit).not.toHaveBeenCalled()
+  })
+})
+
+describe('cancelTableBooking — deposit checkout still open (pending_payment)', () => {
+  const pending = (overrides: Record<string, unknown> = {}) =>
+    vi.mocked(prisma.tableReservation.findUnique).mockResolvedValue({
+      userId: null,
+      anonId: ANON_ID,
+      status: 'pending_payment',
+      depositStatus: DEPOSIT_STATUS.PENDING,
+      paymentRef: 'tr_open1',
+      ...overrides,
+    } as any)
+
+  beforeEach(() => {
+    vi.mocked(cancelTableReservation).mockResolvedValue({
+      status: 'ok',
+      reservation: reservation({ depositStatus: DEPOSIT_STATUS.NONE, paymentRef: null }),
+    } as any)
+    restaurant(24)
+  })
+
+  it('closes the open checkout BEFORE the cancel, so a late payment is refunded instead of reviving the booking', async () => {
+    pending()
+    await cancelTableBooking(RESERVATION_ID, ANON_ID)
+    expect(closeOpenCheckout).toHaveBeenCalledWith('table-deposit', [RESERVATION_ID])
+    expect(vi.mocked(closeOpenCheckout).mock.invocationCallOrder[0]!).toBeLessThan(
+      vi.mocked(cancelTableReservation).mock.invocationCallOrder[0]!,
+    )
+  })
+
+  it('a stranger cannot abandon someone else\'s checkout (ownership first)', async () => {
+    pending({ anonId: 'someone-else' })
+    await cancelTableBooking(RESERVATION_ID, ANON_ID)
+    expect(closeOpenCheckout).not.toHaveBeenCalled()
+  })
+
+  it('no checkout started (no ref) -> nothing to close', async () => {
+    pending({ paymentRef: null })
+    await cancelTableBooking(RESERVATION_ID, ANON_ID)
+    expect(closeOpenCheckout).not.toHaveBeenCalled()
+  })
+
+  it('a provider error while closing does not block the cancel', async () => {
+    vi.spyOn(console, 'error').mockImplementation(() => {})
+    pending()
+    vi.mocked(closeOpenCheckout).mockRejectedValueOnce(new Error('down'))
+    const res = await cancelTableBooking(RESERVATION_ID, ANON_ID)
+    expect(res.status).toBe('ok')
+    expect(cancelTableReservation).toHaveBeenCalled()
   })
 })
 

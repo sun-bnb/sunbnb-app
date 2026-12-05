@@ -1,9 +1,9 @@
 import { vi } from 'vitest'
 
-export const processConfirmedReservation = vi.fn().mockResolvedValue(undefined)
-export const processConfirmedOrder = vi.fn().mockResolvedValue(undefined)
-export const processConfirmedRentalBooking = vi.fn().mockResolvedValue(undefined)
-export const processConfirmedTabPayment = vi.fn().mockResolvedValue(undefined)
+export const processConfirmedReservation = vi.fn().mockResolvedValue(true)
+export const processConfirmedOrder = vi.fn().mockResolvedValue(true)
+export const processConfirmedRentalBooking = vi.fn().mockResolvedValue(true)
+export const processConfirmedTabPayment = vi.fn().mockResolvedValue(true)
 export const issueCashCreditNote = vi.fn().mockResolvedValue({ status: 'skipped', reason: 'no-receipt' })
 export const calculateTabTotal = vi.fn().mockResolvedValue({
   ordersTotal: 0,

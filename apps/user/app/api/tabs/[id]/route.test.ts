@@ -26,9 +26,10 @@ vi.mock('@/app/api/_lib/payment-provider', () => ({
 // ── Import after mocks ────────────────────────────────────────────────────────
 import { GET } from './route'
 import prisma from '@repo/data/PrismaCient'
-import { processConfirmedTabPayment } from '@repo/data/payment'
+import { confirmPaidByRef, failPaymentByRef } from '@repo/data/payment-confirm'
 
-const mockProcessTabPayment = vi.mocked(processConfirmedTabPayment)
+const mockConfirm = vi.mocked(confirmPaidByRef)
+const mockFail = vi.mocked(failPaymentByRef)
 
 // ── Constants ─────────────────────────────────────────────────────────────────
 const VALID_TAB_ID = 'clxk0000000000000000000001'
@@ -104,7 +105,7 @@ describe('GET /api/tabs/[id]', () => {
     const body = await res.json()
     expect(body.status).toBe('paid')
     expect(mockGetPaymentStatus).not.toHaveBeenCalled()
-    expect(mockProcessTabPayment).not.toHaveBeenCalled()
+    expect(mockConfirm).not.toHaveBeenCalled()
   })
 
   // ── Pending + succeeded ────────────────────────────────────────────────────
@@ -129,7 +130,7 @@ describe('GET /api/tabs/[id]', () => {
 
     const res = await GET(makeRequest(VALID_TAB_ID), makeParams(VALID_TAB_ID))
     expect(res.status).toBe(200)
-    expect(mockProcessTabPayment).toHaveBeenCalledWith(VALID_TAB_ID)
+    expect(mockConfirm).toHaveBeenCalledWith('tr_abc', { providerAmount: undefined })
 
     const body = await res.json()
     expect(body.status).toBe('paid')
@@ -159,12 +160,11 @@ describe('GET /api/tabs/[id]', () => {
     const res = await GET(makeRequest(VALID_TAB_ID), makeParams(VALID_TAB_ID))
     expect(res.status).toBe(200)
 
-    // Guard: only reverts if still pending_payment (prevents reopening a paid tab)
-    expect(prisma.tableTab.updateMany).toHaveBeenCalledWith({
-      where: { id: VALID_TAB_ID, status: 'pending_payment' },
-      data: { status: 'open', paymentRef: null, guestServiceFee: null },
-    })
-    expect(mockProcessTabPayment).not.toHaveBeenCalled()
+    // Guarded fail keyed by the ref: reopens only if THIS ref is the tab's current one and it is
+    // still pending_payment, and closes the attempt (so the party can pay again at once).
+    expect(mockFail).toHaveBeenCalledWith('tr_abc')
+    expect(prisma.tableTab.updateMany).not.toHaveBeenCalled()
+    expect(mockConfirm).not.toHaveBeenCalled()
 
     const body = await res.json()
     expect(body.status).toBe('open')

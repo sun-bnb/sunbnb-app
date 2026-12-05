@@ -14,15 +14,20 @@ vi.mock('@/app/api/_lib/payment-provider', () => ({
 }))
 vi.mock('@repo/table-reservations-core', async (importActual) => {
   const actual = await importActual<typeof import('@repo/table-reservations-core')>()
-  return { ...actual, markDepositHeld: vi.fn().mockResolvedValue({ status: 'ok' }) }
+  return { ...actual, markDepositHeld: vi.fn().mockResolvedValue({ status: 'ok', transitioned: true }) }
 })
+vi.mock('@/app/api/_lib/payment-events', () => ({
+  onPaymentState: vi.fn().mockResolvedValue({ outcome: 'confirmed' }),
+  sendDepositConfirmation: vi.fn().mockResolvedValue(undefined),
+}))
 
 import { GET } from './route'
 import { auth } from '@/app/auth'
 import { isFlagEnabled } from '@/app/flags'
 import { isValidEntityId } from '@/app/api/_lib/payment-ids'
 import prisma from '@repo/data/PrismaCient'
-import { getPaymentStatus, isPaymentSucceeded } from '@/app/api/_lib/payment-provider'
+import { getPaymentStatus, isPaymentSucceeded, isPaymentFailed } from '@/app/api/_lib/payment-provider'
+import { onPaymentState, sendDepositConfirmation } from '@/app/api/_lib/payment-events'
 import { markDepositHeld, TABLE_RESERVATION_STATUS, DEPOSIT_STATUS } from '@repo/table-reservations-core'
 
 const mockAuth = vi.mocked(auth)
@@ -97,6 +102,20 @@ describe('GET /api/table-reservations/[id]', () => {
     const res = await GET(req('tr-1'), { params: Promise.resolve({ id: 'tr-1' }) })
     expect(res.status).toBe(200)
     expect(mockMarkHeld).toHaveBeenCalledWith('tr-1', 'pi_demo_123')
+    expect(sendDepositConfirmation).toHaveBeenCalledWith('tr-1')
+  })
+
+  it('demo: no email when markDepositHeld did not make the transition (compare-and-set lost)', async () => {
+    mockAuth.mockResolvedValue({ user: { id: 'u1' } })
+    mockMarkHeld.mockResolvedValueOnce({ status: 'ok', transitioned: false })
+    mockFindUnique.mockResolvedValue({
+      id: 'tr-1', userId: 'u1', anonId: null,
+      status: TABLE_RESERVATION_STATUS.PENDING_PAYMENT,
+      depositStatus: DEPOSIT_STATUS.PENDING,
+      paymentRef: 'pi_demo_123',
+    } as any)
+    await GET(req('tr-1'), { params: Promise.resolve({ id: 'tr-1' }) })
+    expect(sendDepositConfirmation).not.toHaveBeenCalled()
   })
 
   it('confirms a paid Mollie deposit while PENDING_PAYMENT', async () => {
@@ -113,7 +132,24 @@ describe('GET /api/table-reservations/[id]', () => {
       .mockResolvedValueOnce({ id: 'tr-1', userId: 'u1', anonId: null, status: TABLE_RESERVATION_STATUS.CONFIRMED } as any)
     const res = await GET(req('tr-1'), { params: Promise.resolve({ id: 'tr-1' }) })
     expect(res.status).toBe(200)
-    expect(mockMarkHeld).toHaveBeenCalledWith('tr-1', 'tr_abc')
+    // Guarded confirm (it sends the email only when it performed the transition); never markDepositHeld
+    expect(onPaymentState).toHaveBeenCalledWith(null, 'tr_abc', 'paid')
+    expect(mockMarkHeld).not.toHaveBeenCalled()
+  })
+
+  it('a failed Mollie deposit clears the ref through the guarded fail (so the guest can retry)', async () => {
+    mockAuth.mockResolvedValue({ user: { id: 'u1' } })
+    mockGetStatus.mockResolvedValue('failed')
+    mockSucceeded.mockReturnValue(false)
+    vi.mocked(isPaymentFailed).mockReturnValue(true)
+    mockFindUnique.mockResolvedValue({
+      id: 'tr-1', userId: 'u1', anonId: null,
+      status: TABLE_RESERVATION_STATUS.PENDING_PAYMENT,
+      depositStatus: DEPOSIT_STATUS.PENDING,
+      paymentRef: 'tr_abc',
+    } as any)
+    await GET(req('tr-1'), { params: Promise.resolve({ id: 'tr-1' }) })
+    expect(onPaymentState).toHaveBeenCalledWith(null, 'tr_abc', 'failed')
   })
 
   it('does not re-confirm an already-confirmed booking', async () => {

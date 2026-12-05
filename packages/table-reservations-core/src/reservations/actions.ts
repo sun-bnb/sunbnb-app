@@ -646,42 +646,88 @@ export async function markReminderSent(reservationId: string): Promise<ActionRes
 }
 
 /**
- * Mark a pending deposit as collected (held) and **confirm** the booking. Called
- * by the app once the deposit payment succeeds (provider webhook/poll or demo).
- * Idempotent in effect — re-running on a confirmed booking is harmless.
+ * Confirm a deposit-held booking: compare-and-set `pending_payment` + deposit `pending` →
+ * `confirmed` + `held`, stamping the ref. Returns whether THIS call made the transition, so the
+ * caller sends the confirmation email exactly once and a late payment for a booking that was
+ * canceled / released / already confirmed never revives it (track 036 M4). Provider payments go
+ * through `confirmPaidByRef` (`@repo/data/payment-confirm`); this stays for the demo path.
  */
 export async function markDepositHeld(
   reservationId: string,
   paymentRef: string,
-): Promise<ActionResult> {
-  await prisma.tableReservation.update({
-    where: { id: reservationId },
+): Promise<ActionResult & { transitioned: boolean }> {
+  const res = await prisma.tableReservation.updateMany({
+    where: {
+      id: reservationId,
+      status: TABLE_RESERVATION_STATUS.PENDING_PAYMENT,
+      depositStatus: DEPOSIT_STATUS.PENDING,
+    },
     data: {
       status: TABLE_RESERVATION_STATUS.CONFIRMED,
       depositStatus: DEPOSIT_STATUS.HELD,
       paymentRef,
     },
   })
-  return { status: 'ok' }
+  return { status: 'ok', transitioned: res.count > 0 }
 }
 
 /**
+ * What `abandonDepositCheckout` (`@repo/data/payment-abandon`) answers per hold. Injected into
+ * `cleanupStalePendingDeposits` instead of imported: that module pulls provider SDK code into this
+ * package's type-check, which the strict (nodenext) tsconfig here rejects.
+ */
+export type AbandonDeposits = (
+  reservationIds: string[],
+) => Promise<Record<string, { verdict: 'deletable' | 'paid' | 'unknown'; paidRef?: string }>>
+
+/**
  * Reap stale PENDING_PAYMENT holds whose deposit was never collected (older than
- * `olderThanMinutes`), so abandoned checkouts stop blocking the slot. Returns the
- * number removed. Intended for a cleanup cron, mirroring reservations-cleanup.
+ * `olderThanMinutes`), so abandoned checkouts stop blocking the slot. Each hold's provider
+ * checkout is first closed through `abandon` (pass `abandonDepositCheckout`; required, so a hold
+ * can never be deleted without asking the provider); only `deletable` holds are deleted. A hold
+ * the provider says is PAID is NOT deleted: its ref is returned in `paid` for the caller to
+ * `confirmPaidByRef`. `unknown` holds are skipped until the next run.
  */
 export async function cleanupStalePendingDeposits(
-  olderThanMinutes = 20,
-): Promise<{ removed: number }> {
+  olderThanMinutes: number,
+  abandon: AbandonDeposits,
+): Promise<{ removed: number; paid: Array<{ id: string; ref: string }>; skipped: number }> {
   const cutoff = new Date(Date.now() - olderThanMinutes * 60 * 1000)
-  const res = await prisma.tableReservation.deleteMany({
+  const stale = await prisma.tableReservation.findMany({
     where: {
       status: TABLE_RESERVATION_STATUS.PENDING_PAYMENT,
       depositStatus: DEPOSIT_STATUS.PENDING,
       createdAt: { lt: cutoff },
     },
+    select: { id: true },
+    take: 200,
   })
-  return { removed: res.count }
+  if (stale.length === 0) return { removed: 0, paid: [], skipped: 0 }
+
+  const verdicts = await abandon(stale.map((r) => r.id))
+  const deletable: string[] = []
+  const paid: Array<{ id: string; ref: string }> = []
+  let skipped = 0
+  for (const r of stale) {
+    const v = verdicts[r.id]
+    if (v?.verdict === 'deletable') deletable.push(r.id)
+    else if (v?.verdict === 'paid' && v.paidRef) paid.push({ id: r.id, ref: v.paidRef })
+    else skipped++
+  }
+
+  let removed = 0
+  if (deletable.length > 0) {
+    // Re-assert the hold state: a payment may have confirmed it while we asked the provider.
+    const res = await prisma.tableReservation.deleteMany({
+      where: {
+        id: { in: deletable },
+        status: TABLE_RESERVATION_STATUS.PENDING_PAYMENT,
+        depositStatus: DEPOSIT_STATUS.PENDING,
+      },
+    })
+    removed = res.count
+  }
+  return { removed, paid, skipped }
 }
 
 /** Charge a held deposit after a no-show. Idempotent — only held → charged. */

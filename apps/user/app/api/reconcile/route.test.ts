@@ -12,22 +12,21 @@ vi.mock('@/app/api/_lib/payment-provider', () => ({
 }))
 
 vi.mock('@/app/api/_lib/payment-events', () => ({
-  findPaymentEntity: vi.fn(),
-  onPaymentState: vi.fn().mockResolvedValue(undefined),
+  onPaymentState: vi.fn().mockResolvedValue({ outcome: 'confirmed' }),
+  afterConfirmed: vi.fn().mockResolvedValue(undefined),
 }))
 
 import { POST, GET } from './route'
 import prisma from '@repo/data/PrismaCient'
-import { applyTransition } from '@repo/data/reservation-machine-apply'
-import { processConfirmedReservation, processConfirmedOrder } from '@repo/data/payment'
 import { getPaymentStatus } from '@/app/api/_lib/payment-provider'
-import { findPaymentEntity, onPaymentState } from '@/app/api/_lib/payment-events'
+import { onPaymentState, afterConfirmed } from '@/app/api/_lib/payment-events'
+import { listStaleAttempts, reconcileAttempt, retryOrphanRefunds } from '@repo/data/payment-confirm'
+import { findAttemptByRef } from '@repo/data/payment-attempt'
 
-const mockProcessReservation = vi.mocked(processConfirmedReservation)
-const mockProcessOrder = vi.mocked(processConfirmedOrder)
 const mockGetPaymentStatus = vi.mocked(getPaymentStatus)
-const mockFindEntity = vi.mocked(findPaymentEntity)
 const mockOnState = vi.mocked(onPaymentState)
+const mockList = vi.mocked(listStaleAttempts)
+const mockReconcileAttempt = vi.mocked(reconcileAttempt)
 
 function makeRequest(secret?: string, method = 'POST') {
   const headers: Record<string, string> = {}
@@ -50,6 +49,11 @@ beforeEach(() => {
   vi.mocked(prisma.tableTab.findMany).mockResolvedValue([])
   vi.mocked(prisma.tableReservation.findMany).mockResolvedValue([])
   mockGetPaymentStatus.mockResolvedValue('paid')
+  mockOnState.mockResolvedValue({ outcome: 'confirmed' })
+  mockList.mockResolvedValue([])
+  mockReconcileAttempt.mockResolvedValue({ action: 'pending' })
+  vi.mocked(findAttemptByRef).mockResolvedValue(null)
+  vi.mocked(retryOrphanRefunds).mockResolvedValue({ attempted: 0, refunded: 0, failed: 0 })
 })
 
 describe('POST /api/reconcile', () => {
@@ -86,7 +90,7 @@ describe('POST /api/reconcile', () => {
 
     const res = await POST(makeRequest('test-secret'))
     expect(res.status).toBe(200)
-    expect(mockProcessReservation).toHaveBeenCalledWith('res-1')
+    expect(mockOnState).toHaveBeenCalledWith(null, 'pi_demo_123', 'paid')
     const body = await res.json()
     expect(body.results.reservations.processed).toBe(1)
   })
@@ -99,9 +103,8 @@ describe('POST /api/reconcile', () => {
 
     const res = await POST(makeRequest('test-secret'))
     expect(res.status).toBe(200)
-    // Machine pay.fail (track 018): the revert (online → payment_failed,
-    // collect → unsettled cash) is state-derived inside the interpreter.
-    expect(vi.mocked(applyTransition)).toHaveBeenCalledWith('res-1', 'pay.fail')
+    // Guarded fail keyed by the ref (the machine pay.fail runs inside the data layer)
+    expect(mockOnState).toHaveBeenCalledWith(null, 'tr_abc', 'failed')
   })
 
   it('leaves a still-pending reservation untouched', async () => {
@@ -112,8 +115,7 @@ describe('POST /api/reconcile', () => {
 
     const res = await POST(makeRequest('test-secret'))
     expect(res.status).toBe(200)
-    expect(mockProcessReservation).not.toHaveBeenCalled()
-    expect(prisma.reservation.update).not.toHaveBeenCalled()
+    expect(mockOnState).not.toHaveBeenCalled()
   })
 
   it('processes a stuck order whose payment succeeded', async () => {
@@ -124,7 +126,7 @@ describe('POST /api/reconcile', () => {
 
     const res = await POST(makeRequest('test-secret'))
     expect(res.status).toBe(200)
-    expect(mockProcessOrder).toHaveBeenCalledWith('order-1')
+    expect(mockOnState).toHaveBeenCalledWith(null, 'tr_def', 'paid')
     const body = await res.json()
     expect(body.results.orders.processed).toBe(1)
   })
@@ -134,7 +136,7 @@ describe('POST /api/reconcile', () => {
       { id: 'res-1', paymentRef: 'pi_demo_123', status: 'processing' } as any,
     ])
     mockGetPaymentStatus.mockResolvedValue('succeeded')
-    mockProcessReservation.mockRejectedValue(new Error('DB error'))
+    mockOnState.mockRejectedValue(new Error('DB error'))
 
     const res = await POST(makeRequest('test-secret'))
     expect(res.status).toBe(200)
@@ -169,53 +171,37 @@ describe('reconcile auth (cron)', () => {
     ])
     const res = await GET(makeRequest('test-secret', 'GET'))
     expect(res.status).toBe(200)
-    expect(mockProcessReservation).toHaveBeenCalledWith('res-1')
+    expect(mockOnState).toHaveBeenCalledWith(null, 'tr_abc', 'paid')
     expect((await GET(makeRequest(undefined, 'GET'))).status).toBe(401)
   })
 })
 
-describe('reconcile — rentals, tabs, deposits', () => {
+describe('reconcile — rentals, tabs, deposits (payables with NO attempt row: legacy status check -> guarded handlers)', () => {
   const cases = [
-    {
-      key: 'rentals' as const,
-      model: () => prisma.rentalBooking,
-      row: { id: 'rb-1', paymentRef: 'tr_rb', status: 'processing' },
-      meta: { type: 'rental-booking', entityId: 'rb-1', bookingIds: ['rb-1', 'rb-2'] },
-    },
-    {
-      key: 'tabs' as const,
-      model: () => prisma.tableTab,
-      row: { id: 'tab-1', paymentRef: 'tr_tab', status: 'pending_payment' },
-      meta: { type: 'tab', entityId: 'tab-1' },
-    },
-    {
-      key: 'deposits' as const,
-      model: () => prisma.tableReservation,
-      row: { id: 'td-1', paymentRef: 'tr_td', depositStatus: 'pending' },
-      meta: { type: 'table-deposit', entityId: 'td-1' },
-    },
+    { key: 'rentals' as const, model: () => prisma.rentalBooking, row: { id: 'rb-1', paymentRef: 'tr_rb', status: 'processing' } },
+    { key: 'tabs' as const, model: () => prisma.tableTab, row: { id: 'tab-1', paymentRef: 'tr_tab', status: 'pending_payment' } },
+    { key: 'deposits' as const, model: () => prisma.tableReservation, row: { id: 'td-1', paymentRef: 'tr_td', depositStatus: 'pending' } },
   ]
 
   for (const c of cases) {
     it(`${c.key}: confirms a paid stuck entity via onPaymentState`, async () => {
       vi.mocked(c.model().findMany as any).mockResolvedValue([c.row])
-      mockFindEntity.mockResolvedValue(c.meta as any)
       mockGetPaymentStatus.mockResolvedValue('paid')
 
       const body = await (await POST(makeRequest('test-secret'))).json()
-      expect(mockOnState).toHaveBeenCalledWith(c.meta, c.row.paymentRef, 'paid')
+      expect(mockOnState).toHaveBeenCalledWith(null, c.row.paymentRef, 'paid')
       expect(body.results[c.key].processed).toBe(1)
       expect(body.checked[c.key]).toBe(1)
     })
 
-    // Rentals are deliberately paid-only: see the dedicated test below.
+    // A pre-ledger rental has no attempt to say collect-vs-online: its failure stays with webhook/poll.
     it.skipIf(c.key === 'rentals')(`${c.key}: fails an expired stuck entity`, async () => {
       vi.mocked(c.model().findMany as any).mockResolvedValue([c.row])
-      mockFindEntity.mockResolvedValue(c.meta as any)
+      mockOnState.mockResolvedValue({ outcome: 'failed' })
       mockGetPaymentStatus.mockResolvedValue('expired')
 
       const body = await (await POST(makeRequest('test-secret'))).json()
-      expect(mockOnState).toHaveBeenCalledWith(c.meta, c.row.paymentRef, 'failed')
+      expect(mockOnState).toHaveBeenCalledWith(null, c.row.paymentRef, 'failed')
       expect(body.results[c.key].failed).toBe(1)
     })
 
@@ -238,11 +224,10 @@ describe('reconcile — rentals, tabs, deposits', () => {
     })
   }
 
-  it('leaves a failed/expired rental untouched (collect-vs-online context lives in webhook/poll)', async () => {
+  it('leaves a failed/expired legacy rental untouched (no attempt = no collect-vs-online context)', async () => {
     vi.mocked(prisma.rentalBooking.findMany).mockResolvedValue([
       { id: 'rb-1', paymentRef: 'tr_rb', status: 'processing' } as any,
     ])
-    mockFindEntity.mockResolvedValue({ type: 'rental-booking', entityId: 'rb-1', bookingIds: ['rb-1'] })
     for (const st of ['expired', 'failed', 'canceled']) {
       mockGetPaymentStatus.mockResolvedValue(st)
       const body = await (await POST(makeRequest('test-secret'))).json()
@@ -256,7 +241,6 @@ describe('reconcile — rentals, tabs, deposits', () => {
       { id: 'rb-1', paymentRef: 'tr_grp' } as any,
       { id: 'rb-2', paymentRef: 'tr_grp' } as any,
     ])
-    mockFindEntity.mockResolvedValue({ type: 'rental-booking', entityId: 'rb-1', bookingIds: ['rb-1', 'rb-2'] })
     await POST(makeRequest('test-secret'))
     expect(mockOnState).toHaveBeenCalledTimes(1)
   })
@@ -269,10 +253,6 @@ describe('reconcile — rentals, tabs, deposits', () => {
     vi.mocked(prisma.tableReservation.findMany).mockResolvedValue([
       { id: 'td-1', paymentRef: 'tr_c' } as any,
     ])
-    mockFindEntity.mockImplementation(async (ref) => (({
-      type: ref === 'tr_c' ? 'table-deposit' : 'tab',
-      entityId: ref
-    }) as any))
     mockOnState.mockRejectedValueOnce(new Error('boom'))
 
     const body = await (await POST(makeRequest('test-secret'))).json()
@@ -280,12 +260,120 @@ describe('reconcile — rentals, tabs, deposits', () => {
     expect(body.results.deposits.processed).toBe(1)
   })
 
-  it('counts an error when no entity owns the ref', async () => {
+  it('counts an error when neither a payable nor an attempt knows the ref (unknown_ref)', async () => {
     vi.mocked(prisma.tableTab.findMany).mockResolvedValue([{ id: 'tab-1', paymentRef: 'tr_a' } as any])
-    mockFindEntity.mockResolvedValue(null)
+    mockOnState.mockResolvedValue({ outcome: 'unknown_ref' })
     const body = await (await POST(makeRequest('test-secret'))).json()
     expect(body.results.tabs.errors).toBe(1)
+  })
+})
+
+describe('reconcile — attempt-driven sweep (track 036 M5)', () => {
+  const attempt = (kind: string, ref: string | null, extra: Record<string, unknown> = {}) =>
+    ({ id: `pa_${kind}`, kind, ref, status: 'open', partnerAccountId: 'p1', ...extra }) as any
+
+  it('lists stale attempts bounded and oldest-first (take 50, 15 min), scoped to the site', async () => {
+    const SITE = 'ce2e000000000000000000001'
+    await POST(new NextRequest(`http://localhost:3002/api/reconcile?siteId=${SITE}`, {
+      method: 'POST', headers: { authorization: 'Bearer test-secret' },
+    }))
+    expect(mockList).toHaveBeenCalledWith({ olderThanMs: 15 * 60 * 1000, siteId: SITE, take: 50 })
+    expect(retryOrphanRefunds).toHaveBeenCalledWith({ siteId: SITE, take: 50 })
+  })
+
+  it('without ?siteId= the attempt sweep and the orphan-refund retry are global', async () => {
+    await POST(makeRequest('test-secret'))
+    expect(mockList).toHaveBeenCalledWith({ olderThanMs: 15 * 60 * 1000, siteId: undefined, take: 50 })
+  })
+
+  it('maps each attempt into the bucket of its kind', async () => {
+    mockList.mockResolvedValue([
+      attempt('reservation', 'tr_1'),
+      attempt('order', 'tr_2'),
+      attempt('rental-booking', 'tr_3'),
+      attempt('tab', 'tr_4'),
+      attempt('table-deposit', 'tr_5'),
+    ])
+    mockReconcileAttempt.mockResolvedValue({ action: 'confirmed', result: { outcome: 'confirmed', kind: 'order' } })
+    const body = await (await POST(makeRequest('test-secret'))).json()
+    for (const k of ['reservations', 'orders', 'rentals', 'tabs', 'deposits']) {
+      expect(body.results[k]).toEqual({ processed: 1, failed: 0, errors: 0 })
+    }
+    expect(body.checked.attempts).toBe(5)
+  })
+
+  it('a FAILED rental group is rentals.failed=1 and a failed deposit deposits.failed=1', async () => {
+    mockList.mockResolvedValue([attempt('rental-booking', 'tr_rb'), attempt('table-deposit', 'tr_td')])
+    mockReconcileAttempt.mockResolvedValue({ action: 'failed', result: { outcome: 'failed' } })
+    const body = await (await POST(makeRequest('test-secret'))).json()
+    expect(body.results.rentals).toEqual({ processed: 0, failed: 1, errors: 0 })
+    expect(body.results.deposits).toEqual({ processed: 0, failed: 1, errors: 0 })
+  })
+
+  it('a released (wedged) tab claim counts as tabs.failed; a provider error as errors; pending as nothing', async () => {
+    mockList.mockResolvedValue([attempt('tab', null, { status: 'creating' }), attempt('order', 'tr_o'), attempt('reservation', 'tr_r')])
+    mockReconcileAttempt
+      .mockResolvedValueOnce({ action: 'released' })
+      .mockResolvedValueOnce({ action: 'error' })
+      .mockResolvedValueOnce({ action: 'pending' })
+    const body = await (await POST(makeRequest('test-secret'))).json()
+    expect(body.results.tabs).toEqual({ processed: 0, failed: 1, errors: 0 })
+    expect(body.results.orders).toEqual({ processed: 0, failed: 0, errors: 1 })
+    expect(body.results.reservations).toEqual({ processed: 0, failed: 0, errors: 0 })
+  })
+
+  it('an attempt whose payable is gone and was refunded counts as processed', async () => {
+    mockList.mockResolvedValue([attempt('reservation', 'tr_gone')])
+    mockReconcileAttempt.mockResolvedValue({ action: 'orphan_refunded', result: { outcome: 'orphan_refunded' } })
+    const body = await (await POST(makeRequest('test-secret'))).json()
+    expect(body.results.reservations.processed).toBe(1)
+  })
+
+  it('a confirmed deposit attempt sends its confirmation email through afterConfirmed (once)', async () => {
+    mockList.mockResolvedValue([attempt('table-deposit', 'tr_td')])
+    const result = { outcome: 'confirmed', kind: 'table-deposit', entityId: 'td-1' }
+    mockReconcileAttempt.mockResolvedValue({ action: 'confirmed', result: result as any })
+    await POST(makeRequest('test-secret'))
+    expect(afterConfirmed).toHaveBeenCalledTimes(1)
+    expect(afterConfirmed).toHaveBeenCalledWith(result)
+  })
+
+  it('card-present (viva_) attempts are never swept here', async () => {
+    mockList.mockResolvedValue([attempt('reservation', 'viva_abc')])
+    await POST(makeRequest('test-secret'))
+    expect(mockReconcileAttempt).not.toHaveBeenCalled()
+  })
+
+  it('a payable already driven through its attempt is not swept a second time', async () => {
+    mockList.mockResolvedValue([attempt('order', 'tr_dup')])
+    vi.mocked(prisma.order.findMany).mockResolvedValue([{ id: 'o1', paymentRef: 'tr_dup' } as any])
+    await POST(makeRequest('test-secret'))
+    expect(mockReconcileAttempt).toHaveBeenCalledTimes(1)
+    expect(mockGetPaymentStatus).not.toHaveBeenCalled()
     expect(mockOnState).not.toHaveBeenCalled()
+  })
+
+  it('a stuck payable WITH an active attempt (the payable was backdated, the attempt is fresh) is driven through the attempt', async () => {
+    vi.mocked(prisma.rentalBooking.findMany).mockResolvedValue([{ id: 'rb-1', paymentRef: 'tr_rb' } as any])
+    vi.mocked(findAttemptByRef).mockResolvedValue(attempt('rental-booking', 'tr_rb'))
+    mockReconcileAttempt.mockResolvedValue({ action: 'failed', result: { outcome: 'failed' } })
+    const body = await (await POST(makeRequest('test-secret'))).json()
+    expect(mockReconcileAttempt).toHaveBeenCalledTimes(1)
+    expect(mockGetPaymentStatus).not.toHaveBeenCalled()
+    expect(body.results.rentals).toEqual({ processed: 0, failed: 1, errors: 0 })
+  })
+
+  it('one failing attempt does not stop the sweep; it is counted in its bucket', async () => {
+    mockList.mockResolvedValue([attempt('order', 'tr_a'), attempt('order', 'tr_b')])
+    mockReconcileAttempt.mockRejectedValueOnce(new Error('boom')).mockResolvedValueOnce({ action: 'confirmed', result: { outcome: 'confirmed' } })
+    const body = await (await POST(makeRequest('test-secret'))).json()
+    expect(body.results.orders).toEqual({ processed: 1, failed: 0, errors: 1 })
+  })
+
+  it('reports the orphan-refund retry result', async () => {
+    vi.mocked(retryOrphanRefunds).mockResolvedValue({ attempted: 2, refunded: 1, failed: 1 })
+    const body = await (await POST(makeRequest('test-secret'))).json()
+    expect(body.orphanRefunds).toEqual({ attempted: 2, refunded: 1, failed: 1 })
   })
 })
 

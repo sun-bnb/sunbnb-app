@@ -3,8 +3,19 @@ import { NextRequest } from 'next/server'
 
 vi.mock('@/app/auth', () => ({ auth: vi.fn().mockResolvedValue(null) }))
 
-const { mockConstruct, mockSessionsList, mockFetchCheckout, mockFetchPI, mockOnState, mockFindEntity } =
+const {
+  mockConstruct,
+  mockSessionsList,
+  mockSessionRetrieve,
+  mockPIRetrieve,
+  mockFetchCheckout,
+  mockFetchPI,
+  mockOnState,
+  mockFindEntity,
+} =
   vi.hoisted(() => ({
+    mockSessionRetrieve: vi.fn(),
+    mockPIRetrieve: vi.fn(),
     mockConstruct: vi.fn(),
     mockSessionsList: vi.fn(),
     mockFetchCheckout: vi.fn(),
@@ -16,18 +27,18 @@ const { mockConstruct, mockSessionsList, mockFetchCheckout, mockFetchPI, mockOnS
 vi.mock('@repo/data/stripe', () => ({
   getStripeConnectClient: () => ({
     webhooks: { constructEvent: mockConstruct },
-    checkout: { sessions: { list: mockSessionsList } },
+    checkout: { sessions: { list: mockSessionsList, retrieve: mockSessionRetrieve } },
+    paymentIntents: { retrieve: mockPIRetrieve },
   }),
   fetchCheckoutState: mockFetchCheckout,
   fetchPaymentIntentState: mockFetchPI,
-  unflattenMeta: (m: Record<string, string> | null) =>
-    m?.type && m?.entityId ? { type: m.type, entityId: m.entityId } : null,
 }))
 vi.mock('@/app/api/_lib/payment-events', () => ({
   onPaymentState: mockOnState,
   findPaymentEntity: mockFindEntity,
 }))
 
+import { findAttemptByRef } from '@repo/data/payment-attempt'
 import { POST } from './route'
 
 const META = { type: 'reservation', entityId: 'r1' }
@@ -46,8 +57,11 @@ function event(type: string, object: unknown, account: string | null = 'acct_1')
 beforeEach(() => {
   vi.clearAllMocks()
   process.env.STRIPE_CONNECT_WEBHOOK_SECRET = 'whsec_test'
-  mockOnState.mockResolvedValue(undefined)
+  mockOnState.mockResolvedValue({ outcome: 'confirmed' })
   mockFindEntity.mockResolvedValue(null)
+  vi.mocked(findAttemptByRef).mockResolvedValue(null)
+  mockSessionRetrieve.mockResolvedValue({ amount_total: 1049 })
+  mockPIRetrieve.mockResolvedValue({ amount_received: 2000 })
 })
 afterEach(() => {
   delete process.env.STRIPE_CONNECT_WEBHOOK_SECRET
@@ -75,12 +89,22 @@ describe('POST /api/webhooks/stripe-connect', () => {
     expect(mockFetchCheckout).not.toHaveBeenCalled()
   })
 
-  it('session.completed -> paid from the re-fetched state, using event.account', async () => {
-    event('checkout.session.completed', { id: 'cs_1', metadata: {} })
+  it('session.completed -> paid from the re-fetched state, using event.account, with the re-fetched amount', async () => {
+    event('checkout.session.completed', { id: 'cs_1', metadata: {}, amount_total: 1 /* the body is never trusted */ })
     mockFetchCheckout.mockResolvedValue({ state: 'paid', meta: META })
     expect((await POST(req())).status).toBe(200)
     expect(mockFetchCheckout).toHaveBeenCalledWith('cs_1', 'acct_1')
-    expect(mockOnState).toHaveBeenCalledWith(META, 'stripe_cs_cs_1', 'paid')
+    expect(mockSessionRetrieve).toHaveBeenCalledWith('cs_1', undefined, { stripeAccount: 'acct_1' })
+    expect(mockOnState).toHaveBeenCalledWith(null, 'stripe_cs_cs_1', 'paid', { providerAmount: 10.49 })
+  })
+
+  it('an unreadable amount is "not checked" (null), never a mismatch', async () => {
+    event('checkout.session.completed', { id: 'cs_1' })
+    mockFetchCheckout.mockResolvedValue({ state: 'paid', meta: META })
+    mockSessionRetrieve.mockRejectedValue(new Error('stripe down'))
+    vi.spyOn(console, 'error').mockImplementation(() => {})
+    expect((await POST(req())).status).toBe(200)
+    expect(mockOnState).toHaveBeenCalledWith(null, 'stripe_cs_cs_1', 'paid', { providerAmount: null })
   })
 
   it('completed but re-fetch still pending -> no state call', async () => {
@@ -94,15 +118,24 @@ describe('POST /api/webhooks/stripe-connect', () => {
     event('checkout.session.expired', { id: 'cs_1' })
     mockFetchCheckout.mockResolvedValue({ state: 'failed', meta: META })
     await POST(req())
-    expect(mockOnState).toHaveBeenCalledWith(META, 'stripe_cs_cs_1', 'failed')
+    expect(mockOnState).toHaveBeenCalledWith(null, 'stripe_cs_cs_1', 'failed', { providerAmount: null })
+    expect(mockSessionRetrieve).not.toHaveBeenCalled()
   })
 
-  it('unknown payment (no meta, no entity) -> 200 ignored', async () => {
+  it('G1: a paid event for a payable that no longer exists STILL reaches the guarded handler (it refunds), and is 200', async () => {
     event('checkout.session.completed', { id: 'cs_1' })
     mockFetchCheckout.mockResolvedValue({ state: 'paid', meta: null })
+    mockOnState.mockResolvedValue({ outcome: 'orphan_refunded' })
     const res = await POST(req())
-    expect((await res.json()).ignored).toBe('unknown payment')
-    expect(mockOnState).not.toHaveBeenCalled()
+    expect(res.status).toBe(200)
+    expect(mockOnState).toHaveBeenCalledWith(null, 'stripe_cs_cs_1', 'paid', { providerAmount: 10.49 })
+  })
+
+  it('a ref nobody knows (unknown_ref) is acknowledged with 200, not a 500 retry storm', async () => {
+    event('checkout.session.completed', { id: 'cs_1' })
+    mockFetchCheckout.mockResolvedValue({ state: 'paid', meta: null })
+    mockOnState.mockResolvedValue({ outcome: 'unknown_ref' })
+    expect((await POST(req())).status).toBe(200)
   })
 
   it('terminal PI succeeded -> paid', async () => {
@@ -111,7 +144,17 @@ describe('POST /api/webhooks/stripe-connect', () => {
     mockFetchPI.mockResolvedValue({ state: 'paid', meta: null })
     await POST(req())
     expect(mockFetchPI).toHaveBeenCalledWith('pi_1', 'acct_1')
-    expect(mockOnState).toHaveBeenCalledWith(META, 'stripe_pi_pi_1', 'paid')
+    expect(mockPIRetrieve).toHaveBeenCalledWith('pi_1', undefined, { stripeAccount: 'acct_1' })
+    expect(mockOnState).toHaveBeenCalledWith(null, 'stripe_pi_pi_1', 'paid', { providerAmount: 20 })
+  })
+
+  it('terminal PI whose payable was deleted is still handled through its attempt', async () => {
+    event('payment_intent.succeeded', { id: 'pi_1' })
+    mockFindEntity.mockResolvedValue(null)
+    vi.mocked(findAttemptByRef).mockResolvedValue({ ref: 'stripe_pi_pi_1' } as any)
+    mockFetchPI.mockResolvedValue({ state: 'paid', meta: null })
+    await POST(req())
+    expect(mockOnState).toHaveBeenCalledWith(null, 'stripe_pi_pi_1', 'paid', { providerAmount: 20 })
   })
 
   it('Checkout-created PI succeeded is ignored', async () => {
@@ -129,7 +172,7 @@ describe('POST /api/webhooks/stripe-connect', () => {
     mockSessionsList.mockResolvedValue({ data: [{ id: 'cs_9' }] })
     await POST(req())
     expect(mockSessionsList).toHaveBeenCalledWith({ payment_intent: 'pi_9' }, { stripeAccount: 'acct_1' })
-    expect(mockOnState).toHaveBeenCalledWith(META, 'stripe_cs_cs_9', 'refunded')
+    expect(mockOnState).toHaveBeenCalledWith(null, 'stripe_cs_cs_9', 'refunded', { providerAmount: null })
   })
 
   it('charge.refunded on a terminal PI -> refunded without a session lookup', async () => {
@@ -137,7 +180,7 @@ describe('POST /api/webhooks/stripe-connect', () => {
     mockFindEntity.mockResolvedValue(META)
     await POST(req())
     expect(mockSessionsList).not.toHaveBeenCalled()
-    expect(mockOnState).toHaveBeenCalledWith(META, 'stripe_pi_pi_9', 'refunded')
+    expect(mockOnState).toHaveBeenCalledWith(null, 'stripe_pi_pi_9', 'refunded', { providerAmount: null })
   })
 
   it('other event types -> 200 no-op', async () => {

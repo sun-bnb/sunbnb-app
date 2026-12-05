@@ -21,11 +21,13 @@ import { loadFeeContext } from '@repo/data/payment'
 import { guestChargeForOrder, markOrderCheckoutStarted } from '@repo/data/guest-charge'
 import { isTestMode } from '@repo/data/env'
 import { createMolliePaymentWithFeeFallback } from '@repo/data/mollie-app-fee'
-import { ORDER_PAYMENT_FAILED } from '@repo/data/reservation-status'
+import { ORDER_PAYMENT_FAILED, ORDER_PENDING } from '@repo/data/reservation-status'
+import { attachRef, claimAttempt, releaseAttempt } from '@repo/data/payment-attempt'
 import { NextRequest } from 'next/server'
 import { getRequestIdentity, verifyOwnership } from '@/app/api/_lib/auth'
 import { getMollieClientForPartner, getValidMollieToken } from '@/app/api/_lib/mollie'
 import { isValidEntityId } from '@/app/api/_lib/payment-ids'
+import { answerBusyClaim } from '@/app/api/_lib/attempt-claim'
 
 export async function POST(request: NextRequest) {
   const body = await request.json()
@@ -75,7 +77,9 @@ export async function POST(request: NextRequest) {
     return Response.json({ error: 'Not authorized' }, { status: 403 })
   }
 
-  if (order.paymentRef) {
+  // Only a PENDING order with no ref can start a checkout: a failed / canceled / processing one
+  // must not be (re)charged (the atomic claim below covers the concurrent double click).
+  if (order.paymentRef || order.status !== ORDER_PENDING) {
     return Response.json({ error: 'Payment already created' }, { status: 400 })
   }
 
@@ -163,6 +167,20 @@ export async function POST(request: NextRequest) {
   // When using OAuth tokens, Mollie defaults to live mode. In development/test
   // environments we must pass testmode: true so that pending-boarding methods work.
 
+  // ATOMIC CLAIM before the provider is called (track 036 M1): exactly one concurrent request
+  // mints a Mollie payment; the loser is handed the winner's checkout (or 409 while it is creating).
+  const claim = await claimAttempt({
+    provider: 'mollie',
+    kind: 'order',
+    entityId: orderId,
+    siteId: order.siteId,
+    partnerAccountId: partnerAccount.userId,
+    amount: charge.guestTotal,
+    guestServiceFee: charge.fee,
+  })
+  if (claim.status === 'busy') return answerBusyClaim(claim.attempt)
+  const attemptId = claim.attempt.id
+
   let payment
   try {
     const result = await createMolliePaymentWithFeeFallback(
@@ -204,6 +222,7 @@ export async function POST(request: NextRequest) {
       statusCode: error?.statusCode,
       message: error?.message,
     })
+    await releaseAttempt(attemptId)
     // Canonical terminal status (not the ad-hoc 'error' string) so the order is
     // in a known state for cleanup/queries rather than an orphan.
     await prisma.order.update({
@@ -224,15 +243,20 @@ export async function POST(request: NextRequest) {
     return Response.json({ error: 'Failed to create payment' }, { status: 500 })
   }
 
-  // Store paymentRef server-side (atomic — no client round-trip needed)
-  await markOrderCheckoutStarted(orderId, payment.id, charge.fee)
-
   // Mollie returns a checkout URL where the customer completes the payment
   const checkoutUrl = payment.getCheckoutUrl()
   if (!checkoutUrl) {
     console.error('[MolliePayment] No checkout URL returned for payment:', payment.id)
+    // A payment WAS minted: keep its ref on the (closed) attempt so it stays findable.
+    await attachRef(attemptId, payment.id).catch(() => undefined)
+    await releaseAttempt(attemptId)
     return Response.json({ error: 'Failed to get checkout URL' }, { status: 500 })
   }
+
+  // Ref on the ATTEMPT first, then on the order: a crash between the two still leaves the
+  // Mollie payment findable by ref (G5).
+  await attachRef(attemptId, payment.id, { checkoutUrl })
+  await markOrderCheckoutStarted(orderId, payment.id, charge.fee)
 
   return Response.json({
     checkoutUrl,

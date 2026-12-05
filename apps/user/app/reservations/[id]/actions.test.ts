@@ -17,6 +17,13 @@ vi.mock('@/app/api/_lib/payment-provider', () => ({
   issueRefund: vi.fn().mockResolvedValue(undefined),
 }))
 
+vi.mock('@/app/api/_lib/open-checkout', () => ({
+  closeOpenCheckout: vi.fn().mockResolvedValue('closed'),
+}))
+vi.mock('@/app/api/_lib/payment-events', () => ({
+  onPaymentState: vi.fn().mockResolvedValue({ outcome: 'failed' }),
+}))
+
 import {
   cancelReservation,
   getProducts,
@@ -31,6 +38,8 @@ import { checkFoodOrderingAllowed } from '@repo/data/plan-gate'
 import { applyTransition } from '@repo/data/reservation-machine-apply'
 import { processConfirmedOrder } from '@repo/data/payment'
 import { issueRefund } from '@/app/api/_lib/payment-provider'
+import { closeOpenCheckout } from '@/app/api/_lib/open-checkout'
+import { onPaymentState } from '@/app/api/_lib/payment-events'
 
 const mockAuth = vi.mocked(auth)
 const mockIssueRefund = vi.mocked(issueRefund)
@@ -131,6 +140,60 @@ describe('cancelReservation', () => {
     const res = await cancelReservation('res-1')
     expect(res.status).toBe('ok')
     expect(mockIssueRefund).not.toHaveBeenCalled()
+  })
+
+  describe('checkout still open (processing) — track 036', () => {
+    const processing = () =>
+      vi.mocked(prisma.reservation.findUnique).mockResolvedValue({
+        userId: 'user-1',
+        status: 'processing',
+        paymentRef: 'tr_open',
+      } as any)
+
+    it('closes the checkout first; a closed (unpaid) checkout releases the hold via the guarded fail, no refund', async () => {
+      mockAuth.mockResolvedValue({ user: { id: 'user-1' } } as any)
+      processing()
+      vi.mocked(closeOpenCheckout).mockResolvedValue('closed')
+
+      const res = await cancelReservation('res-1')
+      expect(res.status).toBe('ok')
+      expect(closeOpenCheckout).toHaveBeenCalledWith('reservation', ['res-1'])
+      expect(onPaymentState).toHaveBeenCalledWith(null, 'tr_open', 'failed')
+      expect(mockIssueRefund).not.toHaveBeenCalled()
+      expect(vi.mocked(applyTransition)).not.toHaveBeenCalled()
+    })
+
+    it('the money had ALREADY arrived: confirmed first, then the normal paid-cancel refund path runs', async () => {
+      mockAuth.mockResolvedValue({ user: { id: 'user-1' } } as any)
+      processing()
+      vi.mocked(closeOpenCheckout).mockResolvedValue('paid')
+
+      const res = await cancelReservation('res-1')
+      expect(res.status).toBe('ok')
+      expect(onPaymentState).not.toHaveBeenCalled()
+      const [id, event] = vi.mocked(applyTransition).mock.calls[0]!
+      expect([id, event]).toEqual(['res-1', 'user.cancel'])
+    })
+
+    it('the provider cannot be asked: the cancel is refused, nothing is released', async () => {
+      mockAuth.mockResolvedValue({ user: { id: 'user-1' } } as any)
+      processing()
+      vi.mocked(closeOpenCheckout).mockResolvedValue('unknown')
+
+      const res = await cancelReservation('res-1')
+      expect(res.status).toBe('error')
+      expect(onPaymentState).not.toHaveBeenCalled()
+      expect(vi.mocked(applyTransition)).not.toHaveBeenCalled()
+    })
+
+    it('a paid reservation never goes through the checkout closer', async () => {
+      mockAuth.mockResolvedValue({ user: { id: 'user-1' } } as any)
+      vi.mocked(prisma.reservation.findUnique).mockResolvedValue({
+        userId: 'user-1', status: 'complete', paymentRef: 'pi_real_123',
+      } as any)
+      await cancelReservation('res-1')
+      expect(closeOpenCheckout).not.toHaveBeenCalled()
+    })
   })
 
   it('returns error when refund fails', async () => {

@@ -14,6 +14,10 @@
     {
       "path": "/api/reconcile",
       "schedule": "*/15 * * * *"
+    },
+    {
+      "path": "/api/cron/table-deposit-cleanup",
+      "schedule": "*/15 * * * *"
     }
   ]
 }

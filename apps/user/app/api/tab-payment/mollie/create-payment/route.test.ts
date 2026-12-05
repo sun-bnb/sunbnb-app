@@ -12,7 +12,9 @@ import { NextRequest } from 'next/server'
 // (resolved via vitest alias to __mocks__/@repo/data/env.ts — isTestMode returns true)
 
 // ── Mock Mollie lib ───────────────────────────────────────────────────────────
-const { mockGetValidMollieToken, mockProfilesPage, mockPaymentsCreate } = vi.hoisted(() => ({
+const { mockGetValidMollieToken, mockProfilesPage, mockPaymentsCreate, mockClaimTab, mockReleaseTab } = vi.hoisted(() => ({
+  mockClaimTab: vi.fn(),
+  mockReleaseTab: vi.fn(),
   mockGetValidMollieToken: vi.fn(),
   mockProfilesPage: vi.fn(),
   mockPaymentsCreate: vi.fn(),
@@ -26,12 +28,16 @@ vi.mock('@/app/api/_lib/mollie', () => ({
   getValidMollieToken: mockGetValidMollieToken,
 }))
 
+// The tab claim (TAB_OPEN -> TAB_PENDING_PAYMENT, self-healing) and its release live in @repo/data/checkout.
+vi.mock('@repo/data/checkout', () => ({ claimTabForPayment: mockClaimTab, releaseTabClaim: mockReleaseTab }))
+
 // ── Import after mocks ────────────────────────────────────────────────────────
 import { POST } from './route'
 import prisma from '@repo/data/PrismaCient'
 import { checkChargeAllowed } from '@repo/data/plan-gate'
 import { calculateTabTotal, loadTabFeeContext } from '@repo/data/payment'
 import { guestChargeForTab, markTabCheckoutStarted } from '@repo/data/guest-charge'
+import { claimAttempt, attachRef, releaseAttempt, waitForAttempt } from '@repo/data/payment-attempt'
 
 const mockCalculateTabTotal = vi.mocked(calculateTabTotal)
 const mockLoadTabFeeContext = vi.mocked(loadTabFeeContext)
@@ -84,7 +90,9 @@ beforeEach(() => {
   vi.clearAllMocks()
 
   // Default tab: open, exists, linked to a site (siteId set)
-  vi.mocked(prisma.tableTab.updateMany).mockResolvedValue({ count: 1 } as any)
+  mockClaimTab.mockResolvedValue('claimed')
+  mockReleaseTab.mockResolvedValue(undefined)
+  vi.mocked(claimAttempt).mockResolvedValue({ status: 'claimed', attempt: { id: 'attempt-1' } } as any)
   vi.mocked(prisma.tableTab.findUnique).mockResolvedValue({
     id: VALID_TAB_ID,
     status: 'open',
@@ -123,10 +131,7 @@ describe('POST /api/tab-payment/mollie/create-payment', () => {
     expect((await res.json()).error).toBe('This venue takes payment on site only')
     expect(checkChargeAllowed).toHaveBeenCalledWith('tab', { siteId: 'site-1', restaurantId: 'rest-1' })
     // claim reverted back to open
-    expect(prisma.tableTab.updateMany).toHaveBeenLastCalledWith({
-      where: { id: VALID_TAB_ID, status: 'pending_payment' },
-      data: { status: 'open', paymentRef: null, guestServiceFee: null },
-    })
+    expect(mockReleaseTab).toHaveBeenCalledWith(VALID_TAB_ID)
     expect(mockPaymentsCreate).not.toHaveBeenCalled()
     expect(mockGetValidMollieToken).not.toHaveBeenCalled()
     expect(prisma.tableTab.update).not.toHaveBeenCalled()
@@ -173,9 +178,8 @@ describe('POST /api/tab-payment/mollie/create-payment', () => {
 
   // ── Claim logic ─────────────────────────────────────────────────────────────
 
-  it('returns 404 when tab does not exist (claim fails + findUnique returns null)', async () => {
-    vi.mocked(prisma.tableTab.updateMany).mockResolvedValue({ count: 0 } as any)
-    vi.mocked(prisma.tableTab.findUnique).mockResolvedValue(null)
+  it('returns 404 when tab does not exist', async () => {
+    mockClaimTab.mockResolvedValue('not_found')
 
     const res = await POST(makeRequest({ tabId: VALID_TAB_ID, redirectUrl: REDIRECT_URL }))
     expect(res.status).toBe(404)
@@ -184,11 +188,7 @@ describe('POST /api/tab-payment/mollie/create-payment', () => {
   })
 
   it('returns 409 when tab is already pending_payment (concurrent second payer)', async () => {
-    vi.mocked(prisma.tableTab.updateMany).mockResolvedValue({ count: 0 } as any)
-    vi.mocked(prisma.tableTab.findUnique).mockResolvedValue({
-      id: VALID_TAB_ID,
-      status: 'pending_payment',
-    } as any)
+    mockClaimTab.mockResolvedValue('in_progress')
 
     const res = await POST(makeRequest({ tabId: VALID_TAB_ID, redirectUrl: REDIRECT_URL }))
     expect(res.status).toBe(409)
@@ -197,11 +197,7 @@ describe('POST /api/tab-payment/mollie/create-payment', () => {
   })
 
   it('returns 409 when tab is already in a terminal status (paid, closed)', async () => {
-    vi.mocked(prisma.tableTab.updateMany).mockResolvedValue({ count: 0 } as any)
-    vi.mocked(prisma.tableTab.findUnique).mockResolvedValue({
-      id: VALID_TAB_ID,
-      status: 'paid',
-    } as any)
+    mockClaimTab.mockResolvedValue('closed')
 
     const res = await POST(makeRequest({ tabId: VALID_TAB_ID, redirectUrl: REDIRECT_URL }))
     expect(res.status).toBe(409)
@@ -225,12 +221,7 @@ describe('POST /api/tab-payment/mollie/create-payment', () => {
     expect(body.error).toContain('amount')
 
     // Claim must be reverted
-    expect(prisma.tableTab.updateMany).toHaveBeenCalledWith(
-      expect.objectContaining({
-        where: { id: VALID_TAB_ID, status: 'pending_payment' },
-        data: { status: 'open', paymentRef: null, guestServiceFee: null },
-      }),
-    )
+    expect(mockReleaseTab).toHaveBeenCalledWith(VALID_TAB_ID)
   })
 
   // ── Partner credential validation ────────────────────────────────────────────
@@ -249,12 +240,7 @@ describe('POST /api/tab-payment/mollie/create-payment', () => {
     expect(body.error).toContain('Mollie')
 
     // Claim must be reverted
-    expect(prisma.tableTab.updateMany).toHaveBeenCalledWith(
-      expect.objectContaining({
-        where: { id: VALID_TAB_ID, status: 'pending_payment' },
-        data: { status: 'open', paymentRef: null, guestServiceFee: null },
-      }),
-    )
+    expect(mockReleaseTab).toHaveBeenCalledWith(VALID_TAB_ID)
   })
 
   it('reverts claim and returns 401 when token refresh fails', async () => {
@@ -264,12 +250,7 @@ describe('POST /api/tab-payment/mollie/create-payment', () => {
     expect(res.status).toBe(401)
 
     // Claim must be reverted
-    expect(prisma.tableTab.updateMany).toHaveBeenCalledWith(
-      expect.objectContaining({
-        where: { id: VALID_TAB_ID, status: 'pending_payment' },
-        data: { status: 'open', paymentRef: null, guestServiceFee: null },
-      }),
-    )
+    expect(mockReleaseTab).toHaveBeenCalledWith(VALID_TAB_ID)
   })
 
   // ── Fee-context failure revert ────────────────────────────────────────────────
@@ -278,10 +259,7 @@ describe('POST /api/tab-payment/mollie/create-payment', () => {
     mockGuestChargeForTab.mockRejectedValueOnce(new Error('boom'))
     const res = await POST(makeRequest({ tabId: VALID_TAB_ID, redirectUrl: REDIRECT_URL }))
     expect(res.status).toBe(500)
-    expect(prisma.tableTab.updateMany).toHaveBeenLastCalledWith({
-      where: { id: VALID_TAB_ID, status: 'pending_payment' },
-      data: { status: 'open', paymentRef: null, guestServiceFee: null },
-    })
+    expect(mockReleaseTab).toHaveBeenCalledWith(VALID_TAB_ID)
     expect(mockPaymentsCreate).not.toHaveBeenCalled()
   })
 
@@ -293,12 +271,7 @@ describe('POST /api/tab-payment/mollie/create-payment', () => {
     const body = await res.json()
     expect(body.error).toContain('payment configuration')
 
-    expect(prisma.tableTab.updateMany).toHaveBeenCalledWith(
-      expect.objectContaining({
-        where: { id: VALID_TAB_ID, status: 'pending_payment' },
-        data: { status: 'open', paymentRef: null, guestServiceFee: null },
-      }),
-    )
+    expect(mockReleaseTab).toHaveBeenCalledWith(VALID_TAB_ID)
   })
 
   // ── Mollie error revert ──────────────────────────────────────────────────────
@@ -312,12 +285,7 @@ describe('POST /api/tab-payment/mollie/create-payment', () => {
     expect(body.error).toContain('Failed to create payment')
 
     // Claim must be reverted
-    expect(prisma.tableTab.updateMany).toHaveBeenCalledWith(
-      expect.objectContaining({
-        where: { id: VALID_TAB_ID, status: 'pending_payment' },
-        data: { status: 'open', paymentRef: null, guestServiceFee: null },
-      }),
-    )
+    expect(mockReleaseTab).toHaveBeenCalledWith(VALID_TAB_ID)
   })
 
   it('reverts claim and returns 422 when Mollie returns 422 (method not activated)', async () => {
@@ -329,11 +297,7 @@ describe('POST /api/tab-payment/mollie/create-payment', () => {
     expect(res.status).toBe(422)
 
     // Claim must be reverted
-    expect(prisma.tableTab.updateMany).toHaveBeenCalledWith(
-      expect.objectContaining({
-        where: { id: VALID_TAB_ID, status: 'pending_payment' },
-      }),
-    )
+    expect(mockReleaseTab).toHaveBeenCalledWith(VALID_TAB_ID)
   })
 
   // ── Happy path (linked venue) ─────────────────────────────────────────────────
@@ -346,12 +310,7 @@ describe('POST /api/tab-payment/mollie/create-payment', () => {
     expect(body.paymentId).toBe('tr_test123')
 
     // Should have claimed the tab atomically
-    expect(prisma.tableTab.updateMany).toHaveBeenCalledWith(
-      expect.objectContaining({
-        where: { id: VALID_TAB_ID, status: 'open' },
-        data: { status: 'pending_payment' },
-      }),
-    )
+    expect(mockClaimTab).toHaveBeenCalledWith(VALID_TAB_ID)
 
     // loadTabFeeContext called with { siteId, restaurantId } from the tab
     expect(mockLoadTabFeeContext).toHaveBeenCalledWith(
@@ -375,8 +334,45 @@ describe('POST /api/tab-payment/mollie/create-payment', () => {
       }),
     )
 
+    // The attempt got the ref BEFORE the tab did (a crash between leaves the payment findable)
+    expect(claimAttempt).toHaveBeenCalledWith(
+      expect.objectContaining({ provider: 'mollie', kind: 'tab', entityId: VALID_TAB_ID, amount: 31.99, guestServiceFee: 0.49 }),
+    )
+    expect(attachRef).toHaveBeenCalledWith('attempt-1', 'tr_test123', { checkoutUrl: 'https://checkout.mollie.com/pay/abc' })
+    expect(vi.mocked(attachRef).mock.invocationCallOrder[0]!).toBeLessThan(
+      mockMarkTabCheckoutStarted.mock.invocationCallOrder[0]!,
+    )
+
     // paymentRef stored on tab
     expect(mockMarkTabCheckoutStarted).toHaveBeenCalledWith(VALID_TAB_ID, 'tr_test123', 0.49)
+  })
+
+  it('attempt claim lost (double click): returns the winner\'s checkout, mints nothing, leaves the winner\'s tab claim alone', async () => {
+    vi.mocked(claimAttempt).mockResolvedValue({
+      status: 'busy',
+      attempt: { id: 'a0', status: 'open', ref: 'tr_winner', checkoutUrl: 'https://checkout.mollie.com/pay/winner' },
+    } as any)
+    const res = await POST(makeRequest({ tabId: VALID_TAB_ID, redirectUrl: REDIRECT_URL }))
+    expect(res.status).toBe(200)
+    expect(await res.json()).toEqual({ checkoutUrl: 'https://checkout.mollie.com/pay/winner', paymentId: 'tr_winner' })
+    expect(mockPaymentsCreate).not.toHaveBeenCalled()
+    expect(mockReleaseTab).not.toHaveBeenCalled()
+  })
+
+  it('attempt claim lost while the winner is still creating -> 409 and the tab claim is NOT released', async () => {
+    vi.mocked(claimAttempt).mockResolvedValue({ status: 'busy', attempt: { id: 'a0', status: 'creating', ref: null } } as any)
+    vi.mocked(waitForAttempt).mockResolvedValue({ id: 'a0', status: 'creating', ref: null } as any)
+    const res = await POST(makeRequest({ tabId: VALID_TAB_ID, redirectUrl: REDIRECT_URL }))
+    expect(res.status).toBe(409)
+    expect(mockReleaseTab).not.toHaveBeenCalled()
+  })
+
+  it('a provider failure closes the attempt AND releases the tab claim (the party can pay again at once)', async () => {
+    vi.spyOn(console, 'error').mockImplementation(() => {})
+    mockPaymentsCreate.mockRejectedValue(new Error('Mollie API error'))
+    await POST(makeRequest({ tabId: VALID_TAB_ID, redirectUrl: REDIRECT_URL }))
+    expect(releaseAttempt).toHaveBeenCalledWith('attempt-1')
+    expect(mockReleaseTab).toHaveBeenCalledWith(VALID_TAB_ID)
   })
 
   it('includes applicationFee when service fee is non-zero', async () => {
@@ -472,10 +468,6 @@ describe('POST /api/tab-payment/mollie/create-payment', () => {
     expect(res.status).toBe(422)
     expect(mockPaymentsCreate).toHaveBeenCalledTimes(1)
     // revertClaim ran: TAB_PENDING_PAYMENT → open
-    expect(vi.mocked(prisma.tableTab.updateMany)).toHaveBeenCalledWith(
-      expect.objectContaining({
-        data: expect.objectContaining({ status: 'open' }),
-      }),
-    )
+    expect(mockReleaseTab).toHaveBeenCalledWith(VALID_TAB_ID)
   })
 })

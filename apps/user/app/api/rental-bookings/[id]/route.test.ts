@@ -26,13 +26,14 @@ vi.mock('@/app/api/_lib/payment-provider', () => ({
 import { GET } from './route'
 import { auth } from '@/app/auth'
 import prisma from '@repo/data/PrismaCient'
-import { processConfirmedRentalBooking } from '@repo/data/payment'
+import { confirmPaidByRef, failPaymentByRef } from '@repo/data/payment-confirm'
 import { getPaymentStatus, isPaymentSucceeded, isPaymentFailed } from '@/app/api/_lib/payment-provider'
 
 const mockAuth = vi.mocked(auth)
 const mockFindUnique = vi.mocked(prisma.rentalBooking.findUnique)
 const mockUpdateMany = vi.mocked(prisma.rentalBooking.updateMany)
-const mockProcessRentalBooking = vi.mocked(processConfirmedRentalBooking)
+const mockConfirm = vi.mocked(confirmPaidByRef)
+const mockFail = vi.mocked(failPaymentByRef)
 const mockGetPaymentStatus = vi.mocked(getPaymentStatus)
 const mockIsPaymentSucceeded = vi.mocked(isPaymentSucceeded)
 const mockIsPaymentFailed = vi.mocked(isPaymentFailed)
@@ -157,7 +158,7 @@ describe('GET /api/rental-bookings/[id]', () => {
 
     const res = await GET(makeRequest('rb-1'), { params: Promise.resolve({ id: 'rb-1' }) })
     expect(res.status).toBe(200)
-    expect(mockProcessRentalBooking).toHaveBeenCalledWith('pi_demo_123')
+    expect(mockConfirm).toHaveBeenCalledWith('pi_demo_123', { providerAmount: undefined })
   })
 
   it('verifies real payment with provider when booking is in processing state', async () => {
@@ -178,7 +179,7 @@ describe('GET /api/rental-bookings/[id]', () => {
 
     const res = await GET(makeRequest('rb-1'), { params: Promise.resolve({ id: 'rb-1' }) })
     expect(res.status).toBe(200)
-    expect(mockProcessRentalBooking).toHaveBeenCalledWith('tr_real_abc')
+    expect(mockConfirm).toHaveBeenCalledWith('tr_real_abc', { providerAmount: undefined })
   })
 
   it('marks booking as payment_failed when payment failed', async () => {
@@ -200,9 +201,26 @@ describe('GET /api/rental-bookings/[id]', () => {
 
     const res = await GET(makeRequest('rb-1'), { params: Promise.resolve({ id: 'rb-1' }) })
     expect(res.status).toBe(200)
-    expect(mockUpdateMany).toHaveBeenCalledWith({
-      where: { paymentRef: 'tr_real_abc' },
-      data: { status: 'payment_failed' },
-    })
+    // The guarded fail acts only on the CURRENT ref (and knows collect vs online from its attempt)
+    expect(mockFail).toHaveBeenCalledWith('tr_real_abc')
+    expect(mockUpdateMany).not.toHaveBeenCalled()
+  })
+
+  it('an orphan outcome (late payment refunded) never mutates again: the DTO shows the real status', async () => {
+    mockAuth.mockResolvedValue({ user: { id: 'user-1' } } as any)
+    const booking = { id: 'rb-1', userId: 'user-1', anonId: null, status: 'processing', paymentRef: 'tr_real_abc' }
+    mockFindUnique
+      .mockResolvedValueOnce(booking as any)
+      .mockResolvedValueOnce({ ...booking, status: 'payment_failed' } as any)
+    mockGetPaymentStatus.mockResolvedValue('paid')
+    mockIsPaymentSucceeded.mockReturnValue(true)
+    mockIsPaymentFailed.mockReturnValue(false)
+    mockConfirm.mockResolvedValue({ outcome: 'orphan_refunded' })
+
+    const res = await GET(makeRequest('rb-1'), { params: Promise.resolve({ id: 'rb-1' }) })
+    expect(res.status).toBe(200)
+    expect((await res.json()).status).toBe('payment_failed')
+    expect(mockUpdateMany).not.toHaveBeenCalled()
+    expect(mockFail).not.toHaveBeenCalled()
   })
 })

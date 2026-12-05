@@ -8,9 +8,12 @@ import { processConfirmedOrder } from '@repo/data/payment'
 import { checkFoodOrderingAllowed } from '@repo/data/plan-gate'
 import { isDemoPayment, isValidEntityId } from '@/app/api/_lib/payment-ids'
 import { issueRefund } from '@/app/api/_lib/payment-provider'
+import { closeOpenCheckout } from '@/app/api/_lib/open-checkout'
+import { onPaymentState } from '@/app/api/_lib/payment-events'
 import {
   RESERVATION_CANCELED,
   RESERVATION_COMPLETE,
+  RESERVATION_PROCESSING,
   ORDER_PENDING,
   ORDER_COMPLETE,
 } from '@repo/data/reservation-status'
@@ -43,6 +46,23 @@ export async function cancelReservation(reservationId: string) {
 
   if (reservation.status === RESERVATION_CANCELED) {
     return { status: 'ok' }
+  }
+
+  // Checkout still open (processing): close it first (track 036 M2/M4) so a late payment is
+  // refunded rather than revived. Money that ALREADY arrived confirms the booking here and falls
+  // through to the normal paid-cancel refund below.
+  if (reservation.status === RESERVATION_PROCESSING && reservation.paymentRef) {
+    const outcome = await closeOpenCheckout('reservation', [reservationId])
+    if (outcome === 'unknown') {
+      return { status: 'error', errors: ['Payment is still being processed — try again shortly'] }
+    }
+    if (outcome === 'closed') {
+      // The checkout can no longer be paid: release the hold (payment_failed) like a failed payment.
+      await onPaymentState(null, reservation.paymentRef, 'failed')
+      revalidatePath('/reservations')
+      revalidatePath(`/reservations/${reservationId}`)
+      return { status: 'ok' }
+    }
   }
 
   // Machine user.cancel (track 018): the providerRefund effect runs BEFORE the

@@ -199,3 +199,15 @@ describe('POST /api/payment/mollie/create-rental-payment — ownership check', (
     expect(res.status).toBe(403)
   })
 })
+
+describe('POST /api/payment/mollie/create-rental-payment — claim lost (track 036 M1)', () => {
+  it('maps reason in_progress to 409 (it used to fall to 500)', async () => {
+    mockAuth.mockResolvedValue({ user: { id: 'user-1' } } as any)
+    mockFindMany.mockResolvedValue([makeUserBooking('user-1')] as any)
+    mockCreateRental.mockResolvedValue({ status: 'error', error: 'Payment already in progress', reason: 'in_progress' })
+
+    const res = await POST(makeRequest(makeBody()))
+    expect(res.status).toBe(409)
+    expect((await res.json()).error).toBe('Payment already in progress')
+  })
+})

@@ -59,6 +59,7 @@ import { POST } from './route'
 import prisma from '@repo/data/PrismaCient'
 import { checkChargeAllowed } from '@repo/data/plan-gate'
 import { isFlagEnabled } from '@/app/flags'
+import { claimAttempt, attachRef, releaseAttempt, waitForAttempt } from '@repo/data/payment-attempt'
 
 const mockIsFlagEnabled = vi.mocked(isFlagEnabled)
 
@@ -121,6 +122,8 @@ beforeEach(() => {
   // Prisma: no reservation by default
   vi.mocked(prisma.tableReservation.findUnique).mockResolvedValue(null)
   vi.mocked(prisma.tableReservation.update).mockResolvedValue({} as any)
+  vi.mocked(prisma.tableReservation.updateMany).mockResolvedValue({ count: 1 } as any)
+  vi.mocked(claimAttempt).mockResolvedValue({ status: 'claimed', attempt: { id: 'attempt-1' } } as any)
 
   // Mollie token: return the current token (no refresh needed)
   mockGetValidMollieToken.mockResolvedValue('access_test_token')
@@ -387,13 +390,75 @@ describe('POST /api/table-reservations/[id]/deposit/mollie', () => {
       expect(body.checkoutUrl).toBe('https://www.mollie.com/checkout/tr_abc123')
       expect(body.paymentId).toBe('tr_abc123')
 
-      // paymentRef must be persisted server-side
-      expect(prisma.tableReservation.update).toHaveBeenCalledWith(
-        expect.objectContaining({
-          where: { id: VALID_RESERVATION_ID },
-          data: { paymentRef: 'tr_abc123' },
-        }),
+      // The attempt gets the ref BEFORE the reservation (a crash in between still leaves the
+      // payment findable), then the ref is persisted server-side, guarded on the hold state.
+      expect(claimAttempt).toHaveBeenCalledWith(
+        expect.objectContaining({ provider: 'mollie', kind: 'table-deposit', entityId: VALID_RESERVATION_ID, amount: 25 }),
       )
+      expect(attachRef).toHaveBeenCalledWith('attempt-1', 'tr_abc123', {
+        checkoutUrl: 'https://www.mollie.com/checkout/tr_abc123',
+      })
+      expect(prisma.tableReservation.updateMany).toHaveBeenCalledWith({
+        where: {
+          id: VALID_RESERVATION_ID,
+          paymentRef: null,
+          status: 'pending_payment',
+          depositStatus: 'pending',
+        },
+        data: { paymentRef: 'tr_abc123' },
+      })
+      expect(vi.mocked(attachRef).mock.invocationCallOrder[0]!).toBeLessThan(
+        vi.mocked(prisma.tableReservation.updateMany).mock.invocationCallOrder[0]!,
+      )
+    })
+
+    it('a lost claim (double click) returns the winner\'s checkout and mints NO second payment', async () => {
+      mockAuth.mockResolvedValue({ user: { id: VALID_USER_ID } })
+      vi.mocked(prisma.tableReservation.findUnique).mockResolvedValue(validTableReservation() as any)
+      vi.mocked(claimAttempt).mockResolvedValue({
+        status: 'busy',
+        attempt: { id: 'attempt-0', status: 'open', ref: 'tr_winner', checkoutUrl: 'https://www.mollie.com/checkout/tr_winner' },
+      } as any)
+
+      const res = await POST(makeRequest({ redirectUrl: REDIRECT_URL }), { params: Promise.resolve({ id: VALID_RESERVATION_ID }) })
+      expect(res.status).toBe(200)
+      expect(await res.json()).toEqual({ checkoutUrl: 'https://www.mollie.com/checkout/tr_winner', paymentId: 'tr_winner' })
+      expect(mockPaymentsCreate).not.toHaveBeenCalled()
+    })
+
+    it('a lost claim whose winner is still creating answers 409 in_progress', async () => {
+      mockAuth.mockResolvedValue({ user: { id: VALID_USER_ID } })
+      vi.mocked(prisma.tableReservation.findUnique).mockResolvedValue(validTableReservation() as any)
+      vi.mocked(claimAttempt).mockResolvedValue({ status: 'busy', attempt: { id: 'attempt-0', status: 'creating', ref: null } } as any)
+      vi.mocked(waitForAttempt).mockResolvedValue({ id: 'attempt-0', status: 'creating', ref: null } as any)
+
+      const res = await POST(makeRequest({ redirectUrl: REDIRECT_URL }), { params: Promise.resolve({ id: VALID_RESERVATION_ID }) })
+      expect(res.status).toBe(409)
+      expect((await res.json()).reason).toBe('in_progress')
+      expect(mockPaymentsCreate).not.toHaveBeenCalled()
+    })
+
+    it('a provider failure closes the attempt (the claim must not wedge the retry)', async () => {
+      mockAuth.mockResolvedValue({ user: { id: VALID_USER_ID } })
+      vi.mocked(prisma.tableReservation.findUnique).mockResolvedValue(validTableReservation() as any)
+      mockPaymentsCreate.mockRejectedValue({ statusCode: 500, message: 'boom' })
+      vi.spyOn(console, 'error').mockImplementation(() => {})
+
+      const res = await POST(makeRequest({ redirectUrl: REDIRECT_URL }), { params: Promise.resolve({ id: VALID_RESERVATION_ID }) })
+      expect(res.status).toBe(500)
+      expect(releaseAttempt).toHaveBeenCalledWith('attempt-1')
+      expect(attachRef).not.toHaveBeenCalled()
+    })
+
+    it('the hold left the flow while creating: attempt closed as abandoned WITH its ref, 409', async () => {
+      mockAuth.mockResolvedValue({ user: { id: VALID_USER_ID } })
+      vi.mocked(prisma.tableReservation.findUnique).mockResolvedValue(validTableReservation() as any)
+      vi.mocked(prisma.tableReservation.updateMany).mockResolvedValue({ count: 0 } as any)
+
+      const res = await POST(makeRequest({ redirectUrl: REDIRECT_URL }), { params: Promise.resolve({ id: VALID_RESERVATION_ID }) })
+      expect(res.status).toBe(409)
+      expect(attachRef).toHaveBeenCalledWith('attempt-1', 'tr_abc123', expect.anything())
+      expect(releaseAttempt).toHaveBeenCalledWith('attempt-1', 'abandoned')
     })
 
     it('uses the depositAmount from the DB (never trusts the client)', async () => {

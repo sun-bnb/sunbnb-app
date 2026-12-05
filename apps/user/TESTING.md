@@ -20,7 +20,8 @@ npm run test:integration  # integration tests against local sunbnb_test DB (88 t
   aliased there loads the REAL module (and usually real Prisma). Aliased to mocks
   (`__mocks__/@repo/data/`): `PrismaCient`, `payment`, `reservation-machine-apply`,
   `reservation-emails`, `rental-emails`, `env`, `password-reset`, `rate-limit`, `preferences`,
-  `device-claim`, `reservations`, `reservation-payment`. Aliased to REAL source (pure, no Prisma):
+  `device-claim`, `reservations`, `reservation-payment`, `payment-confirm`, `payment-attempt`,
+  `payment-abandon`, `payment-provider-state` (track 036 guarded path). Aliased to REAL source (pure, no Prisma):
   `reservation-status`, `reservation-machine` (the pure model; its DB interpreter
   `reservation-machine-apply` is mocked — track 018), `payment-refs`.
 - `preferences` mock resolves the registry DEFAULTS, so an app test asserts the route serves
@@ -38,7 +39,7 @@ npm run test:integration  # integration tests against local sunbnb_test DB (88 t
 - `app/api/tab-payment/mollie/create-payment/route.test.ts` — create Mollie payment for dine-in tab: validation, 404, 409 claim conflicts, zero-total revert, `loadTabFeeContext` fee-context-failure revert, happy path (linked venue, metadata incl. `restaurantId`), standalone (`siteId: null`) happy path (18 tests)
 - `app/api/tabs/[id]/route.test.ts` — tab payment poll-fallback: 404, invalid id, open passthrough, paid passthrough, pending+succeeded, pending+failed revert, provider-error tolerance, minimal DTO, no-auth (9 tests)
 - `app/api/webhooks/mollie/route.test.ts` — Mollie webhook handling (34 tests — tab branch + reservation fail/refund asserted as machine events: ONE state-resolved `pay.fail` covers both online payment_failed and QR-collect revert-to-cash; `pay.refund.webhook` for refunds)
-- `app/api/reconcile/route.test.ts` — stuck payment reconciliation (9 tests)
+- `app/api/reconcile/route.test.ts` — stuck payment reconciliation: attempt-driven buckets, legacy payable sweep, scope (45 tests)
 - `app/api/cron/send-reminders/route.test.ts` — daily reminder cron auth + email sending (10 tests)
 - `app/api/auth/forgot-password/route.test.ts` — rate limiting, email validation, enumeration protection (10 tests)
 - `app/api/auth/reset-password/route.test.ts` — rate limiting, token/password validation (12 tests)

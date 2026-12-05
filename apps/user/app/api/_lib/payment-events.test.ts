@@ -1,117 +1,157 @@
 import { describe, it, expect, vi, beforeEach } from 'vitest'
 
 vi.mock('@/app/api/_lib/mollie', () => ({}))
-vi.mock('@repo/data/email', () => ({ sendEmail: vi.fn() }))
+vi.mock('@repo/data/email', () => ({ sendEmail: vi.fn().mockResolvedValue(undefined) }))
 vi.mock('@repo/table-reservations-core', () => ({
-  markDepositHeld: vi.fn().mockResolvedValue(undefined),
-  DEPOSIT_STATUS: { PENDING: 'pending' },
   confirmationEmailHtml: vi.fn().mockReturnValue('<p>ok</p>'),
 }))
 
 import prisma from '@repo/data/PrismaCient'
 import { applyTransition } from '@repo/data/reservation-machine-apply'
 import {
-  processConfirmedReservation,
-  processConfirmedOrder,
-  processConfirmedRentalBooking,
-  processConfirmedTabPayment,
-} from '@repo/data/payment'
-import { markDepositHeld } from '@repo/table-reservations-core'
-import { parsePaymentMeta, onPaymentState, findPaymentEntity, type PaymentMeta } from './payment-events'
+  confirmPaidByRef,
+  failPaymentByRef,
+  settleRefundedByRef,
+  findPaymentEntityByRef,
+} from '@repo/data/payment-confirm'
+import { sendEmail } from '@repo/data/email'
+import {
+  parsePaymentMeta,
+  onPaymentState,
+  findPaymentEntity,
+  afterConfirmed,
+  type PaymentMeta,
+} from './payment-events'
 
 const meta = (type: PaymentMeta['type']): PaymentMeta => ({ type, entityId: 'e1' })
 
 beforeEach(() => {
   vi.clearAllMocks()
   vi.spyOn(console, 'warn').mockImplementation(() => {})
+  vi.mocked(confirmPaidByRef).mockResolvedValue({ outcome: 'confirmed' })
+  vi.mocked(failPaymentByRef).mockResolvedValue({ outcome: 'failed' })
+  vi.mocked(findPaymentEntityByRef).mockResolvedValue(null)
   vi.mocked(prisma.tableReservation.findUnique).mockResolvedValue({
-    id: 'e1', depositStatus: 'pending', guestEmail: null, restaurant: null,
+    id: 'e1', depositStatus: 'pending', guestEmail: 'g@example.com', guestName: 'G',
+    restaurant: { name: 'R', slug: 'r', tagline: null },
   } as any)
 })
 
-describe('onPaymentState — paid', () => {
-  it('reservation', async () => {
-    await onPaymentState(meta('reservation'), 'tr_1', 'paid')
-    expect(processConfirmedReservation).toHaveBeenCalledWith('e1')
+describe('onPaymentState — paid goes through the guarded confirm', () => {
+  it.each(['reservation', 'order', 'rental-booking', 'table-deposit', 'tab'] as const)(
+    '%s: confirmPaidByRef(ref, { providerAmount }) and never processConfirmed* directly',
+    async (type) => {
+      const res = await onPaymentState(meta(type), 'tr_1', 'paid', { providerAmount: 12.5 })
+      expect(confirmPaidByRef).toHaveBeenCalledWith('tr_1', { providerAmount: 12.5 })
+      expect(res).toEqual({ outcome: 'confirmed' })
+    },
+  )
+
+  it('G1: reaches confirmPaidByRef when there is NO payable for the ref (meta null) so it can be refunded', async () => {
+    vi.mocked(confirmPaidByRef).mockResolvedValue({ outcome: 'orphan_refunded' })
+    const res = await onPaymentState(null, 'tr_gone', 'paid')
+    expect(confirmPaidByRef).toHaveBeenCalledWith('tr_gone', { providerAmount: undefined })
+    expect(res.outcome).toBe('orphan_refunded')
   })
-  it('order', async () => {
-    await onPaymentState(meta('order'), 'tr_1', 'paid')
-    expect(processConfirmedOrder).toHaveBeenCalledWith('e1')
+
+  it('returns the outcome of an orphan so callers can stop mutating', async () => {
+    vi.mocked(confirmPaidByRef).mockResolvedValue({ outcome: 'orphan_refund_failed' })
+    expect((await onPaymentState(meta('reservation'), 'tr_1', 'paid')).outcome).toBe('orphan_refund_failed')
   })
-  it('rental-booking uses the payment ref (group)', async () => {
-    await onPaymentState(meta('rental-booking'), 'tr_1', 'paid')
-    expect(processConfirmedRentalBooking).toHaveBeenCalledWith('tr_1')
-  })
-  it('table-deposit marks held on PENDING', async () => {
+
+  it('deposit confirmation email: sent when THIS call confirmed', async () => {
+    vi.mocked(confirmPaidByRef).mockResolvedValue({ outcome: 'confirmed', kind: 'table-deposit', entityId: 'e1' })
     await onPaymentState(meta('table-deposit'), 'tr_1', 'paid')
-    expect(markDepositHeld).toHaveBeenCalledWith('e1', 'tr_1')
+    expect(sendEmail).toHaveBeenCalledTimes(1)
+    expect(sendEmail).toHaveBeenCalledWith(expect.objectContaining({ to: 'g@example.com' }))
   })
-  it('tab', async () => {
-    await onPaymentState(meta('tab'), 'tr_1', 'paid')
-    expect(processConfirmedTabPayment).toHaveBeenCalledWith('e1')
+
+  it.each(['already', 'orphan_refunded', 'orphan_refund_failed', 'orphan_refunding', 'unknown_ref'] as const)(
+    'deposit confirmation email: NOT sent for outcome %s (exactly once whichever path wins)',
+    async (outcome) => {
+      vi.mocked(confirmPaidByRef).mockResolvedValue({ outcome, kind: 'table-deposit', entityId: 'e1' })
+      await onPaymentState(meta('table-deposit'), 'tr_1', 'paid')
+      expect(sendEmail).not.toHaveBeenCalled()
+    },
+  )
+
+  it('no deposit email for a confirmed non-deposit payable', async () => {
+    vi.mocked(confirmPaidByRef).mockResolvedValue({ outcome: 'confirmed', kind: 'reservation', entityId: 'e1' })
+    await onPaymentState(meta('reservation'), 'tr_1', 'paid')
+    expect(sendEmail).not.toHaveBeenCalled()
+  })
+
+  it('a deposit without a guest email sends nothing and does not throw', async () => {
+    vi.mocked(prisma.tableReservation.findUnique).mockResolvedValue({ id: 'e1', guestEmail: null, restaurant: { name: 'R' } } as any)
+    await expect(afterConfirmed({ outcome: 'confirmed', kind: 'table-deposit', entityId: 'e1' })).resolves.toBeUndefined()
+    expect(sendEmail).not.toHaveBeenCalled()
   })
 })
 
-describe('onPaymentState — failed', () => {
-  it('reservation -> pay.fail', async () => {
-    await onPaymentState(meta('reservation'), 'tr_1', 'failed')
-    expect(applyTransition).toHaveBeenCalledWith('e1', 'pay.fail')
+describe('onPaymentState — failed goes through failPaymentByRef (acts only on the CURRENT ref)', () => {
+  it.each(['reservation', 'order', 'rental-booking', 'table-deposit', 'tab'] as const)('%s', async (type) => {
+    const res = await onPaymentState(meta(type), 'tr_1', 'failed')
+    expect(failPaymentByRef).toHaveBeenCalledWith('tr_1')
+    expect(res.outcome).toBe('failed')
   })
-  it('order -> payment_failed', async () => {
-    await onPaymentState(meta('order'), 'tr_1', 'failed')
-    expect(prisma.order.updateMany).toHaveBeenCalledWith({ where: { id: 'e1' }, data: { status: 'payment_failed' } })
+
+  it('stale ref: no per-kind write happens in the app (the guarded function decides)', async () => {
+    vi.mocked(failPaymentByRef).mockResolvedValue({ outcome: 'stale' })
+    const res = await onPaymentState(meta('tab'), 'tr_old', 'failed')
+    expect(res.outcome).toBe('stale')
+    expect(prisma.tableTab.updateMany).not.toHaveBeenCalled()
+    expect(prisma.order.updateMany).not.toHaveBeenCalled()
+    expect(prisma.rentalBooking.updateMany).not.toHaveBeenCalled()
+    expect(applyTransition).not.toHaveBeenCalled()
   })
-  it('rental-booking -> payment_failed for all bookings; collect reverts to cash', async () => {
-    await onPaymentState({ ...meta('rental-booking'), bookingIds: ['a', 'b'] }, 'tr_1', 'failed')
-    expect(prisma.rentalBooking.updateMany).toHaveBeenCalledWith({
-      where: { id: { in: ['a', 'b'] } },
-      data: { status: 'payment_failed' },
-    })
-    vi.mocked(prisma.rentalBooking.updateMany).mockClear()
-    await onPaymentState({ ...meta('rental-booking'), collect: true }, 'tr_1', 'failed')
-    expect(prisma.rentalBooking.updateMany).toHaveBeenCalledWith({
-      where: { id: { in: ['e1'] } },
-      data: { status: 'paid-in-cash', paymentRef: null, guestServiceFee: null },
-    })
-  })
-  it('table-deposit has no failure effect', async () => {
-    await onPaymentState(meta('table-deposit'), 'tr_1', 'failed')
-    expect(prisma.tableReservation.update).not.toHaveBeenCalled()
-    expect(markDepositHeld).not.toHaveBeenCalled()
-  })
-  it('tab reverts only from pending_payment', async () => {
-    await onPaymentState(meta('tab'), 'tr_1', 'failed')
-    expect(prisma.tableTab.updateMany).toHaveBeenCalledWith({
-      where: { id: 'e1', status: 'pending_payment' },
-      data: { status: 'open', paymentRef: null, guestServiceFee: null },
-    })
+
+  it('works with no payable (meta null)', async () => {
+    vi.mocked(failPaymentByRef).mockResolvedValue({ outcome: 'unknown_ref' })
+    expect((await onPaymentState(null, 'tr_x', 'failed')).outcome).toBe('unknown_ref')
   })
 })
 
-describe('onPaymentState — refunded', () => {
+describe('onPaymentState — refunded: status writes, then fee settlement for every kind (G15)', () => {
+  const holder = (m: PaymentMeta) => vi.mocked(findPaymentEntityByRef).mockResolvedValue(m)
+
   it('reservation -> pay.refund.webhook', async () => {
+    holder(meta('reservation'))
     await onPaymentState(meta('reservation'), 'tr_1', 'refunded')
     expect(applyTransition).toHaveBeenCalledWith('e1', 'pay.refund.webhook')
+    expect(settleRefundedByRef).toHaveBeenCalledWith('tr_1')
   })
   it('order -> refunded', async () => {
+    holder(meta('order'))
     await onPaymentState(meta('order'), 'tr_1', 'refunded')
     expect(prisma.order.updateMany).toHaveBeenCalledWith({ where: { id: 'e1' }, data: { status: 'refunded' } })
+    expect(settleRefundedByRef).toHaveBeenCalledWith('tr_1')
   })
   it('rental-booking -> refunded', async () => {
-    await onPaymentState({ ...meta('rental-booking'), bookingIds: ['a'] }, 'tr_1', 'refunded')
+    holder({ ...meta('rental-booking'), bookingIds: ['a'] })
+    await onPaymentState(meta('rental-booking'), 'tr_1', 'refunded')
     expect(prisma.rentalBooking.updateMany).toHaveBeenCalledWith({
       where: { id: { in: ['a'] } },
       data: { status: 'refunded' },
     })
+    expect(settleRefundedByRef).toHaveBeenCalledWith('tr_1')
   })
-  it('table-deposit is a no-op', async () => {
+  it('table-deposit: no status write, fee settlement still runs', async () => {
+    holder(meta('table-deposit'))
     await onPaymentState(meta('table-deposit'), 'tr_1', 'refunded')
     expect(prisma.tableReservation.update).not.toHaveBeenCalled()
+    expect(settleRefundedByRef).toHaveBeenCalledWith('tr_1')
   })
-  it('tab warns and does not mutate', async () => {
+  it('tab warns, does not mutate, and still settles the fee', async () => {
+    holder(meta('tab'))
     await onPaymentState(meta('tab'), 'tr_1', 'refunded')
     expect(console.warn).toHaveBeenCalled()
     expect(prisma.tableTab.updateMany).not.toHaveBeenCalled()
+    expect(settleRefundedByRef).toHaveBeenCalledWith('tr_1')
+  })
+  it('a refund for a ref no payable holds writes no status but still settles (provider-initiated refund of a gone payable)', async () => {
+    await onPaymentState(meta('order'), 'tr_old', 'refunded')
+    expect(prisma.order.updateMany).not.toHaveBeenCalled()
+    expect(settleRefundedByRef).toHaveBeenCalledWith('tr_old')
   })
 })
 
@@ -130,48 +170,12 @@ describe('parsePaymentMeta', () => {
 })
 
 describe('findPaymentEntity', () => {
-  beforeEach(() => {
-    vi.mocked(prisma.tableTab.findFirst).mockResolvedValue(null)
-    vi.mocked(prisma.reservation.findFirst).mockResolvedValue(null)
-    vi.mocked(prisma.order.findFirst).mockResolvedValue(null)
-    vi.mocked(prisma.rentalBooking.findMany).mockResolvedValue([])
-    vi.mocked(prisma.tableReservation.findFirst).mockResolvedValue(null)
-  })
-
-  it('returns null when nothing owns the ref', async () => {
-    expect(await findPaymentEntity('tr_x')).toBeNull()
-  })
-
-  it('scans tab, reservation, order, rental, deposit in order and stops at first hit', async () => {
-    vi.mocked(prisma.order.findFirst).mockResolvedValue({ id: 'o1', siteId: 's1' } as any)
-    expect(await findPaymentEntity('tr_x')).toEqual({ type: 'order', entityId: 'o1', siteId: 's1' })
-    expect(prisma.tableTab.findFirst).toHaveBeenCalled()
-    expect(prisma.reservation.findFirst).toHaveBeenCalled()
-    expect(prisma.rentalBooking.findMany).not.toHaveBeenCalled()
-    expect(prisma.tableReservation.findFirst).not.toHaveBeenCalled()
-  })
-
-  it('tab wins over a reservation sharing the ref', async () => {
-    vi.mocked(prisma.tableTab.findFirst).mockResolvedValue({ id: 't1', siteId: null, restaurantId: 'r1' } as any)
-    vi.mocked(prisma.reservation.findFirst).mockResolvedValue({ id: 'res1', siteId: 's1' } as any)
-    expect(await findPaymentEntity('tr_x')).toMatchObject({ type: 'tab', entityId: 't1', restaurantId: 'r1' })
-    expect(prisma.reservation.findFirst).not.toHaveBeenCalled()
-  })
-
-  it('rental returns every booking sharing the ref', async () => {
-    vi.mocked(prisma.rentalBooking.findMany).mockResolvedValue([
-      { id: 'b1', siteId: 's1' }, { id: 'b2', siteId: 's1' },
-    ] as any)
-    expect(await findPaymentEntity('tr_x')).toEqual({
-      type: 'rental-booking', entityId: 'b1', siteId: 's1', bookingIds: ['b1', 'b2'],
-    })
-    expect(prisma.rentalBooking.findMany).toHaveBeenCalledWith(
-      expect.objectContaining({ where: { paymentRef: 'tr_x' } }),
-    )
-  })
-
-  it('falls through to table-deposit', async () => {
-    vi.mocked(prisma.tableReservation.findFirst).mockResolvedValue({ id: 'td1', restaurantId: 'r1' } as any)
-    expect(await findPaymentEntity('tr_x')).toEqual({ type: 'table-deposit', entityId: 'td1', restaurantId: 'r1' })
+  it('delegates to findPaymentEntityByRef (same return shape)', async () => {
+    const found = { type: 'order', entityId: 'o1', siteId: 's1' } as const
+    vi.mocked(findPaymentEntityByRef).mockResolvedValue(found)
+    expect(await findPaymentEntity('tr_x')).toBe(found)
+    expect(findPaymentEntityByRef).toHaveBeenCalledWith('tr_x')
+    vi.mocked(findPaymentEntityByRef).mockResolvedValue(null)
+    expect(await findPaymentEntity('tr_y')).toBeNull()
   })
 })
