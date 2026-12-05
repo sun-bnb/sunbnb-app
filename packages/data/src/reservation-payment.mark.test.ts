@@ -19,6 +19,7 @@ vi.mock('../index', () => ({
     reservation: { update: resUpdate, findUnique: resFind },
     rentalBooking: { updateMany: rentalUpdateMany, findUnique: rentalFind },
     partnerAccount: { findUnique: vi.fn() },
+    paymentAttempt: { updateMany: vi.fn().mockResolvedValue({ count: 0 }) },
   },
 }))
 vi.mock('./mollie-tokens', () => ({ getValidMollieToken: vi.fn() }))

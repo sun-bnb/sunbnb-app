@@ -56,6 +56,9 @@ export async function cleanDatabase() {
       "lead_event",
       "lead",
       "rate_limit_counter",
+      -- Payment attempts (track 036) deliberately have NO foreign key to the payables, so no
+      -- cascade reaches them.
+      "payment_attempt",
       -- The fiscal chains have NO foreign key to anything we truncate below --
       -- they are keyed on an issuer NIF and a partner id, not on a row we own --
       -- so nothing cascades to them and their sequences leak across test files,

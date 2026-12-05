@@ -69,6 +69,8 @@ export async function createTerminalPaymentIntent(i: {
   meta: PaymentMeta
   stripeAccount: string
   description: string
+  /** Stripe idempotency key (track 036 M3: derived from the PaymentAttempt id). */
+  idempotencyKey?: string
 }): Promise<{ paymentIntentId: string; clientSecret: string }> {
   const feeCents = toCents(i.applicationFee)
   const pi = await getStripeConnectClient().paymentIntents.create(
@@ -85,7 +87,7 @@ export async function createTerminalPaymentIntent(i: {
       description: i.description,
       metadata: flattenMeta(i.meta),
     },
-    { stripeAccount: i.stripeAccount },
+    { stripeAccount: i.stripeAccount, ...(i.idempotencyKey ? { idempotencyKey: i.idempotencyKey } : {}) },
   )
   if (!pi.client_secret) throw new Error('Stripe returned no client_secret for the terminal PaymentIntent')
   return { paymentIntentId: pi.id, clientSecret: pi.client_secret }

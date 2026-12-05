@@ -27,6 +27,7 @@
 import { activeLaunchPromotion, isCommissionWaived, type PromotionState } from './promotion'
 import { stampPromotionClock } from './promotion-db'
 import prisma from '../index'
+import { markAttemptPaid } from './payment-attempt'
 import { ServiceFee, SubscriptionTier } from '@prisma/client'
 import { getBusinessEntity, isPlatformIssuable, type BusinessEntity } from './business-entity'
 import { guestFeeInvoiceModel, guestTotal } from './guest-fee'
@@ -84,6 +85,20 @@ import { round, computeVatAndBaseAmounts } from './payment-math'
 import { isStripeRef } from './payment-refs'
 import { stripePassThrough } from './payment-providers/fee-policy'
 export { round, computeVatAndBaseAmounts }
+
+/**
+ * Track 036 M1: the provider said paid and the payable is being confirmed, so the attempt that
+ * owns this ref is `paid` (it frees the claim). Called BEFORE the idempotency guards so a replay
+ * heals an attempt a crash left `open`. Best-effort: the ledger must never block an invoice.
+ */
+async function markAttemptPaidBestEffort(ref: string | null | undefined): Promise<void> {
+  if (!ref) return
+  try {
+    await markAttemptPaid(ref)
+  } catch (err) {
+    console.error('[payment] could not mark the payment attempt paid:', err)
+  }
+}
 
 // ─── Service Fee Resolution ─────────────────────────────────────────────────
 
@@ -917,6 +932,8 @@ export async function processConfirmedReservation(
     throw new Error(`Reservation not found: ${reservationId}`)
   }
 
+  if (!skipCommission) await markAttemptPaidBestEffort(reservation.paymentRef)
+
   // Idempotency guard: already processed
   if (reservation.status === RESERVATION_COMPLETE || reservation.invoices.length > 0) {
     return
@@ -1325,6 +1342,8 @@ export async function processConfirmedRentalBooking(
     throw new Error(`No rental bookings found for paymentRef: ${paymentRef}`)
   }
 
+  await markAttemptPaidBestEffort(paymentRef)
+
   // Idempotency guard: if all bookings are already complete, skip
   if (bookings.every(b => b.status === RENTAL_COMPLETE)) {
     return
@@ -1719,6 +1738,8 @@ export async function processConfirmedOrder(
   if (!order) {
     throw new Error(`Order not found: ${orderId}`)
   }
+
+  if (!skipCommission) await markAttemptPaidBestEffort(order.paymentRef)
 
   // Idempotency guard: already processed.
   // The status check (ORDER_COMPLETE) is only meaningful for the online path —
@@ -2368,6 +2389,8 @@ export async function processConfirmedTabPayment(
   })
 
   if (!tab) throw new Error(`TableTab not found: ${tabId}`)
+
+  if (!skipCommission) await markAttemptPaidBestEffort(tab.paymentRef)
 
   // Idempotency guard: already processed (both terminal outcomes are final)
   if (tab.invoices.length > 0) return

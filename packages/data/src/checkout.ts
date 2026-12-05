@@ -42,6 +42,22 @@ import {
   markReservationCheckoutFailed,
 } from './reservation-payment'
 import { markRentalCheckoutStarted, markRentalCheckoutFailed } from './rental-payment'
+import {
+  ATTEMPT_OPEN,
+  attachRef,
+  claimAttempt,
+  closeActiveAttempt,
+  closeAttemptByRef,
+  findActiveAttempt,
+  isAttemptLive,
+  rentalGroupAnchor,
+  releaseAttempt,
+  waitForAttempt,
+  ATTEMPT_SUPERSEDED,
+  STALE_CLAIM_MS,
+  type AttemptKind,
+  type PaymentAttempt,
+} from './payment-attempt'
 import { getOnlineAdapter } from './payment-providers'
 import { checkCheckoutAllowed } from './plan-gate'
 import {
@@ -90,6 +106,12 @@ export type CheckoutFailure = {
     | 'provider_error'
     | 'no_checkout'
     | 'plan_gated'
+    /**
+     * Another request holds the payment claim for this payable and did not answer within
+     * BUSY_WAIT_MS (track 036 M1). Routes: 409 "Payment already in progress"; do NOT release a
+     * tab claim for this reason — the in-flight request owns it.
+     */
+    | 'in_progress'
 }
 
 type ResolveResult =
@@ -404,6 +426,7 @@ async function recordFailed(input: CheckoutInput, intent: CheckoutIntent) {
         where: { id: intent.meta.entityId },
         data: { status: ORDER_PAYMENT_FAILED },
       })
+      await closeActiveAttempt('order', intent.meta.entityId)
       return
     case 'tab':
       return releaseTabClaim(intent.meta.entityId)
@@ -412,13 +435,62 @@ async function recordFailed(input: CheckoutInput, intent: CheckoutIntent) {
   }
 }
 
+/** The attempt identity of a checkout input (the same key `claimAttempt` uses). */
+function attemptTarget(input: CheckoutInput): { kind: AttemptKind; entityId: string; entityIds: string[] } | null {
+  switch (input.kind) {
+    case 'reservation':
+      return input.reservationId ? { kind: 'reservation', entityId: input.reservationId, entityIds: [input.reservationId] } : null
+    case 'order':
+      return input.orderId ? { kind: 'order', entityId: input.orderId, entityIds: [input.orderId] } : null
+    case 'tab':
+      return input.tabId ? { kind: 'tab', entityId: input.tabId, entityIds: [input.tabId] } : null
+    case 'table-deposit':
+      return input.tableReservationId
+        ? { kind: 'table-deposit', entityId: input.tableReservationId, entityIds: [input.tableReservationId] }
+        : null
+    case 'rental': {
+      const ids = [...(input.rentalBookingIds ?? [])].sort()
+      return ids.length > 0 ? { kind: 'rental-booking', entityId: rentalGroupAnchor(ids), entityIds: ids } : null
+    }
+  }
+}
+
+type CheckoutOk = { status: 'ok'; checkoutUrl: string; paymentRef: string }
+
+const asCheckout = (a: PaymentAttempt): CheckoutOk | null =>
+  a.status === ATTEMPT_OPEN && a.ref && a.checkoutUrl
+    ? { status: 'ok', checkoutUrl: a.checkoutUrl, paymentRef: a.ref }
+    : null
+
+/**
+ * We lost the claim: answer with the WINNER's checkout (same URL + ref) so a double click lands
+ * on one payment. Waits for a still-`creating` winner; gives up with `in_progress`.
+ */
+async function answerBusy(busy: PaymentAttempt): Promise<CheckoutOk | CheckoutFailure> {
+  const settled = busy.status === ATTEMPT_OPEN ? busy : await waitForAttempt(busy.id)
+  const ok = settled ? asCheckout(settled) : null
+  if (ok) return ok
+  if (settled && settled.status !== 'creating') return fail('provider_error', 'Failed to create payment')
+  return fail('in_progress', 'Payment already in progress')
+}
+
 export async function createOnlineCheckout(
   input: CheckoutInput,
-): Promise<{ status: 'ok'; checkoutUrl: string; paymentRef: string } | CheckoutFailure> {
+): Promise<CheckoutOk | CheckoutFailure> {
   // CR-002 plan gate, BEFORE resolve (resolve reserves commission-cap headroom).
   const gate = await checkCheckoutAllowed(input)
   if (gate === 'not_found') return fail('not_found', 'Not found')
   if (!gate.allowed) return fail('plan_gated', gate.message)
+
+  // Repeat create (double click, reload): the payable already has a live checkout — hand it back
+  // instead of minting a second provider payment (track 036 M1). No attempt row (a payable that
+  // pre-dates the ledger) falls through to today's behaviour.
+  const target = attemptTarget(input)
+  if (target) {
+    const existing = await findActiveAttempt(target.kind, target.entityId)
+    const same = existing ? asCheckout(existing) : null
+    if (existing && same && (await isAttemptLive(existing))) return same
+  }
 
   const resolved = await resolveCheckoutIntent(input)
   if (resolved.status === 'error') return resolved
@@ -434,6 +506,27 @@ export async function createOnlineCheckout(
     return fail('provider_not_ready', 'Venue has not finished connecting Stripe')
   }
 
+  // ATOMIC CLAIM before the provider is called: exactly one concurrent create mints a payment.
+  const claim = target
+    ? await claimAttempt({
+        provider: input.provider,
+        kind: target.kind,
+        entityId: target.entityId,
+        entityIds: target.entityIds,
+        siteId: intent.meta.siteId ?? null,
+        restaurantId: intent.meta.restaurantId ?? null,
+        partnerAccountId: intent.partnerAccountId,
+        amount: intent.amount,
+        guestServiceFee: intent.guestServiceFee ?? null,
+        collect: intent.meta.collect === true,
+      })
+    : null
+  if (claim?.status === 'busy') return answerBusy(claim.attempt)
+  const attemptId = claim?.attempt.id ?? null
+  const release = async () => {
+    if (attemptId) await releaseAttempt(attemptId).catch((e) => console.error('[checkout] attempt release failed:', e))
+  }
+
   let created: { checkoutUrl: string; paymentRef: string }
   try {
     created = await getOnlineAdapter(input.provider).createCheckout(
@@ -442,6 +535,7 @@ export async function createOnlineCheckout(
       account,
     )
   } catch (err) {
+    await release()
     if (err instanceof ProviderNotReadyError) {
       return fail('provider_not_ready', err.message)
     }
@@ -455,10 +549,26 @@ export async function createOnlineCheckout(
 
   if (!created.checkoutUrl || !created.paymentRef) {
     console.error('[checkout] provider returned no checkout url/ref')
+    if (attemptId && created.paymentRef) {
+      // A payment WAS minted: keep its ref on the (closed) attempt so it stays findable.
+      await attachRef(attemptId, created.paymentRef, { checkoutUrl: created.checkoutUrl || null }).catch(() => undefined)
+    }
+    await release()
     return fail('no_checkout', 'Failed to get checkout URL')
   }
 
-  await recordStarted(input, intent, created.paymentRef)
+  // Ref goes on the ATTEMPT first: if recording it on the payable throws (or the process dies)
+  // the provider payment is still findable by ref (G5).
+  if (attemptId) await attachRef(attemptId, created.paymentRef, { checkoutUrl: created.checkoutUrl })
+  try {
+    await recordStarted(input, intent, created.paymentRef)
+  } catch (err) {
+    // The payable never learned the ref, so nobody was handed this checkout: retire the attempt
+    // (ref kept) and, for a tab, un-claim it so the party can pay again instead of wedging.
+    if (attemptId) await closeAttemptByRef(created.paymentRef, ATTEMPT_SUPERSEDED).catch(() => undefined)
+    if (input.kind === 'tab' && input.tabId) await releaseTabClaim(input.tabId).catch(() => undefined)
+    throw err
+  }
   return { status: 'ok', checkoutUrl: created.checkoutUrl, paymentRef: created.paymentRef }
 }
 
@@ -478,18 +588,44 @@ export async function claimTabForPayment(
 
   const tab = await prisma.tableTab.findUnique({
     where: { id: tabId },
-    select: { id: true, status: true },
+    select: { id: true, status: true, paymentRef: true, updatedAt: true },
   })
   if (!tab) return 'not_found'
-  if (tab.status === TAB_PENDING_PAYMENT) return 'in_progress'
+  if (tab.status === TAB_PENDING_PAYMENT) {
+    // A claim whose payer crashed before the ref was recorded (G5) is not "in progress": without
+    // this the tab stays pending_payment / null ref forever (reconcile and polling need a ref).
+    if (!tab.paymentRef && (await isDeadTabClaim(tab))) {
+      await releaseTabClaim(tabId)
+      const retry = await prisma.tableTab.updateMany({
+        where: { id: tabId, status: TAB_OPEN },
+        data: { status: TAB_PENDING_PAYMENT },
+      })
+      if (retry.count > 0) return 'claimed'
+    }
+    return 'in_progress'
+  }
   if ((TAB_TERMINAL_STATUSES as readonly string[]).includes(tab.status)) return 'closed'
   return 'invalid'
 }
 
+/**
+ * `pending_payment` with no ref is dead when its attempt is a stale `creating` claim, or an
+ * `open` one the tab never recorded (past RECORD_GRACE_MS), or — for a claim that never reached
+ * `claimAttempt` — when the tab itself has been untouched for STALE_CLAIM_MS.
+ */
+async function isDeadTabClaim(tab: { id: string; updatedAt: Date }): Promise<boolean> {
+  const now = new Date()
+  const attempt = await findActiveAttempt('tab', tab.id)
+  if (!attempt) return now.getTime() - tab.updatedAt.getTime() > STALE_CLAIM_MS
+  return !(await isAttemptLive(attempt, now))
+}
+
 /** Revert a claim after a failure so the tab never wedges in pending_payment. */
 export async function releaseTabClaim(tabId: string): Promise<void> {
-  await prisma.tableTab.updateMany({
+  const res = await prisma.tableTab.updateMany({
     where: { id: tabId, status: TAB_PENDING_PAYMENT },
     data: { status: TAB_OPEN, paymentRef: null, guestServiceFee: null },
   })
+  // The attempt that belonged to the released claim is dead with it.
+  if (res.count > 0) await closeActiveAttempt('tab', tabId)
 }

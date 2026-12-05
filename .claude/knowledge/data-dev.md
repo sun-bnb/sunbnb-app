@@ -34,8 +34,9 @@ What this playbook knows, by section. **Generated** from the entry headings and 
   - 2026-07-10 · getMonthlySourceSummary — rental cash-walk-in status shares RESERVATION_PAID_IN_CASH — analytics, rental-booking, status-constants
   - 2026-07-10 · Order.paymentAmount — non-null only for post-payment status rows — order, analytics, fixtures
   - 2026-07-10 · getMonthlyFiscalReport — site scoping for rental invoices via paymentRef-set join — invoice, fiscal-report, rental-booking, vat
-- **Payments** (1)
+- **Payments** (2)
   - 2026-12-05 · Guest-paid service fee — one resolver, snapshot at charge, invoice the snapshot — guest-service-fee, invoice, refund, commission-cap · track 035
+  - 2026-12-05 · PaymentAttempt claim — decide "live" from the payable; claim with createMany skipDuplicates; the ref goes on the attempt first — payment-attempt, checkout, reservation-machine, payment-ref · track 036
 - **Till & receipts** (1)
   - 2026-07-23 · closeEmployeeTill shared writer + today/carryOver window math — till, till-close, employee · track 016
 - **Integration test failures & fixes** (3)
@@ -180,6 +181,12 @@ tags: entities=guest-service-fee,invoice,refund,commission-cap · files=packages
 **Shape:** `guest-charge.ts` is THE fee resolver (`guestChargeFor{Reservation,Order,Rental,Tab}`; `mode:'preview'` skips the cap reserve). `intent.amount` = guest total, `applicationFee` = fee, `guestServiceFee` snapshot written in the same update as `paymentRef`. `processConfirmed*` read `guestServiceFee ?? recomputed` and go through ONE emitter `issuePlatformInvoices` (legacy NULL = old single B2B invoice; non-null = B2C `recipientType:'GUEST'` fee invoice via `guestFeeInvoiceModel` + a separate processing-only B2B invoice).
 **Gotchas:** (1) the B2C fee invoice also has `issuerType PLATFORM` and `accountId = venue`, so every "commission billed to the venue" query must filter `recipientType: null` (commission-invoice.ts, fiscal.ts; the partner dashboard raw SQL is an app-side follow-up). (2) Stripe pass-through is estimated on the CHARGED amount (guest total) for guest-fee payables, venue amount for legacy. (3) Rental fee lives on the lowest-id booking only; write ref+fee in one `$transaction`. (4) Refund: Stripe `refund_application_fee` only on a full refund of a guest-fee payable; Mollie cannot reverse, so credit the venue's `Subscription.stripeCustomerId` balance (idempotency key `guest-fee-refund:<ref>`).
 **Prevention:** never recompute the fee at invoice time; a charge point that forgets to snapshot silently falls into the legacy branch.
+
+### 2026-12-05: PaymentAttempt claim — decide "live" from the payable; claim with createMany skipDuplicates; the ref goes on the attempt first
+tags: entities=payment-attempt,checkout,reservation-machine,payment-ref · files=packages/data/src/payment-attempt.ts,packages/data/src/checkout.ts,packages/data/src/reservation-machine-apply.ts · track=036
+**Pattern:** `activeKey` (`kind:entityId`, nullable `@unique`, NULL on close) is the atomic claim. Claim with `createMany({ skipDuplicates })` (ON CONFLICT DO NOTHING), NOT `create` + catch `P2002`: a unique violation aborts an enclosing Postgres transaction, `skipDuplicates` does not. A loser of the claim waits (`waitForAttempt`) and returns the WINNER's checkout, so a double click lands on one provider payment. Order of writes after the provider answers: `attachRef` on the attempt FIRST, then the payable.
+**Gotchas:** (1) an attempt alone cannot tell dead from alive — the ms between `attachRef` and the payable write looks exactly like "payable reverted for retry" (null ref); use the payable's state plus `RECORD_GRACE_MS`, and `STALE_CLAIM_MS` for `creating`. (2) `closeAttemptByRef` must not rewrite a closed attempt's reason (`superseded` → `failed`) — only final outcomes (`paid`, `orphan_refunded`) overwrite. (3) The mocked-prisma unit tests (`checkout.test.ts`, `reservation-payment.mark.test.ts`) need a `paymentAttempt` delegate / a `vi.mock('./payment-attempt')`; the app PrismaCient mocks lack one, so `processConfirmed*` mark `paid` best-effort (try/catch). (4) `cleanDatabase` truncates by name and the table has no FK, so `payment_attempt` is listed there. (5) `migrate:local` prompts for a name even with no TTY and exits 0 doing nothing — use the `migrate diff --script` recipe straight away.
+**Prevention:** every new provider-create site must claim before the provider call and release on every error branch; every new payable-revert helper must close the attempt (`closeActiveAttempt`).
 
 ## Till & receipts
 

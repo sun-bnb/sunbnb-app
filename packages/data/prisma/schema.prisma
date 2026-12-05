@@ -2165,3 +2165,47 @@ model AssistantUpload {
   @@index([expiresAt])
   @@map("assistant_upload")
 }
+
+/// Ledger of every provider payment we start (track 036 M1/M3, amends track 028's "no payment
+/// ledger"). The `paymentRef` PREFIX stays the provider discriminator and a payable's `paymentRef`
+/// stays the pointer to its CURRENT attempt; this table remembers every attempt, including
+/// superseded/failed ones, so a late event for an old ref can still be matched.
+/// NO foreign key to the payables on purpose: cleanup hard-deletes a reservation, its attempt must
+/// outlive it (an orphaned payment needs a row to be found and refunded from).
+model PaymentAttempt {
+  id               String    @id @default(cuid())
+  /// providerFromRef vocabulary + 'mollie'.
+  provider         String
+  /// The provider payment id. NULL while `creating` (claimed, provider not yet called/answered).
+  ref              String?   @unique
+  /// reservation | order | rental-booking | tab | table-deposit (the PaymentMeta type vocabulary).
+  kind             String
+  entityId         String    @map("entity_id")
+  /// A rental group's booking ids; otherwise `[entityId]`.
+  entityIds        String[]  @map("entity_ids")
+  siteId           String?   @map("site_id")
+  restaurantId     String?   @map("restaurant_id")
+  /// PartnerAccount.userId — the key the refund dispatchers take.
+  partnerAccountId String?   @map("partner_account_id")
+  /// What the guest is charged (venue amount + guest fee).
+  amount           Float
+  guestServiceFee  Float?    @map("guest_service_fee")
+  guestEmail       String?   @map("guest_email")
+  /// Partner staff collecting from a walk-in (QR / card / tap to pay).
+  collect          Boolean   @default(false)
+  checkoutUrl      String?   @map("checkout_url")
+  /// creating | open | paid | failed | abandoned | superseded | orphan_refunded
+  status           String
+  /// `${kind}:${entityId}` while creating/open, NULL once closed — the atomic claim. A nullable
+  /// unique column, never a partial index (.claude/rules/migrations.md).
+  activeKey        String?   @unique @map("active_key")
+  refundedAt       DateTime? @map("refunded_at")
+  feeSettledAt     DateTime? @map("fee_settled_at")
+  refundError      String?   @map("refund_error")
+  createdAt        DateTime  @default(now()) @map("created_at")
+  updatedAt        DateTime  @updatedAt @map("updated_at")
+
+  @@index([status, updatedAt])
+  @@index([kind, entityId])
+  @@map("payment_attempt")
+}

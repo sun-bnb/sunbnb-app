@@ -115,11 +115,13 @@ counts a `tabId != null` order only when its tab is `paid` or `settled_cash` (`T
 
 One consumer rail per `PartnerAccount` (selected), mirrored onto `Site.paymentProvider`
 (effective, via `syncEffectiveProvider`). `processConfirmed*` is provider-neutral; coupling lives in
-create / confirm / refund / connect, keyed off the ref prefix. **No `Payment` ledger — the prefix
-is the only discriminator** (`payment-refs.ts`, PURE): `tr_` mollie · `pi_demo_` demo · `viva_`
+create / confirm / refund / connect, keyed off the ref prefix. **The prefix is the provider
+discriminator** (`payment-refs.ts`, PURE) and the payable's `paymentRef` points at its CURRENT
+attempt; the `PaymentAttempt` table (track 036, `payment-attempt.ts`) is the ledger of every attempt
+and the atomic checkout claim — no attempt row ⇒ today's behaviour. Prefixes: `tr_` mollie · `pi_demo_` demo · `viva_`
 viva-terminal · `vso_` viva (online) · `stripe_cs_` stripe · `stripe_pi_` stripe-terminal.
 
-Modules: `payment-refs`, `payment-providers/*`, `checkout`, `stripe/*` (server-only, the only
+Modules: `payment-refs`, `payment-attempt`, `payment-providers/*`, `checkout`, `stripe/*` (server-only, the only
 `stripe` SDK import), `viva/checkout-*`. Module detail → `EXPORTS.md` § Payment providers;
 end-to-end → `.claude/wiki/subsystems/payments.md`.
 

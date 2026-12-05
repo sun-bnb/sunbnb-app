@@ -221,3 +221,32 @@ export const TAB_OPEN_STATUSES: TabStatus[] = [
   TAB_OPEN,
   TAB_PENDING_PAYMENT,
 ]
+
+// ─── PaymentAttempt (track 036 M1) ───────────────────────────────────────────
+
+export const ATTEMPT_CREATING = 'creating' as const
+export const ATTEMPT_OPEN = 'open' as const
+export const ATTEMPT_PAID = 'paid' as const
+export const ATTEMPT_FAILED = 'failed' as const
+export const ATTEMPT_ABANDONED = 'abandoned' as const
+export const ATTEMPT_SUPERSEDED = 'superseded' as const
+export const ATTEMPT_ORPHAN_REFUNDED = 'orphan_refunded' as const
+
+/** All valid `PaymentAttempt.status` values (plain String column, not an enum). */
+export const ATTEMPT_STATUSES = [
+  ATTEMPT_CREATING,
+  ATTEMPT_OPEN,
+  ATTEMPT_PAID,
+  ATTEMPT_FAILED,
+  ATTEMPT_ABANDONED,
+  ATTEMPT_SUPERSEDED,
+  ATTEMPT_ORPHAN_REFUNDED,
+] as const
+
+export type AttemptStatus = (typeof ATTEMPT_STATUSES)[number]
+
+/** Statuses that hold the atomic claim (`activeKey` set). Everything else has `activeKey` NULL. */
+export const ATTEMPT_ACTIVE_STATUSES: AttemptStatus[] = [ATTEMPT_CREATING, ATTEMPT_OPEN]
+
+/** Terminal outcomes `closeAttemptByRef` must never overwrite. */
+export const ATTEMPT_FINAL_STATUSES: AttemptStatus[] = [ATTEMPT_PAID, ATTEMPT_ORPHAN_REFUNDED]

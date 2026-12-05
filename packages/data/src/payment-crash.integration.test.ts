@@ -142,20 +142,23 @@ describe('F7 (G5, fix M3) — Viva terminal: ref write fails after createSale', 
     expect(after.operationalStatus).toBe('walked-in')
   })
 
-  // GAP G5 (terminal). `runCollectStartCard` mints the session id, calls `createSale`, and only
-  // THEN writes `paymentRef = viva_<sessionId>` + `processing`. When that write fails the
-  // terminal still takes the card, but nothing in the DB names the session: observed
-  // 2026-12-05 — `applyTransition` rejects with the DB error, the reservation is still
-  // `paid-in-cash` with `paymentRef` NULL and no fee snapshot. `getCollectStatus` answers "cash",
-  // no sweep can find the sale, staff will take the money a second time in cash.
-  // AFTER M3 (write-ahead): `viva_<sessionId>` + `processing` are persisted BEFORE `createSale`,
-  // so the session stays findable whatever fails afterwards.
-  it.fails('the reservation still names the provider session, so the sale is recoverable', async () => {
+  // GAP G5 (terminal), FIXED by M3 (track 036). `runCollectStartCard` used to mint the session
+  // id, call `createSale`, and only THEN write `paymentRef = viva_<sessionId>` + `processing`;
+  // when that write failed the terminal still took the card but nothing in the DB named the
+  // session (reservation `paid-in-cash`, ref NULL, no fee — staff would take the money again in
+  // cash). Now `viva_<sessionId>`, `processing`, the fee snapshot and the PaymentAttempt are
+  // persisted BEFORE `createSale`, so the session stays findable whatever fails afterwards.
+  // (The injected fault — "the first reservation.update after the sale was accepted" — now has
+  // no write left to hit: that IS the fix. `payment-attempt.integration.test.ts` pins the order
+  // itself by reading the DB from inside `createSale`.)
+  it('the reservation still names the provider session, so the sale is recoverable', async () => {
     const { after } = await collectWithRefWriteFailing()
     expect(sale.requests).toHaveLength(1)
     expect(after.paymentRef).toBe(vivaRefFromSession(sale.requests[0]!.sessionId))
     expect(after.status).toBe('processing')
     expect(after.guestServiceFee).toBe(0.49)
+    const attempt = await prisma.paymentAttempt.findUniqueOrThrow({ where: { ref: after.paymentRef! } })
+    expect(attempt).toMatchObject({ provider: 'viva-terminal', kind: 'reservation', entityId: after.id, collect: true, status: 'open' })
   })
 })
 
@@ -236,9 +239,15 @@ describe('F8 (G5, fixes M1 + M5) — online checkout: ref write fails after the 
   // `paymentRef: { not: null }`, apps/user/app/api/reconcile/route.ts:243) and `GET /api/tabs/[id]`
   // polls only a tab WITH a ref. Nobody can pay, nobody can clear it — and the provider order
   // that was minted is payable but unknown to us.
-  // AFTER M1 + M5: the attempt is recorded before the provider call and a stale `creating`
-  // attempt releases the claim, so the party can pay again.
-  it.fails('the tab is not left wedged: the party can start a payment again', async () => {
+  // FIXED by M1 (track 036), with M5's reconcile half still to come. Contract after the fix:
+  //   - the attempt holds the minted ref BEFORE the payable is written, so the provider order stays
+  //     findable by ref (`findAttemptByRef`), closed `superseded` because nobody was handed it;
+  //   - when the process survives the failed write (this test), `createOnlineCheckout` releases the
+  //     tab claim itself and rethrows, so a new claim succeeds IMMEDIATELY;
+  //   - when the process dies there, nothing runs: the dead claim is recognised by its attempt
+  //     (`creating` past STALE_CLAIM_MS, or `open` with a null tab ref past RECORD_GRACE_MS) and
+  //     `claimTabForPayment` then releases it — covered in `payment-attempt.integration.test.ts`.
+  it('the tab is not left wedged: the party can start a payment again', async () => {
     const { tab, input } = await tabCheckoutWithRefWriteFailing()
     expect(await claimTabForPayment(tab.id)).toBe('claimed')
     const injected = failNextTabRefWrite()
@@ -251,6 +260,11 @@ describe('F8 (G5, fixes M1 + M5) — online checkout: ref write fails after the 
     expect(wedged, `tab ${after.status} with paymentRef ${after.paymentRef}`).toBe(false)
     // Either the claim was released (a new claim succeeds) or a payment is properly in flight.
     if (after.paymentRef === null) expect(await claimTabForPayment(tab.id)).toBe('claimed')
+
+    // The minted provider order is still findable: the attempt got the ref first.
+    const attempt = await prisma.paymentAttempt.findFirstOrThrow({ where: { entityId: tab.id } })
+    expect(attempt.ref).toMatch(/^vso_\d{16}$/)
+    expect(attempt.status).toBe('superseded')
   })
 })
 

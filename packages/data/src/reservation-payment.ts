@@ -30,6 +30,15 @@ import { isOwnAccountApplicationFeeError } from './mollie-app-fee'
 import { isTestMode } from './env'
 import { providerFromRef } from './payment-refs'
 import { guestTotal } from './guest-fee'
+import {
+  ATTEMPT_OPEN,
+  attachRef,
+  claimAttempt,
+  closeActiveAttempt,
+  releaseAttempt,
+  waitForAttempt,
+  type PaymentAttempt,
+} from './payment-attempt'
 import { getStripeRefStatus, stripeAccountForPartner } from './payment-providers/stripe-account'
 import { stripeAdapter } from './payment-providers/stripe-adapter'
 import { getVivaCheckoutRefStatus } from './payment-providers/viva-adapter'
@@ -79,7 +88,24 @@ export type CreatePaymentResult =
         | 'provider_422'
         | 'provider_error'
         | 'no_checkout'
+        /** Another request holds the claim and did not answer in time (track 036 M1) — answer 409. */
+        | 'in_progress'
     }
+
+/**
+ * What a LOSER of the claim returns: the winner's checkout (same URL + payment id), so a double
+ * click lands on one Mollie payment. Waits while the winner is still `creating`.
+ */
+async function answerBusyMollie(busy: PaymentAttempt): Promise<CreatePaymentResult> {
+  const settled = busy.status === ATTEMPT_OPEN ? busy : await waitForAttempt(busy.id)
+  if (settled?.status === ATTEMPT_OPEN && settled.ref && settled.checkoutUrl) {
+    return { status: 'ok', checkoutUrl: settled.checkoutUrl, paymentId: settled.ref }
+  }
+  if (settled && settled.status !== 'creating') {
+    return { status: 'error', error: 'Failed to create payment', reason: 'provider_error' }
+  }
+  return { status: 'error', error: 'Payment already in progress', reason: 'in_progress' }
+}
 
 /**
  * Create a Mollie payment for an existing reservation whose `paymentAmount` is
@@ -216,7 +242,28 @@ export async function createReservationMolliePayment(
       body: JSON.stringify(body),
     })
 
-  let payRes = await attemptCreate(paymentBody)
+  // ATOMIC CLAIM before the provider is called (track 036 M1): exactly one concurrent create
+  // mints a Mollie payment; the loser is handed the winner's checkout.
+  const claim = await claimAttempt({
+    provider: 'mollie',
+    kind: 'reservation',
+    entityId: reservationId,
+    siteId: reservation.siteId,
+    partnerAccountId: partnerAccount.userId,
+    amount: guestAmount,
+    guestServiceFee: applicationFeeAmount,
+    collect: opts.metadataExtra?.collect === true,
+  })
+  if (claim.status === 'busy') return answerBusyMollie(claim.attempt)
+  const attemptId = claim.attempt.id
+
+  let payRes: Response
+  try {
+    payRes = await attemptCreate(paymentBody)
+  } catch (err) {
+    await releaseAttempt(attemptId)
+    throw err
+  }
 
   // Own-account fallback: platform-operated venues (partner OAuth = our own
   // Mollie org) cannot carry an applicationFee — retry once without it.
@@ -234,6 +281,7 @@ export async function createReservationMolliePayment(
   if (!payRes.ok) {
     const detail = await payRes.text().catch(() => '')
     console.error('[reservation-payment] Mollie create failed', payRes.status, detail)
+    await releaseAttempt(attemptId)
     // Canonical terminal status so the cleanup cron GCs it and the grid renders
     // it as a removable failed seat rather than an orphan blocking the bed.
     await prisma.reservation.update({
@@ -254,9 +302,15 @@ export async function createReservationMolliePayment(
   const checkoutUrl: string | undefined = payment?._links?.checkout?.href
   if (!checkoutUrl) {
     console.error('[reservation-payment] no checkout URL for payment', payment?.id)
+    // A payment WAS minted: keep its ref on the (closed) attempt so it stays findable.
+    if (payment?.id) await attachRef(attemptId, payment.id).catch(() => undefined)
+    await releaseAttempt(attemptId)
     return { status: 'error', error: 'Failed to get checkout URL', reason: 'no_checkout' }
   }
 
+  // Ref on the ATTEMPT first, then on the reservation: a crash between the two still leaves the
+  // Mollie payment findable by ref (G5).
+  await attachRef(attemptId, payment.id, { checkoutUrl })
   await prisma.reservation.update({
     where: { id: reservationId },
     data: { paymentRef: payment.id, status: RESERVATION_PROCESSING, guestServiceFee: applicationFeeAmount },
@@ -291,6 +345,7 @@ export async function markReservationCheckoutFailed(reservationId: string): Prom
     where: { id: reservationId },
     data: { status: RESERVATION_PAYMENT_FAILED },
   })
+  await closeActiveAttempt('reservation', reservationId)
 }
 
 export type PaymentStatusResult =

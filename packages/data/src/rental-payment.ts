@@ -37,6 +37,16 @@ import { getValidMollieToken } from './mollie-tokens'
 import { isTestMode } from './env'
 import { providerFromRef } from './payment-refs'
 import { guestTotal } from './guest-fee'
+import {
+  ATTEMPT_OPEN,
+  attachRef,
+  claimAttempt,
+  closeActiveAttempt,
+  releaseAttempt,
+  rentalGroupAnchor,
+  waitForAttempt,
+  type PaymentAttempt,
+} from './payment-attempt'
 import { getStripeRefStatus } from './payment-providers/stripe-account'
 import { getVivaCheckoutRefStatus } from './payment-providers/viva-adapter'
 import {
@@ -79,7 +89,21 @@ export type CreatePaymentResult =
         | 'provider_422'
         | 'provider_error'
         | 'no_checkout'
+        /** Another request holds the claim and did not answer in time (track 036 M1) — answer 409. */
+        | 'in_progress'
     }
+
+/** What a LOSER of the claim returns: the winner's checkout (same URL + payment id). */
+async function answerBusyMollie(busy: PaymentAttempt): Promise<CreatePaymentResult> {
+  const settled = busy.status === ATTEMPT_OPEN ? busy : await waitForAttempt(busy.id)
+  if (settled?.status === ATTEMPT_OPEN && settled.ref && settled.checkoutUrl) {
+    return { status: 'ok', checkoutUrl: settled.checkoutUrl, paymentId: settled.ref }
+  }
+  if (settled && settled.status !== 'creating') {
+    return { status: 'error', error: 'Failed to create payment', reason: 'provider_error' }
+  }
+  return { status: 'error', error: 'Payment already in progress', reason: 'in_progress' }
+}
 
 /**
  * Create a single Mollie payment for one or more rental bookings. The caller
@@ -218,8 +242,26 @@ export async function createRentalBookingMolliePayment(
     profileId = active.id
   }
 
+  // ATOMIC CLAIM before the provider is called (track 036 M1): one Mollie payment per group.
+  const groupIds = [...bookingIds].sort()
+  const claim = await claimAttempt({
+    provider: 'mollie',
+    kind: 'rental-booking',
+    entityId: rentalGroupAnchor(groupIds),
+    entityIds: groupIds,
+    siteId,
+    partnerAccountId: partnerAccount.userId,
+    amount: guestAmount,
+    guestServiceFee: applicationFeeAmount,
+    collect: opts.metadataExtra?.collect === true,
+  })
+  if (claim.status === 'busy') return answerBusyMollie(claim.attempt)
+  const attemptId = claim.attempt.id
+
   // Create one payment on the partner's account covering the full group amount.
-  const payRes = await fetch(`${MOLLIE_API_BASE}/payments`, {
+  let payRes: Response
+  try {
+    payRes = await fetch(`${MOLLIE_API_BASE}/payments`, {
     method: 'POST',
     headers: { Authorization: `Bearer ${token}`, 'Content-Type': 'application/json' },
     body: JSON.stringify({
@@ -247,10 +289,15 @@ export async function createRentalBookingMolliePayment(
       ...(testmode ? { testmode: true } : {}),
     }),
   })
+  } catch (err) {
+    await releaseAttempt(attemptId)
+    throw err
+  }
 
   if (!payRes.ok) {
     const detail = await payRes.text().catch(() => '')
     console.error('[rental-payment] Mollie create failed', payRes.status, detail)
+    await releaseAttempt(attemptId)
     // Mark ALL bookings in the group as failed — canonical terminal state so the
     // cleanup cron can GC them and the manage page renders them as removable.
     await prisma.rentalBooking.updateMany({
@@ -271,8 +318,15 @@ export async function createRentalBookingMolliePayment(
   const checkoutUrl: string | undefined = payment?._links?.checkout?.href
   if (!checkoutUrl) {
     console.error('[rental-payment] no checkout URL for payment', payment?.id)
+    // A payment WAS minted: keep its ref on the (closed) attempt so it stays findable.
+    if (payment?.id) await attachRef(attemptId, payment.id).catch(() => undefined)
+    await releaseAttempt(attemptId)
     return { status: 'error', error: 'Failed to get checkout URL', reason: 'no_checkout' }
   }
+
+  // Ref on the ATTEMPT first, then on the bookings: a crash between the two still leaves the
+  // Mollie payment findable by ref (G5).
+  await attachRef(attemptId, payment.id, { checkoutUrl })
 
   // Write the SAME paymentRef to all bookings in the group — one Mollie payment
   // covers the group; processConfirmedRentalBooking(paymentRef) finalizes all.
@@ -326,6 +380,7 @@ export async function markRentalCheckoutFailed(bookingIds: string[]): Promise<vo
     where: { id: { in: bookingIds } },
     data: { status: RENTAL_PAYMENT_FAILED },
   })
+  if (bookingIds.length > 0) await closeActiveAttempt('rental-booking', rentalGroupAnchor(bookingIds))
 }
 
 export type PaymentStatusResult =

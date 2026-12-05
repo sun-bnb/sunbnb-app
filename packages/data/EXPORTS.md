@@ -115,6 +115,42 @@ fee; `guestServiceFee IS NULL` = a legacy payable (old branch kept everywhere).
   English `description`. Confirmation emails (`reservation-emails.ts`, `rental-emails.ts`) show
   amount / "Sunbnb service fee" / "Total paid" for guest-fee payables. Data emails are English-only.
 
+## PaymentAttempt ledger + atomic claim (`payment-attempt.ts`, track 036 M1/M3)
+
+`@repo/data/payment-attempt` — SERVER-ONLY. Table `payment_attempt` (model `PaymentAttempt`,
+migration `20261205170000_payment_attempt`): one row per provider payment we START. **No FK to the
+payables** (a cleaned-up reservation's attempt must survive). The `paymentRef` PREFIX stays the
+provider discriminator and the payable's `paymentRef` stays the pointer to its CURRENT attempt; the
+attempt remembers superseded/failed ones so a late event for an old ref can be matched.
+
+- **The claim:** `activeKey = ${kind}:${entityId}` (nullable `@unique`, NULL once closed) — set while
+  `creating`/`open`. `claimAttempt(input, tx?)` → `{status:'claimed'|'busy', attempt}`; INSERT … ON
+  CONFLICT DO NOTHING (no P2002, so it is safe inside a transaction). Rental groups anchor on the
+  lowest booking id (`rentalGroupAnchor`) and also conflict on any overlapping `entityIds`.
+- **Self-healing (a dead attempt never blocks a retry):** `creating` with no ref older than
+  `STALE_CLAIM_MS` (2 min) → closed `failed`; `open` whose payable is gone / points at another ref /
+  is not in its in-flight status / has a null ref past `RECORD_GRACE_MS` (15 s) → closed `superseded`
+  (`deadReason`, pure). Decide "live" from the payable, never from the attempt alone.
+- **Lifecycle:** `attachRef(id, ref, {checkoutUrl?})` (→ `open`; ref goes on the ATTEMPT before the
+  payable) · `releaseAttempt(id, status='failed')` · `closeAttemptByRef(ref, status)` (idempotent,
+  never downgrades `paid`/`orphan_refunded`, a closed attempt keeps its reason; only a final status
+  overwrites it) · `markAttemptPaid(ref)` · `closeActiveAttempt(kind, entityId, status)`.
+- **Lookups:** `findAttemptByRef`, `findActiveAttempt`, `isCurrentRef(kind, entityId, ref, tx?,
+  entityIds?)`, `isAttemptLive`, `waitForAttempt` (a losing claimer waits `BUSY_WAIT_MS` for the
+  winner's answer and returns the SAME checkout).
+- **Callers:** `createOnlineCheckout` (repeat create returns the existing live checkout; busy →
+  winner's checkout or `reason: 'in_progress'`), `createReservationMolliePayment`,
+  `createRentalBookingMolliePayment` (busy → winner's `{status:'ok', checkoutUrl, paymentId}` or
+  `reason: 'in_progress'`), the machine collect executors (Viva terminal write-ahead: ref +
+  `processing` + fee + attempt BEFORE `createSale`; Tap to Pay: the attempt id is the Stripe
+  idempotency key). `processConfirmed*` mark the attempt `paid` (best-effort, before the idempotency
+  guard). `applyTransition(id, 'pay.fail', { ref })` rejects `'stale ref'` when `ref` ≠ the current
+  `paymentRef`. `claimTabForPayment` releases a dead `pending_payment`/null-ref claim; `releaseTabClaim`,
+  `markReservationCheckoutFailed`, `markRentalCheckoutFailed` close the attempt.
+- **No attempt = old behaviour** (pre-ledger payables, demo `pi_demo_*` — demo never creates one).
+  Statuses are `ATTEMPT_*` in `reservation-status.ts`. The refund columns (`refundedAt`,
+  `feeSettledAt`, `refundError`) exist for M4/M8; nothing writes them yet.
+
 ## Reservation state machine (track 018)
 
 Narrative + invariants: `.claude/wiki/subsystems/reservation-state-machine.md`. Contract:

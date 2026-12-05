@@ -1,6 +1,15 @@
 import { vi } from 'vitest'
 
 const prisma = {
+  // Payment-attempt ledger (track 036). No FK to the payables.
+  paymentAttempt: {
+    findUnique: vi.fn(),
+    findFirst: vi.fn(),
+    findMany: vi.fn(),
+    createMany: vi.fn(),
+    update: vi.fn(),
+    updateMany: vi.fn(),
+  },
   reservation: {
     findUnique: vi.fn(),
     findFirst: vi.fn(),

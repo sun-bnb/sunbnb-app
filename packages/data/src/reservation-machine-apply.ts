@@ -60,6 +60,10 @@ import {
   cancelReservationMolliePayment,
 } from './reservation-payment'
 import {
+  ATTEMPT_ABANDONED, ATTEMPT_FAILED,
+  attachRef, claimAttempt, closeAttemptByRef, releaseAttempt,
+} from './payment-attempt'
+import {
   BLOCKING_STATUSES, OP_DEPARTED, OP_NO_SHOW,
   RESERVATION_PAID_IN_CASH, RESERVATION_PROCESSING,
 } from './reservation-status'
@@ -122,6 +126,13 @@ export interface ApplyOpts {
   employeeId?: string | null
   /** Injectable clock for tests. */
   now?: Date
+  /**
+   * The provider ref the event is ABOUT (`pay.fail` from a webhook / poll names the payment that
+   * failed). When given and it differs from the reservation's CURRENT `paymentRef`, the event is
+   * stale (a superseded attempt): rejected with reason 'stale ref', nothing is written (track 036
+   * G3). Omitted = today's behaviour.
+   */
+  ref?: string
   /**
    * Collect-flow context (collect.start / collect.abandon). The redirect URL
    * embeds the anonId the MACHINE mints, so the caller passes a builder, not a
@@ -615,7 +626,7 @@ async function runCollectStart(
   // Tap to Pay (Stripe Terminal): same no-anonId rule and demo carve-out as the card rail.
   if (collect.method === 'tap-to-pay' && !collect.demo) {
     await prisma.reservation.update({ where: { id: r.id }, data: { paymentAmount: amount } })
-    return runCollectStartTapToPay(r, state, row, amount)
+    return runCollectStartTapToPay(r, state, row, amount, opts)
   }
 
   // mintAnonId + persist the DB-computed amount (non-state columns — direct write).
@@ -651,6 +662,10 @@ async function runCollectStart(
     webhookUrl: collect.webhookUrl,
     metadataExtra: { collect: true },
   })
+  if (created.status === 'error' && created.reason === 'in_progress') {
+    // Another request owns the live payment for this walk-in: leave its state alone.
+    return { outcome: 'effect-failed', effect: 'mollieCreate', event: row.event, error: created.error }
+  }
   if (created.status === 'error') {
     // The helper marks payment_failed on provider errors; a walk-in must stay a
     // CASH walk-in (the guest is on the bed) — revert, never strand.
@@ -710,6 +725,36 @@ async function runCollectStartCard(
   const sessionId = randomUUID()
   const seatCount = r.items.length
   const customerTrns = site.name ? `${site.name} · ${seatCount} seat${seatCount === 1 ? '' : 's'}` : 'Sunbnb'
+  const ref = vivaRefFromSession(sessionId)
+
+  // M3 WRITE-AHEAD (track 036 G5): we mint the session id ourselves, so the ref, the `processing`
+  // status, the fee snapshot AND the attempt are all persisted BEFORE the terminal is told to
+  // take a card. Whatever fails after `createSale` leaves a charged sale that is findable.
+  const claim = await claimAttempt({
+    provider: 'viva-terminal',
+    kind: 'reservation',
+    entityId: r.id,
+    siteId: r.siteId,
+    partnerAccountId: partnerAccount.userId,
+    amount: guestAmount,
+    guestServiceFee: fee,
+    collect: true,
+    now: opts.now,
+  })
+  if (claim.status === 'busy') {
+    return { outcome: 'effect-failed', effect: 'vivaSale', event: row.event, error: 'A payment is already in progress for this reservation' }
+  }
+  const attemptId = claim.attempt.id
+  try {
+    await attachRef(attemptId, ref)
+    await prisma.reservation.update({
+      where: { id: r.id },
+      data: { paymentRef: ref, status: RESERVATION_PROCESSING, guestServiceFee: fee },
+    })
+  } catch (e) {
+    await releaseAttempt(attemptId)
+    throw e
+  }
 
   try {
     await getVivaClient().createSale({
@@ -727,6 +772,7 @@ async function runCollectStartCard(
       where: { id: r.id },
       data: { status: RESERVATION_PAID_IN_CASH, paymentRef: null, guestServiceFee: null },
     })
+    await releaseAttempt(attemptId)
     const message =
       e instanceof VivaFeeGuardError
         ? `ISV fee guard rejected the sale (fee ${feeCents}c vs amount ${amountCents}c): ${e.message}`
@@ -734,10 +780,6 @@ async function runCollectStartCard(
     return { outcome: 'effect-failed', effect: 'vivaSale', event: row.event, error: message }
   }
 
-  await prisma.reservation.update({
-    where: { id: r.id },
-    data: { paymentRef: vivaRefFromSession(sessionId), status: RESERVATION_PROCESSING, guestServiceFee: fee },
-  })
   return {
     outcome: 'applied', transition: row, state,
     data: { amount, guestServiceFee: fee, guestTotal: guestAmount, card: true, sessionId },
@@ -755,12 +797,15 @@ async function runCollectStartTapToPay(
   state: CompoundState,
   row: TransitionSpec,
   amount: number,
+  opts: ApplyOpts,
 ): Promise<ApplyResult> {
+  let attemptId: string | null = null
   const fail = async (error: string): Promise<ApplyResult> => {
     await prisma.reservation.update({
       where: { id: r.id },
       data: { status: RESERVATION_PAID_IN_CASH, paymentRef: null, guestServiceFee: null },
     })
+    if (attemptId) await releaseAttempt(attemptId)
     return { outcome: 'effect-failed', effect: 'stripeTerminalIntent', event: row.event, error }
   }
 
@@ -795,6 +840,25 @@ async function runCollectStartTapToPay(
       stripeAccount,
     )
 
+    // The PaymentIntent id is minted by Stripe, so the ref cannot be written ahead; the claim is
+    // taken first and its id is the Stripe idempotency key — a replayed create returns the SAME
+    // intent instead of a second one (track 036 M3).
+    const claim = await claimAttempt({
+      provider: 'stripe-terminal',
+      kind: 'reservation',
+      entityId: r.id,
+      siteId: r.siteId,
+      partnerAccountId: partnerAccount.userId,
+      amount: guestAmount,
+      guestServiceFee: fee,
+      collect: true,
+      now: opts.now,
+    })
+    if (claim.status === 'busy') {
+      return { outcome: 'effect-failed', effect: 'stripeTerminalIntent', event: row.event, error: 'A payment is already in progress for this reservation' }
+    }
+    attemptId = claim.attempt.id
+
     const seatCount = r.items.length
     const { paymentIntentId, clientSecret } = await createTerminalPaymentIntent({
       amount: guestAmount,
@@ -802,8 +866,11 @@ async function runCollectStartTapToPay(
       stripeAccount,
       description: site.name ? `${site.name} · ${seatCount} seat${seatCount === 1 ? '' : 's'}` : 'Sunbnb',
       meta: { type: 'reservation', entityId: r.id, siteId: r.siteId, collect: true },
+      idempotencyKey: attemptId,
     })
 
+    // Attempt first, then the reservation (a crash between still leaves the PI findable by ref).
+    await attachRef(attemptId, stripeTerminalRef(paymentIntentId))
     await prisma.reservation.update({
       where: { id: r.id },
       data: { paymentRef: stripeTerminalRef(paymentIntentId), status: RESERVATION_PROCESSING, guestServiceFee: fee },
@@ -873,6 +940,7 @@ async function runCollectAbandon(
     where: { id: r.id },
     data: { status: RESERVATION_PAID_IN_CASH, paymentRef: null, guestServiceFee: null },
   })
+  if (r.paymentRef) await closeAttemptByRef(r.paymentRef, ATTEMPT_ABANDONED)
   return { outcome: 'applied', transition: row, state, data: { paymentStatus: 'cash' } }
 }
 
@@ -917,11 +985,12 @@ async function runCollectAbandonCard(
     cashRegisterId = terminal?.cashRegisterId
   }
 
-  const revertToCash = async (): Promise<ApplyResult> => {
+  const revertToCash = async (closeAs: typeof ATTEMPT_ABANDONED | typeof ATTEMPT_FAILED = ATTEMPT_ABANDONED): Promise<ApplyResult> => {
     await prisma.reservation.update({
       where: { id: r.id },
       data: { status: RESERVATION_PAID_IN_CASH, paymentRef: null, guestServiceFee: null },
     })
+    await closeAttemptByRef(r.paymentRef!, closeAs)
     return { outcome: 'applied', transition: row, state, data: { paymentStatus: 'cash' } }
   }
 
@@ -943,7 +1012,7 @@ async function runCollectAbandonCard(
     // processing rather than guess; the next poll/webhook will finalize it.
     return { outcome: 'applied', transition: row, state, data: { paymentStatus: 'processing' } }
   }
-  if (session.state === 'declined' || session.state === 'aborted') return revertToCash()
+  if (session.state === 'declined' || session.state === 'aborted') return revertToCash(ATTEMPT_FAILED)
 
   // still pending (or unknown) after the poll window — stay processing, the
   // caller keeps polling. This is the divergence documented above.
@@ -964,11 +1033,12 @@ async function runCollectAbandonTapToPay(
 ): Promise<ApplyResult> {
   const stillProcessing = (): ApplyResult =>
     ({ outcome: 'applied', transition: row, state, data: { paymentStatus: 'processing' } })
-  const revertToCash = async (): Promise<ApplyResult> => {
+  const revertToCash = async (closeAs: typeof ATTEMPT_ABANDONED | typeof ATTEMPT_FAILED = ATTEMPT_ABANDONED): Promise<ApplyResult> => {
     await prisma.reservation.update({
       where: { id: r.id },
       data: { status: RESERVATION_PAID_IN_CASH, paymentRef: null, guestServiceFee: null },
     })
+    await closeAttemptByRef(r.paymentRef!, closeAs)
     return { outcome: 'applied', transition: row, state, data: { paymentStatus: 'cash' } }
   }
 
@@ -995,7 +1065,7 @@ async function runCollectAbandonTapToPay(
     const fin = await reverifyAndFinalizeReservation(r.id)
     return fin.settled === 'complete' ? asConfirm() : stillProcessing()
   }
-  if (pi?.state === 'failed') return revertToCash()
+  if (pi?.state === 'failed') return revertToCash(ATTEMPT_FAILED)
   return stillProcessing()
 }
 
@@ -1019,6 +1089,13 @@ export async function applyTransition(
     // stayOver only matters for release derivation, not transition matching
     stayOver: undefined,
   })
+
+  // G3 stale-ref guard: a failure event about a SUPERSEDED attempt (a late webhook / poll for an
+  // old ref) must not wipe the live payment. Nothing is written except closing the old attempt.
+  if (event === 'pay.fail' && opts.ref !== undefined && opts.ref !== r.paymentRef) {
+    await closeAttemptByRef(opts.ref, ATTEMPT_FAILED)
+    return { outcome: 'rejected', state, event, reason: 'stale ref' }
+  }
 
   const conditions = computeConditions(r, opts, now)
   const row = resolveTransition(state, event, conditions)
@@ -1158,6 +1235,8 @@ export async function applyTransition(
   if (row.effects.includes('receiptIssue')) {
     await issueReceipt(r.id)
   }
+  // The payment this failure was about is over: close its attempt (frees the claim for a retry).
+  if (event === 'pay.fail' && r.paymentRef) await closeAttemptByRef(r.paymentRef, ATTEMPT_FAILED)
 
   return { outcome: 'applied', transition: row, state }
 }

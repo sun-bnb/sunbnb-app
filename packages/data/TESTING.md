@@ -79,6 +79,12 @@ indexes, so an index change is unobservable on a near-empty DB.
     claimed twice in a row. Both defects were injected back into the source to confirm the tests catch
     them — 2 failures each, no collateral)
 - **Integration tests** (`src/*.integration.test.ts`):
+  - `payment-attempt.integration.test.ts` (51 — track 036 M1/M3: the atomic claim (5 concurrent → 1
+    wins), stale-claim take-over, dead-attempt supersede per payable kind, `closeAttemptByRef`
+    never downgrades `paid`, concurrent `createOnlineCheckout` / Mollie reservation / rental group →
+    ONE provider payment and the same checkout for both, confirmed → `paid`, stale-ref `pay.fail`
+    rejected, Viva terminal write-ahead read from inside `createSale`). `payment-crash.integration.test.ts`
+    holds the injected-fault F7/F8 cases (F19 still `it.todo`)
   - `payment.integration.test.ts` (18 tests — processConfirmedReservation/Order, invoice creation,
     idempotency, hash chain, VAT, fees)
   - `tab-payment.integration.test.ts` (29 tests — openTableId guard, calculateTabTotal, group

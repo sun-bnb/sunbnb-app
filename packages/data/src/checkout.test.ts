@@ -22,6 +22,22 @@ const m = vi.hoisted(() => ({
 }))
 
 vi.mock('./plan-gate', () => ({ checkCheckoutAllowed: m.planGate }))
+// The PaymentAttempt ledger has its own integration tests (payment-attempt.integration.test.ts);
+// here it is a pass-through: every claim wins, nothing is already in flight.
+vi.mock('./payment-attempt', async () => {
+  const actual = await vi.importActual<typeof import('./payment-attempt')>('./payment-attempt')
+  return {
+    ...actual,
+    claimAttempt: vi.fn(async () => ({ status: 'claimed', attempt: { id: 'att-1' } })),
+    findActiveAttempt: vi.fn(async () => null),
+    attachRef: vi.fn(async () => ({ id: 'att-1' })),
+    releaseAttempt: vi.fn(async () => undefined),
+    closeActiveAttempt: vi.fn(async () => undefined),
+    closeAttemptByRef: vi.fn(async () => true),
+    isAttemptLive: vi.fn(async () => false),
+    waitForAttempt: vi.fn(async () => null),
+  }
+})
 vi.mock('../index', () => ({
   default: {
     reservation: { findUnique: m.reservationFind },
@@ -391,6 +407,7 @@ describe('createOnlineCheckout', () => {
     m.tabFind.mockResolvedValue({ id: 't1', siteId: null, restaurantId: 'r', status: 'pending_payment', paymentRef: null, createdAt: CREATED })
     m.calculateTabTotal.mockResolvedValue({ payableTotal: 10 })
     m.createCheckout.mockRejectedValue(new Error('x'))
+    m.tabUpdateMany.mockResolvedValue({ count: 1 })
     vi.spyOn(console, 'error').mockImplementation(() => {})
     await createOnlineCheckout({ ...base, kind: 'tab', tabId: 't1' })
     expect(m.tabUpdateMany).toHaveBeenCalledWith({
@@ -416,10 +433,11 @@ describe('tab claim', () => {
     ['weird', 'invalid'],
   ])('count 0 and current status %s -> %s', async (status, expected) => {
     m.tabUpdateMany.mockResolvedValue({ count: 0 })
-    m.tabFind.mockResolvedValue(status ? { id: 't1', status } : null)
+    m.tabFind.mockResolvedValue(status ? { id: 't1', status, paymentRef: null, updatedAt: new Date() } : null)
     expect(await claimTabForPayment('t1')).toBe(expected)
   })
   it('release only reverts a pending_payment tab', async () => {
+    m.tabUpdateMany.mockResolvedValue({ count: 1 })
     await releaseTabClaim('t1')
     expect(m.tabUpdateMany).toHaveBeenCalledWith({
       where: { id: 't1', status: 'pending_payment' },
