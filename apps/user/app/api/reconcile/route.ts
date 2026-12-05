@@ -111,9 +111,28 @@ export async function GET(request: NextRequest) {
   return reconcile(request)
 }
 
+/** Entity ids are CUIDs (`c` + 24 or more lowercase alphanumerics). */
+const SITE_ID = /^c[a-z0-9]{24,}$/
+
 async function reconcile(request: NextRequest) {
   const denied = authorize(request)
   if (denied) return denied
+
+  // Optional `?siteId=` scope (track 036): sweep ONE site only. Every caller of this route holds
+  // a secret, so the scope is always behind it. Vercel Cron sends no parameter (global sweep).
+  // Site-keyed kinds (reservations, orders, rentals) filter on their own `siteId`; a dine-in tab
+  // on its dual-written `siteId` or its restaurant's site link; a table deposit on its
+  // restaurant's site link. A STANDALONE restaurant (no site link) is therefore never reached by
+  // a scoped sweep — only by the global one.
+  const scopeParam = request.nextUrl.searchParams.get('siteId')
+  if (scopeParam !== null && !SITE_ID.test(scopeParam)) {
+    return Response.json({ error: 'Invalid siteId' }, { status: 400 })
+  }
+  const bySite = scopeParam ? { siteId: scopeParam } : {}
+  const byTabSite = scopeParam
+    ? { OR: [{ siteId: scopeParam }, { restaurant: { siteId: scopeParam } }] }
+    : {}
+  const byRestaurantSite = scopeParam ? { restaurant: { siteId: scopeParam } } : {}
 
   const cutoff = new Date(Date.now() - STALE_THRESHOLD_MINUTES * 60 * 1000)
   const results = {
@@ -128,6 +147,7 @@ async function reconcile(request: NextRequest) {
 
   const stuckReservations = await prisma.reservation.findMany({
     where: {
+      ...bySite,
       status: RESERVATION_PROCESSING,
       paymentRef: { not: null },
       updatedAt: { lt: cutoff },
@@ -160,6 +180,7 @@ async function reconcile(request: NextRequest) {
 
   const stuckOrders = await prisma.order.findMany({
     where: {
+      ...bySite,
       status: ORDER_PROCESSING,
       paymentRef: { not: null },
       updatedAt: { lt: cutoff },
@@ -195,6 +216,7 @@ async function reconcile(request: NextRequest) {
 
   const stuckRentals = await prisma.rentalBooking.findMany({
     where: {
+      ...bySite,
       status: RENTAL_PROCESSING,
       paymentRef: { not: null },
       updatedAt: { lt: cutoff },
@@ -216,6 +238,7 @@ async function reconcile(request: NextRequest) {
 
   const stuckTabs = await prisma.tableTab.findMany({
     where: {
+      ...byTabSite,
       status: TAB_PENDING_PAYMENT,
       paymentRef: { not: null },
       updatedAt: { lt: cutoff },
@@ -230,6 +253,7 @@ async function reconcile(request: NextRequest) {
 
   const stuckDeposits = await prisma.tableReservation.findMany({
     where: {
+      ...byRestaurantSite,
       depositStatus: DEPOSIT_STATUS.PENDING,
       paymentRef: { not: null },
       updatedAt: { lt: cutoff },
@@ -244,6 +268,7 @@ async function reconcile(request: NextRequest) {
 
   return Response.json({
     status: 'ok',
+    ...(scopeParam ? { siteId: scopeParam } : {}),
     checked: {
       reservations: stuckReservations.length,
       orders: stuckOrders.length,

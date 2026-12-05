@@ -288,3 +288,54 @@ describe('reconcile — rentals, tabs, deposits', () => {
     expect(mockOnState).not.toHaveBeenCalled()
   })
 })
+
+describe('reconcile — optional ?siteId= scope (track 036)', () => {
+  const SITE = 'ce2e000000000000000000001'
+  const scoped = (siteId: string) =>
+    new NextRequest(`http://localhost:3002/api/reconcile?siteId=${siteId}`, {
+      method: 'POST',
+      headers: { authorization: 'Bearer test-secret' },
+    })
+  const whereOf = (model: { findMany: unknown }) =>
+    (vi.mocked(model.findMany as (...a: any[]) => any).mock.calls[0]![0] as { where: Record<string, unknown> }).where
+
+  it('without the parameter every sweep is global (no site filter)', async () => {
+    await POST(makeRequest('test-secret'))
+    for (const model of [prisma.reservation, prisma.order, prisma.rentalBooking, prisma.tableTab, prisma.tableReservation]) {
+      const where = whereOf(model)
+      expect(where).not.toHaveProperty('siteId')
+      expect(where).not.toHaveProperty('OR')
+      expect(where).not.toHaveProperty('restaurant')
+    }
+  })
+
+  it('scopes the site-keyed kinds on siteId, tabs and deposits through the restaurant link', async () => {
+    const res = await POST(scoped(SITE))
+    expect(res.status).toBe(200)
+    expect((await res.json()).siteId).toBe(SITE)
+
+    expect(whereOf(prisma.reservation)).toMatchObject({ siteId: SITE, status: 'processing' })
+    expect(whereOf(prisma.order)).toMatchObject({ siteId: SITE, status: 'processing' })
+    expect(whereOf(prisma.rentalBooking)).toMatchObject({ siteId: SITE, status: 'processing' })
+    expect(whereOf(prisma.tableTab)).toMatchObject({
+      OR: [{ siteId: SITE }, { restaurant: { siteId: SITE } }],
+      status: 'pending_payment',
+    })
+    expect(whereOf(prisma.tableReservation)).toMatchObject({
+      restaurant: { siteId: SITE },
+      depositStatus: 'pending',
+    })
+  })
+
+  it('rejects a malformed siteId without sweeping anything', async () => {
+    const res = await POST(scoped('not-an-id'))
+    expect(res.status).toBe(400)
+    expect(prisma.reservation.findMany).not.toHaveBeenCalled()
+  })
+
+  it('the scope is never reachable without the secret', async () => {
+    const res = await POST(new NextRequest(`http://localhost:3002/api/reconcile?siteId=${SITE}`, { method: 'POST' }))
+    expect(res.status).toBe(401)
+    expect(prisma.reservation.findMany).not.toHaveBeenCalled()
+  })
+})

@@ -12,6 +12,7 @@ vi.hoisted(() => {
 import { GET } from './route'
 import { auth } from '@/app/auth'
 import prisma from '@repo/data/PrismaCient'
+import { releaseAbandonedCapEntries } from '@repo/data/commission-cap'
 
 const mockAuth = vi.mocked(auth)
 
@@ -90,5 +91,61 @@ describe('GET /api/reservations-cleanup', () => {
     // Third condition: paid-in-cash AND held (expired holds cleaned up alongside stale walk-ins)
     expect(orConditions[2].status.in).toContain('paid-in-cash')
     expect(orConditions[2].status.in).toContain('held')
+  })
+
+  describe('optional ?siteId= scope (track 036)', () => {
+    const SITE = 'ce2e000000000000000000001'
+    const whereOf = () => vi.mocked(prisma.reservation.deleteMany).mock.calls[0]![0]!.where as Record<string, unknown>
+
+    it('scopes the sweep to one site for a cron-secret request and skips the cap release', async () => {
+      vi.mocked(prisma.reservation.deleteMany).mockResolvedValue({ count: 1 } as any)
+      const response = await GET(
+        new Request(`http://localhost/api/reservations-cleanup?siteId=${SITE}`, {
+          headers: { authorization: 'Bearer test-cron-secret' },
+        }),
+      )
+      expect(response.status).toBe(200)
+      expect(await response.json()).toEqual({ deleted: 1, capReleased: 0, siteId: SITE })
+      expect(whereOf().siteId).toBe(SITE)
+      // The deletable rule is unchanged inside the scope.
+      expect(whereOf().OR).toHaveLength(3)
+      expect(releaseAbandonedCapEntries).not.toHaveBeenCalled()
+    })
+
+    it('the unscoped cron sweep stays global and still releases cap entries', async () => {
+      vi.mocked(prisma.reservation.deleteMany).mockResolvedValue({ count: 0 } as any)
+      await GET(
+        new Request('http://localhost/api/reservations-cleanup', {
+          headers: { authorization: 'Bearer test-cron-secret' },
+        }),
+      )
+      expect(whereOf()).not.toHaveProperty('siteId')
+      expect(releaseAbandonedCapEntries).toHaveBeenCalledTimes(1)
+    })
+
+    it('IGNORES the parameter on the session path (never a session-controlled scope)', async () => {
+      mockAuth.mockResolvedValue({ user: { id: 'user-1' } } as any)
+      vi.mocked(prisma.reservation.deleteMany).mockResolvedValue({ count: 0 } as any)
+      const response = await GET(new Request(`http://localhost/api/reservations-cleanup?siteId=${SITE}`))
+      expect(response.status).toBe(200)
+      expect(await response.json()).toEqual({ deleted: 0, capReleased: 0 })
+      expect(whereOf()).not.toHaveProperty('siteId')
+    })
+
+    it('rejects a malformed siteId without deleting anything', async () => {
+      const response = await GET(
+        new Request('http://localhost/api/reservations-cleanup?siteId=nope', {
+          headers: { authorization: 'Bearer test-cron-secret' },
+        }),
+      )
+      expect(response.status).toBe(400)
+      expect(prisma.reservation.deleteMany).not.toHaveBeenCalled()
+    })
+
+    it('an unauthenticated request with the parameter is still 401', async () => {
+      const response = await GET(new Request(`http://localhost/api/reservations-cleanup?siteId=${SITE}`))
+      expect(response.status).toBe(401)
+      expect(prisma.reservation.deleteMany).not.toHaveBeenCalled()
+    })
   })
 })

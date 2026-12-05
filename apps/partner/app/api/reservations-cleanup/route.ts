@@ -16,6 +16,9 @@ import { releaseAbandonedCapEntries } from '@repo/data/commission-cap'
 
 const CRON_SECRET = process.env.CRON_SECRET
 
+/** Entity ids are CUIDs (`c` + 24 or more lowercase alphanumerics). */
+const SITE_ID = /^c[a-z0-9]{24,}$/
+
 export async function GET(request: Request) {
 
   if (!CRON_SECRET) {
@@ -33,6 +36,19 @@ export async function GET(request: Request) {
     }
   }
 
+  // Optional `?siteId=` scope (track 036): sweep ONE site only. Honoured only for a request
+  // carrying the cron secret — never on the session path, where the parameter is ignored. It is
+  // a harness seam: the e2e suite runs on a developer's database, where the unscoped sweep would
+  // also delete the developer's own stale rows. Vercel Cron sends no parameter (global sweep).
+  const scopeParam = new URL(request.url).searchParams.get('siteId')
+  let siteScope: string | null = null
+  if (hasCronAuth && scopeParam !== null) {
+    if (!SITE_ID.test(scopeParam)) {
+      return Response.json({ error: 'Invalid siteId' }, { status: 400 })
+    }
+    siteScope = scopeParam
+  }
+
   const cutoffPending = new Date(Date.now() - 15 * 60 * 1000)
   const cutoffPaymentFailed = new Date(Date.now() - 24 * 60 * 60 * 1000)
   const cutoffPaidInCash = dayjs().startOf('day').toDate()
@@ -40,6 +56,7 @@ export async function GET(request: Request) {
 
   const result = await prisma.reservation.deleteMany({
     where: {
+      ...(siteScope ? { siteId: siteScope } : {}),
       // I4 deletable rule (track 018): a row that ever produced money evidence
       // — ANY TillEntry (voided included: refund audit) or invoice — is NEVER
       // hard-deleted. Settled walk-ins and receipted rows survive the sweep as
@@ -77,13 +94,17 @@ export async function GET(request: Request) {
 
   // CR-002: give monthly-cap headroom back for charges that never completed (rows just deleted,
   // payment_failed, canceled). Never blocks the sweep above.
+  // A site-scoped sweep skips it: the cap release is account-wide (not site-keyed) and the next
+  // unscoped run picks the entries up.
   let capReleased = 0
-  try {
-    capReleased = await releaseAbandonedCapEntries()
-  } catch (err) {
-    console.error('[reservations-cleanup] commission-cap release failed:', err)
+  if (!siteScope) {
+    try {
+      capReleased = await releaseAbandonedCapEntries()
+    } catch (err) {
+      console.error('[reservations-cleanup] commission-cap release failed:', err)
+    }
   }
 
-  return Response.json({ deleted: result.count, capReleased })
+  return Response.json({ deleted: result.count, capReleased, ...(siteScope ? { siteId: siteScope } : {}) })
 
 }
