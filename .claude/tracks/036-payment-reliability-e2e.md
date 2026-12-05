@@ -1,0 +1,280 @@
+---
+id: 036-payment-reliability-e2e
+title: Order and payment reliability — provider × order-type e2e suite, then gap fixes
+status: active
+created: 2026-12-05
+updated: 2026-12-05
+worktree: null
+---
+
+## Goal
+
+A browser e2e suite that covers every booking and payment scenario, grouped by payment provider ×
+order type, including failure modes and recoveries; then fix the reliability gaps it exposes. The
+bar is "kuin junan vessa": **eventual completion** (every paid payment ends in a completed,
+invoiced payable or a refund), **consistency** (status, payment ref, invoices and availability
+never disagree) and **idempotency** (replays and races give exactly one outcome).
+
+Founder decisions (2026-12-05, settled):
+
+- Mollie and Stripe run through their **real test modes**; Viva uses the in-repo stub. No fake servers.
+- **Test first, then fix:** each failure test is committed red against today's code, then fixed.
+- The suite runs on the **dev database** with self-cleaning seeds, and stays manual/on-demand.
+- Add a **`PaymentAttempt` table** (amends "no payment ledger", track 028; the `paymentRef` prefix
+  stays the provider discriminator).
+- Money for something no longer bookable is **refunded automatically**, with an email to the guest.
+- The hold stays **15 min**; cleanup closes the provider checkout before deleting.
+- Staff rejecting or discarding a paid F&B order triggers an **automatic full refund**.
+- There are no partial refunds anywhere.
+
+## Resume here
+
+- **Next action:** P0 — build the harness in `e2e/` (config with `E2E_MODE`, env overlays,
+  global setup with mode probe and sweep, `support/{prisma,ids,seed,sweep,auth,cron,outbox,invariants}.ts`,
+  the `EMAIL_OUTBOX_FILE` seam in `packages/data/src/email.ts`, the `X-E2E-Mode` header), then the
+  `demo`, `free` and `cash` happy-path specs. Done when they pass twice in a row and no `ce2e%`
+  rows remain.
+- **Context needed:** this file (Design below); `e2e/README.md`, `e2e/fixtures.ts`,
+  `e2e/tests/layer-0/consumer-one-day-booking.spec.ts` (the one real booking spec, the seeding
+  pattern to replace); `.claude/skills/verifier-sunbnb/SKILL.md`; `packages/data/src/test/fixtures.ts`
+  (row shapes to copy; it cannot be imported, it binds to `sunbnb_test`).
+- **Blocked by:** nothing for P0–P1a and P2. P1b/P1c need the founder prerequisites below.
+- **Founder prerequisites (once, from P1b):** a dedicated partner user OAuth-connected to the Mollie
+  test organisation (card enabled, refunds scope; redo after `sync-local-db.sh`, which nulls
+  tokens); a dedicated Stripe test connected account with charges enabled; then
+  `E2E_MOLLIE_PARTNER_USER_ID`, `E2E_STRIPE_CONNECT_ACCOUNT_ID`, `E2E_PARTNER_PASSWORD` in the
+  gitignored `e2e/.env.e2e.local`.
+- **Rule for every delegated task:** never run `git stash` / `checkout` / `reset`; never print
+  values from `.env*` files (an exploration agent leaked the test-mode Stripe and Mollie keys into
+  its own session log on 2026-12-05 — the founder may rotate them).
+
+## Roadmap
+
+Each phase is one focused session; a failure test is committed red before its fix.
+
+- ⬜ **P0** Harness, seeds, sweep, invariants, outbox seam, mode probe; `demo` + `free` + `cash`
+  happy paths. Done: green twice; no `ce2e%` rows left; a wrong-mode server aborts the run.
+- ⬜ **P1a** Live mode on the Viva stub: all order types, consumer refund, webhook driver.
+- ⬜ **P1b** Mollie drivers and specs (green 3× in a row).
+- ⬜ **P1c** Stripe drivers and specs (green 3× in a row).
+- ⬜ **P2** `card-present`: Viva terminal stub (magic amounts, `globalThis` store), Tap to Pay
+  server leg (success works or is documented n/a).
+- ⬜ **P3** Red F1–F8, F16 → `PaymentAttempt` migration; M1, M2, M3, M5 (wedge part), M6.
+- ⬜ **P4** Red F9–F15, F19–F23 → M4, M5, M7, M8; `assertNoOrphans` on globally.
+- ⬜ **P5** F17, F24, G11, G13; M9; docs (wiki `subsystems/payments.md`, `rules/payments.md`,
+  `packages/data/CLAUDE.md` ledger line, `e2e/README.md`, `e2e/LAYERS.md`, verifier skill).
+
+## Design
+
+### Part A — harness (`e2e/`)
+
+**Two modes, run sequentially, never in one server process** (`NEXT_PUBLIC_DEMO_MODE` is
+compile-time and short-circuits every provider):
+
+| Mode | Projects (`e2e/tests/<project>/`) | Workers |
+|---|---|---|
+| `demo` | `smoke`, `demo`, `free`, `cash` | 2 |
+| `live` | `viva`, `card-present` (2) · `mollie`, `stripe`, `failures` (1) | as shown |
+
+Spec files per project where the cell exists: `sunbed-web`, `sunbed-qr`, `fnb-order`,
+`dine-in-tab`, `rental`, `table-deposit`, `refund`. The layer-N folders are folded into this
+grouping; criticality becomes a `@critical` tag. The one real spec moves to `tests/free/sunbed-web.spec.ts`.
+
+Files to create / change:
+- `e2e/playwright.config.ts` — `E2E_MODE` selects projects; `webServer` array boots user **and**
+  partner with `source .env.local; source ../../e2e/env/$E2E_MODE.env; node server.js`.
+  `reuseExistingServer` only with `E2E_REUSE=1`. Ports stay fixed (stop dev servers for a run).
+- `e2e/env/demo.env`, `e2e/env/live.env` (committed, no real secrets): demo flag, `VIVA_MODE=stub`,
+  `VIVA_STUB_AUTO_PAY=false`, dummy `CRON_SECRET` / `RECONCILIATION_SECRET` /
+  `STRIPE_CONNECT_WEBHOOK_SECRET` (tests sign with the same value), `EMAIL_OUTBOX_FILE`.
+  `e2e/.env.e2e.local` (gitignored): `E2E_MOLLIE_PARTNER_USER_ID`, `E2E_STRIPE_CONNECT_ACCOUNT_ID`, `E2E_PARTNER_PASSWORD`.
+- `e2e/global-setup.ts` — DB reachable; sweep leftovers; **mode probe** (abort if a running server
+  is in the wrong mode, via an `X-E2E-Mode` header added in both apps' `next.config.mjs` when
+  `E2E_MODE` is set); provider prerequisites (skip a project with a clear message if missing);
+  warm up heavy routes so Turbopack's first compile isn't charged to a test.
+- `e2e/support/prisma.ts` (PrismaClient bound to the dev URL; `psql()` kept for backdating),
+  `ids.ts` (`ce2e…` 25-char CUID-shaped, per worker + run), `seed.ts` (`seedPartner(kind)`,
+  `seedSite({provider, paid})`, seats, products, rental items, restaurant+table, manage token,
+  walk-in, employee), `sweep.ts` (delete `ce2e%` sites/restaurants, e2e partners' invoices, guest
+  users `@e2e.sunbnb.invalid`; never the persistent e2e partner rows).
+- Seed rules: persistent e2e partners per rail (demo, viva synthetic `verified`, stripe with the
+  env `acct_…` — the column is `@unique`, so a dedicated account; Mollie = the env user, sites
+  created **under** that user, never copied tokens). Each gets a PRO `Subscription` (look up the
+  existing plan row; plan gate needs `ONLINE_PAYMENTS`) and `isTestAccount`. Rail set by writing
+  `Site.paymentProvider` directly.
+- `e2e/support/providers/{mollie,stripe,viva,terminal}.ts` — hosted-page drivers (Mollie test page:
+  paid/failed/canceled/expired; Stripe Checkout test cards + `expireSession`; Viva stub Pay/Fail)
+  and **webhook delivery by the test itself** (Mollie form `id=tr_…`; Stripe event signed with
+  `stripe.webhooks.generateTestHeaderString`; Viva JSON). Terminal = `POST /api/manage/rpc`.
+- `e2e/support/cron.ts` (`runReconcile`, `runCleanup`, `backdate`), `auth.ts` (one credentials
+  login per identity → `storageState`; `withAnonId`), `outbox.ts`, fix `manage.ts` `manageUrl`
+  → `/sites/<id>/manage/sunbeds?key=`.
+- `e2e/support/invariants.ts` — **`assertSettled(payable)` after every test**: one terminal
+  status; `paymentRef` = the attempt that paid; 1 PARTNER invoice = venue amount; 1 GUEST
+  PLATFORM invoice iff fee > 0; venue + fee = provider amount; no duplicate invoice/number;
+  seat/stock availability matches status; refund → credit notes; cash → one till entry, no
+  PLATFORM invoice; exactly one confirmation email. `assertNoOrphans(site)`.
+
+Small product seams (inert without their env var):
+- `packages/data/src/email.ts` — `EMAIL_OUTBOX_FILE` (non-production) appends `{to, subject, at}`
+  JSONL instead of sending. Needed anyway: locally email either throws or really sends.
+- `packages/data/src/viva/stub-client.ts` — magic amounts (cents ending 13 decline, 14 never
+  resolves) since the server mints the session id; move the terminal stub store to `globalThis`.
+- Optional `?siteId=` scope on `/api/reconcile` and `/api/reservations-cleanup` (behind the
+  secret), because both are global and the suite runs on the dev DB.
+
+### Part B — happy-path matrix
+
+| Order type / entry | demo | mollie | stripe | viva (stub) |
+|---|---|---|---|---|
+| sunbed-web `/sites/[id]` (anon + signed-in) | one-day, multi-seat, multi-day | via webhook; via return-page poll only | 4242 via signed event; poll only | Pay via return; webhook only |
+| sunbed-qr: `/q/[site]`, `/q/[site]/[unit]`, legacy `/sites/[id]/pos`, `/pos/[itemId]`, brand `/s/[slug]` | each entry | each entry | unit QR + brand | unit QR |
+| partner QR collect (walk-in → guest pays) | ✓ | ✓ | n/a (Mollie-only) | n/a |
+| fnb-order | ✓ | ✓ | ✓ | ✓ |
+| dine-in-tab `/tables/[tableId]` | 2 rounds, close & pay | + second payer 409 | ✓ | ✓ |
+| rental (online; walk-in collect) | both | both | online | online |
+| table-deposit (no fee) | ✓ | ✓ | ✓ | ✓ |
+| full refund | no-op at provider | consumer cancel; partner refund; fee credit | same; fee reversed | consumer cancel only |
+
+- `card-present`: Viva terminal via RPC — approve, decline, abandon, refund; Stripe Tap to Pay
+  server leg (create/cancel/abandon; success only if a simulated reader works, else integration tests).
+- `cash`: walk-in settle, unreserve (void + credit note), cash tab close, walk-in rental.
+- `free`: unpaid-site booking, off-platform order, comp, hold/release, table without deposit,
+  waived-fee paid booking (no GUEST invoice).
+
+### Part C — failure and recovery tests (red first)
+
+E = browser e2e (`tests/failures/`); I = `packages/data` integration test with injected fault.
+
+| # | Scenario | Level | Fix |
+|---|---|---|---|
+| F1/F2 | Start pay, cleanup runs at 15 min, guest then pays (Mollie; Stripe) → today: money, no booking | E | M2, M4 |
+| F3 | Double click: two concurrent creates → two provider payments, one ref | E | M1 |
+| F4/F5 | Collect A → abandon → collect B; late failure for A wipes B (walk-in; tab) | E | M1 |
+| F6 | Viva terminal approved, staff never polls → stuck forever | E | M6 |
+| F7/F8 | Ref write fails after provider create (terminal: money taken; tab wedged) | I | M3, M1, M5 |
+| F9/F10 | Cancel (or re-let) then late `paid` → revived, double booking (reservation; table) | E | M4 |
+| F11/F12 | Rental / deposit `failed`, webhook lost → stuck; guest can't retry | E | M5 |
+| F13 | Failed/canceled rental still blocks stock | E | M7 |
+| F14 | Deposit refund on Stripe/Viva venue fails silently | E | M8 |
+| F15 | Staff reject a paid F&B order → no refund | E | M8 |
+| F16/F18 | Webhook lost + browser closed → reconcile; webhook before/after return page (each rail) | E | baseline, expected green |
+| F17 | Duplicate webhook ×3; webhook racing poll → duplicate emails | E | M9 |
+| F19 | Provider amount ≠ DB amount confirms anyway | I | M4 |
+| F20–F22 | Refund OK then status write fails; Viva terminal partner refund errors; fee settlement fails | I/E | M8 |
+| F23 | Refund made in the provider dashboard → no fee settlement/credit note | E | M8 |
+| F24 | Declined/canceled/expired at provider → `payment_failed`, seat freed | E | baseline |
+
+Not forceable in a browser under real test modes — covered by integration tests instead:
+provider outage/5xx, token-refresh failure, any crash between provider call and DB write.
+
+### Part D — fixes: nine shared mechanisms
+
+- **M1 `PaymentAttempt` table + atomic claim.** Additive table: provider, `ref` (unique, nullable
+  until minted), kind, entity ids, site/restaurant/partner, amount, `guestServiceFee`, status
+  (`creating|open|paid|failed|superseded|orphan_refunded`), refund markers. The claim is a
+  **nullable `@unique activeKey`** (`kind:entityId`), NULLed on close — not a partial index
+  (`.claude/rules/migrations.md`). New `packages/data/src/payment-attempt.ts` (`claimAttempt`,
+  `attachRef`, `closeAttempt`, `findAttemptByRef`), called from `createOnlineCheckout`
+  (`packages/data/src/checkout.ts`), `createReservationMolliePayment` + rental equivalent, the
+  user-app Mollie order/tab/deposit routes, and the collect executors. Failure handlers
+  (`apps/user/app/api/_lib/payment-events.ts`, `pay.fail`) take the event ref and act only if it
+  equals the entity's current `paymentRef`. `findPaymentEntity` / partner lookup fall back to the
+  attempt row. Entity `paymentRef` and the prefix rule stay as they are.
+- **M2 Cleanup never deletes a live attempt** (`apps/partner/app/api/reservations-cleanup/route.ts`):
+  rows with an open attempt are first resolved via a shared `resolveAttempt(ref)` (Stripe
+  `sessions.expire`; Mollie GET → cancel; Viva GET); delete only on terminal non-paid; paid → confirm.
+  Same rule in `cleanupStalePendingDeposits` before it is scheduled.
+- **M3 Write-ahead where we mint the ref** (Viva terminal `viva_<sessionId>` written before
+  `createSale` in `reservation-machine-apply.ts`; Stripe PI idempotency key from the attempt).
+- **M4 Guarded confirm + auto-refund.** One `confirmPaid(ref, providerAmount)` used by
+  `onPaymentState`, reconcile's reservation branch and the reservation/rental poll routes:
+  entity exists, ref matches, expected prior status (compare-and-set `updateMany`), amount =
+  venue + fee. On mismatch: no revive — full refund through the existing dispatchers, attempt →
+  `orphan_refunded`, guest email. `markDepositHeld` gets the same guard.
+- **M5 Reconcile covers every payable and outcome** (`apps/user/app/api/reconcile/route.ts`):
+  driven by open/`creating` attempts, bounded batches; failed rentals and deposits handled;
+  stale `creating` attempts release the claim (un-wedges tabs); failures clear `guestServiceFee`.
+- **M6 Card-present sweep in the partner app** (new `apps/partner/app/api/cron/collect-reconcile`,
+  every 5 min, reusing the `getCollectStatus` path) for `viva_` / `stripe_pi_` attempts.
+- **M7 Rental availability honours payment status** (the query behind `/api/sites/[id]/rental-availability`).
+- **M8 Refund robustness** (`packages/data/src/refund.ts`): one `refundPayable(ref)` for all
+  kinds and rails (replaces the Mollie-only deposit refund); refund + fee-settlement markers on the
+  attempt with a retry sweep; "already refunded" = success; provider-initiated refunds settle the
+  fee and credit notes; `refundReservation` passes `reservationId`; staff reject/discard of a paid
+  order refunds in full.
+- **M9 Email exactly once:** `processConfirmed*` (`packages/data/src/payment.ts`) sends only when
+  this call performed the transition.
+
+Parked with a test + note: no-show charge without invoices (G11), off-platform order invoicing (G13).
+
+### Verification
+
+- `cd e2e && E2E_MODE=demo npx playwright test`, then `E2E_MODE=live npx playwright test`
+  (per project with `--project=<name>`); `npm run e2e:all` runs both passes.
+- Each fix: its failure test red → green; `cd packages/data && npm run test && npm run test:integration`;
+  `npx tsc --noEmit && npm run lint` in each touched workspace; `npm run migrate:check`.
+- Migrations: `migrate:local`; `migrate:test` before any push of `main` (push only on request).
+
+### Risks
+
+- A `failures` run performs a real cleanup + reconcile pass over the dev DB (hence the optional
+  `siteId` scope); sweeping e2e invoices leaves gaps in the dev PLATFORM invoice numbering.
+- Hosted Mollie/Stripe pages can change: selectors live only in the two driver files; `retries: 1`
+  for `mollie`/`stripe` only, never `failures`.
+- Partner-side refund of a Viva online payment can't be tested with the stub (per-process store).
+
+### Gaps behind the F and M numbers (traced in code, 2026-12-05)
+
+- **G1** Cleanup (`apps/partner/app/api/reservations-cleanup/route.ts`) hard-deletes
+  pending/processing reservations 15 min after creation with no provider check; a later payment
+  finds no entity (Mollie/Viva webhook dropped with 200, Stripe 500s) → money, no booking, no refund.
+- **G2** "Ref is null" check, provider create, then ref write are not atomic (Mollie routes,
+  `packages/data/src/checkout.ts`): a double click mints two payments and orphans the first.
+- **G3** Failure handlers (`apps/user/app/api/_lib/payment-events.ts`) don't compare the event's
+  ref with the entity's current `paymentRef`: a late failure of an old attempt wipes the live one.
+- **G4** Viva terminal sales have no webhook and are excluded from reconcile: stuck forever if
+  staff stop polling.
+- **G5** Crash between provider create and ref write: terminal sale charged with no ref; a tab
+  wedged in `pending_payment` with a null ref.
+- **G6** A late `paid` revives canceled / `payment_failed` reservations and rentals;
+  `markDepositHeld` confirms a table reservation canceled during payment.
+- **G7** Failed rentals and deposits never resolve (reconcile is paid-only for rentals; no deposit
+  failure branch; `table-deposit-cleanup` is unscheduled and would delete by age alone).
+- **G8** Rental availability ignores payment status. **G9** Deposit refunds are Mollie-only.
+- **G10** Staff reject/discard of a paid order never refunds. **G11** No-show charge can end
+  `charged` without invoices. **G13** Off-platform orders get a commission invoice, and on error
+  are marked complete with no invoices.
+- **G14** Duplicate confirmation emails under concurrent webhook + poll + reconcile.
+- **G15** `settleGuestFeeRefund` failures are only logged; provider-initiated refunds never settle
+  the fee. **G16** Provider amount is never compared with the DB amount.
+- **G19** State-machine writes have no compare-and-set. **G20** Reconcile is serial and unbounded.
+- Also: consumer cancel refunds before the status write with no `refundedAt` stamp; partner
+  `refundReservation` passes no `reservationId`, so a Viva terminal refund always errors.
+
+Facts that shape the harness: reconcile and cleanup are global (no site scope); the Viva stub
+stores are per process (terminal recovery must live in the partner app; partner-side refund of a
+Viva online payment is untestable on the stub); `PartnerAccount.stripeConnectAccountId` and
+`SubscriptionPlan.tier` are `@unique`; anonymous guests cannot self-cancel (`cancelReservation`
+needs a session); seed ids must be CUID-shaped; Stripe Checkout's minimum expiry is 30 min; Next 16
+refuses a second `next dev` in the same app directory, so the two modes run one after the other.
+
+## Log
+
+- **2026-12-05:** Track opened from a planning pass (three explorations: payable lifecycle and
+  gaps, test infrastructure, provider seams; then a design pass). The founder settled the eight
+  decisions above. Track 035 was committed first, including the demo `pay.initiate` fee-snapshot
+  fix this exploration found (G12, done).
+
+## Open decisions
+
+- Whether to keep e2e invoices instead of sweeping them (sweeping leaves gaps in the dev PLATFORM
+  invoice numbering). Default: sweep; it's the dev database.
+- G11 and G13 behaviour: parked with a test and a note until P5.
+
+## Links
+
+- [[track:035-guest-service-fee]] — the fee model the invariant checker asserts.
+- [[track:028]] — multi-provider rails; its "no payment ledger" line is amended by `PaymentAttempt`.
+- [[track:018]] — reservation state machine. [[track:024]] — floor app / Viva terminal.
+- Wiki: `subsystems/payments.md`, `flows/reservation-payment.md`, `subsystems/migrations.md`.
