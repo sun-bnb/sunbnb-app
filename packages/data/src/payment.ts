@@ -1001,7 +1001,9 @@ export async function processConfirmedReservation(
   const platformVatRate = feeSettings?.vat ?? businessEntity?.vatRate ?? 0
   const feeCountry = feeSettings?.country ?? ''
 
-  await prisma.$transaction(async (tx) => {
+  // `confirmed` is true only for the call that performed the transition, so concurrent
+  // webhook / poll / reconcile calls send ONE confirmation email (track 036, G14).
+  const confirmed = await prisma.$transaction(async (tx) => {
     // Serialise this issuer first, so the re-check below actually sees a
     // concurrent caller's work instead of racing it. See lockInvoiceSeries.
     await lockInvoiceSeries(tx, partnerAccount?.userId ?? '')
@@ -1113,11 +1115,12 @@ export async function processConfirmedReservation(
         data: { status: RESERVATION_COMPLETE },
       })
     }
+    return true
   })
 
   // Send confirmation email (non-blocking, non-throwing). Suppressed for cash
   // receipts / backfills via skipEmail — see ProcessReservationOpts.skipEmail.
-  if (!skipEmail) {
+  if (!skipEmail && confirmed) {
     try {
       const { sendConfirmationEmail } = await import('./reservation-emails')
       sendConfirmationEmail(reservationId).catch(() => {})
@@ -1395,7 +1398,8 @@ export async function processConfirmedRentalBooking(
   const platformVatRate = feeSettings?.vat ?? businessEntity.vatRate
   const feeCountry = feeSettings?.country ?? ''
 
-  await prisma.$transaction(async (tx) => {
+  // True only for the call that performed the transition: one confirmation email (G14).
+  const confirmed = await prisma.$transaction(async (tx) => {
     // Serialise this issuer first, so the re-check below actually sees a
     // concurrent caller's work instead of racing it. See lockInvoiceSeries.
     await lockInvoiceSeries(tx, partnerAccount?.userId ?? '')
@@ -1501,7 +1505,9 @@ export async function processConfirmedRentalBooking(
       where: { paymentRef },
       data: { status: RENTAL_COMPLETE },
     })
+    return true
   })
+  if (!confirmed) return
 
   // Send confirmation email to the first booking's recipient (non-blocking, non-throwing).
   // The first booking is a representative for the paymentRef group — site, item, and

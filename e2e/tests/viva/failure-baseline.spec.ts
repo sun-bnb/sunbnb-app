@@ -130,7 +130,7 @@ test.describe('three paid webhooks at the same time', () => {
   })
 
   test('exactly one confirmation email', async ({ page, context }) => {
-    // EXPECTED FAILURE — gap G14 (fix M9). `processConfirmedReservation`
+    // REGRESSION (fixed in track 036; was:) gap G14 (fix M9). `processConfirmedReservation`
     // (packages/data/src/payment.ts:1120) sends the confirmation whenever the call got past the
     // idempotency read at :921 (status / invoices as they were BEFORE its transaction), not only
     // when THIS call performed the transition. Three concurrent confirmations all pass the read;
@@ -147,7 +147,6 @@ test.describe('three paid webhooks at the same time', () => {
       .toBe('complete')
     await page.waitForTimeout(2_000)
     const sent = emailsTo(email, CONFIRMATION_SUBJECT).length
-    test.fail(sent > 1, 'G14: one confirmation email per concurrent confirmation')
     expect(sent, 'exactly ONE confirmation email').toBe(1)
   })
 })
