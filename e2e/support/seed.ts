@@ -13,7 +13,13 @@ import { e2eId } from './ids'
 //   - PER-TEST rows (sites, seats, units, site-level fees, manage tokens) with fresh `ce2e…` ids;
 //     the sweep deletes them by that prefix.
 
-export type PartnerKind = 'demo'
+/**
+ * `demo` = demo mode (provider irrelevant). `viva` = live mode on the in-repo Viva stub: a
+ * synthetic, "verified" Viva merchant — what `createOnlineCheckout` (`vivaMerchantId` +
+ * `vivaVerificationStatus === 'verified'`), the readiness rules (`vivaAccountId` too) and the
+ * card-present `collect.start` (`vivaMerchantId`) read. No real Viva account exists behind it.
+ */
+export type PartnerKind = 'demo' | 'viva'
 
 export interface PartnerHandle {
   kind: PartnerKind
@@ -31,6 +37,23 @@ export const PARTNERS: Record<PartnerKind, PartnerHandle> = {
     userId: 'ce2e0partner0demo00000001',
     email: 'demo@partner.e2e.sunbnb.invalid',
     company: 'E2E Demo Beach SL',
+  },
+  viva: {
+    kind: 'viva',
+    userId: 'ce2e0partner0viva00000001',
+    email: 'viva@partner.e2e.sunbnb.invalid',
+    company: 'E2E Viva Beach SL',
+  },
+}
+
+/** Provider columns of the persistent partner of a rail (`PartnerAccount`). */
+const PARTNER_PROVIDER_COLUMNS: Record<PartnerKind, Record<string, unknown>> = {
+  demo: {},
+  viva: {
+    paymentProvider: 'viva',
+    vivaAccountId: 'e2e-viva-account',
+    vivaMerchantId: 'e2e-viva-merchant',
+    vivaVerificationStatus: 'verified',
   },
 }
 
@@ -52,7 +75,7 @@ export async function seedPartner(kind: PartnerKind): Promise<PartnerHandle> {
   })
   await prisma.partnerAccount.upsert({
     where: { userId: partner.userId },
-    update: { isTestAccount: true },
+    update: { isTestAccount: true, ...PARTNER_PROVIDER_COLUMNS[kind] },
     create: {
       userId: partner.userId,
       firstName: 'E2E',
@@ -66,6 +89,7 @@ export async function seedPartner(kind: PartnerKind): Promise<PartnerHandle> {
       country: 'ES',
       businessId: 'ESB00000000',
       isTestAccount: true,
+      ...PARTNER_PROVIDER_COLUMNS[kind],
     },
   })
   await prisma.subscription.upsert({
@@ -99,7 +123,11 @@ export interface SiteHandle {
 }
 
 export interface SeedSiteInput {
-  /** The rail. `demo` = demo mode (the provider column is irrelevant, left at its default). */
+  /**
+   * The rail. `demo` = demo mode (the provider column is irrelevant, left at its default);
+   * `viva` writes `Site.paymentProvider = 'viva'` (the EFFECTIVE provider every route resolves).
+   * NOTE the Viva adapter refuses a zero fee on a sale (viva-adapter.ts): seed every fee > 0.
+   */
   provider: PartnerKind
   paid: boolean
   /** Venue price per sunbed per day; required for a paid site. */
@@ -162,6 +190,7 @@ export async function seedSite(input: SeedSiteInput): Promise<SiteHandle> {
       type: input.paid ? 'paid' : 'unpaid',
       price: input.paid ? price : null,
       vat: E2E_VAT,
+      ...(input.provider === 'viva' ? { paymentProvider: 'viva' } : {}),
       code,
       slug,
       ...(input.features ? { features: input.features } : {}),
@@ -468,4 +497,20 @@ export async function seedEmployee(partner: PartnerHandle, name = 'E2E Worker'):
   const id = e2eId()
   await prisma.employee.create({ data: { id, accountId: partner.userId, name, active: true } })
   return { id, name }
+}
+
+// ─── Viva Cloud Terminal (card-present) ──────────────────────────────────────
+
+/**
+ * A `VivaTerminal` bound to the site (`terminalId` is globally unique; `cashRegisterId` = the
+ * site id, as `registerVivaTerminal` writes it). Cascades with the site.
+ */
+export async function seedVivaTerminal(
+  site: SiteHandle,
+  label = 'E2E Terminal',
+): Promise<{ id: string; terminalId: string; label: string }> {
+  const id = e2eId()
+  const terminalId = `e2e-${id.slice(4)}`
+  await prisma.vivaTerminal.create({ data: { id, siteId: site.id, terminalId, label, cashRegisterId: site.id } })
+  return { id, terminalId, label }
 }

@@ -1,0 +1,97 @@
+import { expect, request as playwrightRequest } from '@playwright/test'
+import { PARTNER_APP } from '../env'
+
+// Driver for the card-present collect flow (track 036 P2), over the manage floor's HTTP surface
+// `POST <partner>/api/manage/rpc` `{ action, args }` — the same calls the React Native floor app
+// makes. The route forwards to the server action and returns its result verbatim (a thrown error
+// is normalised to `{ status: 'error', errors }`); every action verifies the access key itself.
+//
+// The Viva Cloud Terminal is the in-repo stub (`packages/data/src/viva/stub-client.ts`), whose
+// session store lives in the PARTNER process: a sale auto-approves `VIVA_STUB_RESOLVE_AFTER_MS`
+// after it was created (e2e/env/live.env), unless the amount is magic — guest total in cents
+// ending in `13` declines at once, ending in `14` never resolves (pending until aborted).
+
+export interface RpcResult {
+  status: 'ok' | 'error'
+  errors?: string[]
+  [key: string]: unknown
+}
+
+export async function rpc<T extends RpcResult = RpcResult>(action: string, args: unknown[]): Promise<T> {
+  const api = await playwrightRequest.newContext({ baseURL: PARTNER_APP, ignoreHTTPSErrors: true })
+  try {
+    const res = await api.post('/api/manage/rpc', { data: { action, args }, timeout: 60_000 })
+    const text = await res.text()
+    if (!res.ok()) throw new Error(`manage rpc ${action} answered HTTP ${res.status()}: ${text.slice(0, 300)}`)
+    return JSON.parse(text) as T
+  } finally {
+    await api.dispose()
+  }
+}
+
+/** `reserveItem` — an UNSETTLED cash walk-in on one seat for today (no till entry, no receipt). */
+export async function createWalkIn(siteId: string, itemId: string, key: string): Promise<string> {
+  // reserveItem(siteId, itemId, guestName?, internalNotes?, accessKey?, until?, applyToPair?, employeeId?, recordCashSettlement?)
+  const res = await rpc<RpcResult & { reservationId?: string }>('reserveItem', [siteId, itemId, null, null, key])
+  expect(res, `reserveItem: ${JSON.stringify(res)}`).toMatchObject({ status: 'ok' })
+  return res.reservationId!
+}
+
+export interface CollectStarted extends RpcResult {
+  /** The venue amount (DB prices). */
+  amount?: number
+  guestServiceFee?: number
+  guestTotal?: number
+  card?: boolean
+  demo?: boolean
+}
+
+/** `collectReservationPayment(siteId, reservationId, accessKey, { method: 'card', terminalId })`. */
+export function collectByCard(siteId: string, reservationId: string, key: string, terminalId: string) {
+  return rpc<CollectStarted>('collectReservationPayment', [siteId, reservationId, key, { method: 'card', terminalId }])
+}
+
+export type CollectPaymentStatus = 'complete' | 'processing' | 'failed' | 'cash'
+
+/** `getCollectStatus(siteId, reservationId, accessKey)` — the poll the collect modal runs. */
+export function getCollectStatus(siteId: string, reservationId: string, key: string) {
+  return rpc<RpcResult & { paymentStatus?: CollectPaymentStatus }>('getCollectStatus', [siteId, reservationId, key])
+}
+
+/** `cancelCollection(siteId, reservationId, accessKey, { terminalId })` — staff closed the modal. */
+export function cancelCollection(siteId: string, reservationId: string, key: string, terminalId?: string) {
+  return rpc<RpcResult & { paymentStatus?: CollectPaymentStatus }>('cancelCollection', [
+    siteId,
+    reservationId,
+    key,
+    terminalId ? { terminalId } : undefined,
+  ])
+}
+
+/** `refundReservation(siteId, itemId, accessKey)` — the partner's refund of a paid booking on a seat. */
+export function refundReservation(siteId: string, itemId: string, key: string) {
+  return rpc('refundReservation', [siteId, itemId, key])
+}
+
+/** Poll `getCollectStatus` (as the modal does, every ~1 s) until it reports `wanted`. */
+export async function pollCollect(
+  siteId: string,
+  reservationId: string,
+  key: string,
+  wanted: CollectPaymentStatus,
+  timeout = 30_000,
+): Promise<CollectPaymentStatus[]> {
+  const seen: CollectPaymentStatus[] = []
+  await expect
+    .poll(
+      async () => {
+        const res = await getCollectStatus(siteId, reservationId, key)
+        expect(res.status, `getCollectStatus: ${JSON.stringify(res)}`).toBe('ok')
+        seen.push(res.paymentStatus!)
+        return res.paymentStatus
+      },
+      { message: `the collect reaches "${wanted}" (saw: ${seen.join(', ')})`, timeout, intervals: [500, 1_000] },
+    )
+    .toBe(wanted)
+  return seen
+}

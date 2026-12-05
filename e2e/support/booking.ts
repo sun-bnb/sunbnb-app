@@ -74,3 +74,60 @@ export async function paymentRefOf(reservationId: string, timeout = 30_000): Pro
     .not.toBeNull()
   return ref!
 }
+
+// ─── Live mode (track 036 P1): the hosted-checkout pay step ──────────────────
+
+/**
+ * Anonymous guest, paid site: open the site, Reserve → the confirm step (which must show the
+ * venue price, the Sunbnb service fee and the total BEFORE paying) → fill the email →
+ * "Reserve · €total". Leaves the browser on the pay step. The caller pins the anonId first
+ * (`withAnonId`).
+ */
+export async function bookAnonymousPaid(
+  page: Page,
+  site: SiteHandle,
+  seatCount: number,
+  email: string,
+): Promise<{ venueAmount: number; total: number }> {
+  const venueAmount = site.price * seatCount
+  const total = venueAmount + site.fee
+  await openSite(page, site, seatCount)
+  const form = await continueToConfirm(page)
+  const row = (label: string) => form.locator('div').filter({ hasText: new RegExp(`^${label}€[0-9.]+$`) })
+  await expect(row('Subtotal')).toHaveText(`Subtotal${euro(venueAmount)}`)
+  await expect(row('Sunbnb service fee')).toHaveText(`Sunbnb service fee${euro(site.fee)}`)
+  await expect(row('Total')).toHaveText(`Total${euro(total)}`)
+  await form.locator('#guest-email').fill(email)
+  await form.getByRole('button', { name: `Reserve · ${euro(total)}` }).click()
+  return { venueAmount, total }
+}
+
+/**
+ * The in-sheet pay step of a real rail (`MolliePayment`: "Secure checkout — you will be
+ * redirected"): repeats the breakdown, then "Pay now" creates the provider checkout and sends
+ * the browser to the hosted page. Returns once the click is made.
+ */
+export async function payNowHosted(page: Page, venueAmount: number, fee: number): Promise<void> {
+  const shown = (text: string) => page.getByText(text).filter({ visible: true })
+  const payNow = page.getByRole('button', { name: 'Pay now' }).filter({ visible: true })
+  await expect(payNow).toBeVisible({ timeout: 30_000 })
+  await expect(shown('Secure checkout')).toBeVisible()
+  await expect(shown(`Subtotal: ${venueAmount.toFixed(2)} €`)).toBeVisible()
+  await expect(shown(`Sunbnb service fee: ${fee.toFixed(2)} €`)).toBeVisible()
+  await expect(shown(`Total: ${(venueAmount + fee).toFixed(2)} €`)).toBeVisible()
+  await payNow.click()
+}
+
+/** The confirmation ticket `/reservations/<id>`: the venue, "PAID ONLINE", what the guest paid. */
+export async function expectPaidTicket(
+  page: Page,
+  site: SiteHandle,
+  reservationId: string,
+  venueAmount: number,
+): Promise<void> {
+  await expect(page).toHaveURL(new RegExp(`/reservations/${reservationId}`), { timeout: 45_000 })
+  await expect(page.getByRole('heading', { name: site.name })).toBeVisible()
+  await expect(page.getByText('PAID ONLINE')).toBeVisible()
+  await expect(page.getByText(euro(venueAmount + site.fee), { exact: true })).toBeVisible()
+  await expect(page.getByText(`incl. ${euro(site.fee)} Sunbnb service fee`)).toBeVisible()
+}

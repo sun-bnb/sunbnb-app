@@ -41,7 +41,7 @@ async function probe(app: string, url: string, mode: E2EMode): Promise<void> {
   }
 }
 
-async function warmUp(_mode: E2EMode): Promise<void> {
+async function warmUp(mode: E2EMode): Promise<void> {
   // A CUID-shaped id that matches nothing: the routes compile, no row is needed.
   const none = `${E2E_ID_PREFIX}0warmup00000000000000`
   const day = new Date().toISOString()
@@ -69,9 +69,25 @@ async function warmUp(_mode: E2EMode): Promise<void> {
     `/table-reservations/${none}`,
     `/api/restaurants/${none}/availability?date=${day.slice(0, 10)}&partySize=2`,
     '/api/reconcile',
+    // Live mode: the neutral checkout route, the Viva stub page, its return route and webhook.
+    ...(mode === 'live'
+      ? [
+          '/api/payment/create',
+          '/payment/viva/stub?ref=1000000000000000',
+          '/api/payment/viva/return',
+          '/api/webhooks/viva',
+          `/payment/complete?reservationId=${none}`,
+          `/payment/complete/rental?rentalBookingId=${none}`,
+        ]
+      : []),
   ]
   // The token-gated staff surfaces (an unknown key still compiles the route).
-  const partner = ['/', `/sites/${none}/manage/sunbeds?key=${none}`, `/restaurants/${none}/orders?key=${none}`]
+  const partner = [
+    '/',
+    `/sites/${none}/manage/sunbeds?key=${none}`,
+    `/restaurants/${none}/orders?key=${none}`,
+    '/api/manage/rpc', // GET → 405, but the route (and the whole manage action graph) compiles
+  ]
   const api = await request.newContext({ ignoreHTTPSErrors: true })
   try {
     for (const [base, paths] of [[USER_APP, user], [PARTNER_APP, partner]] as const) {
@@ -110,7 +126,7 @@ export default async function globalSetup(_config: FullConfig): Promise<void> {
   if (swept.sites || swept.restaurants || swept.guests || swept.invoices || swept.tokens) {
     console.log(`[e2e] swept leftovers of an earlier run: ${JSON.stringify(swept)}`)
   }
-  await ensurePartners(['demo'])
+  await ensurePartners(mode === 'demo' ? ['demo'] : ['viva'])
   clearOutbox()
 
   await warmUp(mode)

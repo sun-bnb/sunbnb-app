@@ -32,7 +32,8 @@ runs as two separate passes, each booting its own servers:
 | `live` | `viva`, `card-present` (2) · `mollie`, `stripe`, `failures` (1) | as shown |
 
 A project is a directory; a directory that does not exist yet just has no tests (today: `smoke`,
-`demo`, `free`, `cash`). Criticality is the `@critical` tag. The old `tests/layer-N/` scaffolds
+`demo`, `free`, `cash` in demo mode; `viva`, `card-present` in live mode — `mollie`, `stripe`,
+`failures` are still to come). Criticality is the `@critical` tag. The old `tests/layer-N/` scaffolds
 (`test.fixme` placeholders, [LAYERS.md](./LAYERS.md)) belong to no project and are not run; they
 are folded into this grouping as the track proceeds.
 
@@ -46,6 +47,7 @@ npm run e2e:all             # demo, then live
 npm run e2e:critical        # @critical tests, demo mode
 npm run e2e:smoke           # boot smoke only
 E2E_MODE=demo npx playwright test --project=demo     # one project
+E2E_MODE=live npx playwright test --project=viva --project=card-present   # live mode, stub rails only
 npm run e2e:headed / :ui / :report
 ```
 
@@ -69,10 +71,12 @@ cd apps/user && bash -c "set -a; source .env.local; source ../../e2e/env/demo.en
 ### What the harness does around a run
 
 - **`env/demo.env`, `env/live.env`** — committed overlays, dummy values only: the demo flag,
-  `VIVA_MODE=stub`, dummy cron / reconcile / Stripe-webhook secrets, `EMAIL_OUTBOX_FILE`. Real
-  provider prerequisites (from P1b) go in the gitignored `e2e/.env.e2e.local`.
+  `VIVA_MODE=stub`, dummy cron / reconcile / Stripe-webhook secrets, `EMAIL_OUTBOX_FILE`; live
+  adds `VIVA_STUB_AUTO_PAY=false` (the stub checkout waits for the test) and
+  `VIVA_STUB_RESOLVE_AFTER_MS=2000` (the terminal stub's approve delay). Real provider
+  prerequisites (from P1b) go in the gitignored `e2e/.env.e2e.local`.
 - **`global-setup.ts`** — dev DB reachable → mode probe on both apps → sweep leftovers → upsert the
-  persistent e2e partner(s) → empty the email outbox → warm up the heavy routes (Turbopack's
+  persistent e2e partner(s) of the mode (demo: `demo`; live: `viva`) → empty the email outbox → warm up the heavy routes (Turbopack's
   first compile is not charged to a test). **`global-teardown.ts`** sweeps again (`E2E_KEEP=1`
   keeps the rows of a failed run).
 - **Dev database, self-cleaning.** The suite runs on the developer's local dev DB (never
@@ -106,12 +110,19 @@ support/
   env.ts               # mode, app URLs, overlay parser, outbox path
   prisma.ts            # PrismaClient bound to the dev DB (not @repo/data); db.ts = raw psql()
   ids.ts               # e2eId() / guestEmail()
-  seed.ts              # seedPartner, seedSite({ provider, paid, price, fee, code, slug, features, fees… }),
-                       # seedSeats, seedProducts, seedRentalItems, seedRestaurant (tables, menu, hours,
-                       # deposit), seedReservation, seedEmployee, seedManageToken
+  seed.ts              # seedPartner('demo' | 'viva'), seedSite({ provider, paid, price, fee, code, slug,
+                       # features, fees… }), seedSeats, seedProducts, seedRentalItems, seedRestaurant
+                       # (tables, menu, hours, deposit), seedReservation, seedEmployee, seedManageToken,
+                       # seedVivaTerminal
   sweep.ts             # FK-safe delete of everything the suite created (rewinds the Veri*factu head)
   auth.ts              # withAnonId (localStorage `sunbnb-anonId`), signInGuest (credentials)
-  booking.ts           # consumer booking-funnel driver (/sites/[id], /s/[slug])
+  booking.ts           # consumer booking-funnel driver (/sites/[id], /s/[slug]); live: bookAnonymousPaid,
+                       # payNowHosted, expectPaidTicket
+  rental.ts            # online rental funnel up to "Pay now"
+  providers/viva.ts    # Viva Smart Checkout STUB: hosted page (Pay / Fail, with or without the return),
+                       # deliverWebhook(orderCode, 1796 | 1798 | 1797), orderCodeOf(vso_ ref)
+  providers/terminal.ts# card-present over POST /api/manage/rpc: createWalkIn, collectByCard,
+                       # getCollectStatus / pollCollect, cancelCollection, refundReservation
   pos.ts               # QR / POS pages driver + `hydrated()` (wait for React before a first click)
   dine.ts              # dine-in table page driver (placeRound)
   manage.ts            # partner manage grid: openManage, tapSeat, presetWorker, openRentOut, …
@@ -133,7 +144,53 @@ tests/
   cash/walk-in.spec.ts      # manage grid cash walk-in; refund (till void + credit note)
   cash/rental.spec.ts       # cash walk-in rental
   cash/tab.spec.ts          # staff settle a dine-in tab in cash (kitchen screen)
+  # ── live mode ──
+  viva/sunbed-web.spec.ts       # Pay → return (+ late webhook); webhook only; return only
+  viva/sunbed-qr.spec.ts        # /q/[site]/[unit]
+  viva/fnb-order.spec.ts        # paid order; declined order → payment_failed
+  viva/dine-in-tab.spec.ts      # two rounds, claim, pay, receipt (+ expected fail: paid screen after return)
+  viva/rental.spec.ts           # two items, one payment (+ expected fail: anonymous landing page)
+  viva/table-deposit.spec.ts    # deposit held, no fee (isvAmount 0), no invoice
+  viva/refund.spec.ts           # rental "Cancel booking" → full refund, GUEST credit note
+                                # (+ expected fail: stock not freed, G8; 2 fixme)
+  viva/failure-baseline.spec.ts # declined (poll / webhook only), forged webhook, duplicate webhook ×3,
+                                # 3 concurrent webhooks (+ expected fail: duplicate emails, G14)
+  card-present/viva-terminal.spec.ts # approve, decline (…13), never resolves (…14) + cancel, wrong
+                                     # terminal, the manage-grid modal (+ expected fail: partner refund)
+  card-present/tap-to-pay.spec.ts    # all fixme — needs E2E_STRIPE_CONNECT_ACCOUNT_ID
 ```
+
+### Live mode on the Viva stub (`viva`, `card-present`)
+
+No real provider is involved: `VIVA_MODE=stub` swaps in the in-repo Viva clients
+(`packages/data/src/viva/checkout-stub.ts`, `stub-client.ts`), everything else is the real code path
+(`POST /api/payment/create`, the return route, the webhook, the collect state machine).
+
+- **Seed requirements.** The persistent `viva` partner is a synthetic verified merchant
+  (`vivaAccountId`, `vivaMerchantId`, `vivaVerificationStatus = 'verified'`, `paymentProvider =
+  'viva'`, PRO subscription); each site gets `Site.paymentProvider = 'viva'`. **Every sale needs a
+  fee > 0** — the Viva adapter refuses a zero ISV fee (`viva-adapter.ts`); only a table deposit goes
+  through with `isvAmount 0`. Card-present also needs a `VivaTerminal` row on the site
+  (`seedVivaTerminal`).
+- **Online checkout.** The guest is sent to `/payment/viva/stub?ref=<orderCode>` (it shows the
+  amount the provider charges). `stubPay(page)` / `stubFail(page)` press the button and let the
+  browser follow the Viva return redirect ONCE; `{ returns: false }` drops the redirect (the guest
+  never comes back). The test delivers webhooks itself: `deliverWebhook(orderCode, VIVA_EVENT.paid
+  | failed | reversed, { times, concurrent })`. The webhook is unsigned and acts only on the
+  re-fetched (stub) transaction state.
+- **Stub quirk.** The stub page's buttons run a server action that `redirect()`s to a route
+  handler, so Next's client requests the return route twice (RSC fetch, then navigation). The
+  driver lets only the navigation through; concurrent confirmation is tested on purpose in
+  `failure-baseline.spec.ts`.
+- **The stub stores are per process.** A `vso_` order exists only in the user app, a terminal
+  session only in the partner app: a partner-side refund of a Viva ONLINE payment cannot be tested
+  on the stub.
+- **Terminal magic amounts** (the server mints the session id, so the amount is the lever): a
+  sale whose amount in cents ends in **`13` declines** at once; ending in **`14` never resolves**
+  (pending until aborted); anything else auto-approves after `VIVA_STUB_RESOLVE_AFTER_MS`. The
+  amount is the GUEST total (venue price + fee): price 9.64 + fee 0.49 = 10.13 declines.
+- **Expected failures carry a condition**: `test.fail(<the exact symptom>, …)` after the act, so a
+  different breakage shows up red instead of hiding behind the marker.
 
 `assertSettled` kinds: `reservation`, `order`, `rental-group`, `tab` (paid / cash), `table-deposit`,
 `cash-reservation`, `cash-rental`. Which payables email a confirmation: sunbed booking ("Booking
@@ -142,9 +199,12 @@ group ("Equipment Rental Confirmed", one per group), table booking ("Reservation
 F&B orders and dine-in tabs send none. Cash sales: one un-voided `till_entry` + a PARTNER receipt,
 never a PLATFORM invoice (a cash TAB has no till entry — `till_entry` has no tab column).
 
-Expected failures (`test.fail()`, each with the file:line of the product gap in the spec): the
-canonical seat QR cannot book, the POS pay step hides the fee, the demo walk-in rental collect skips
-the fee snapshot. They flip to "unexpectedly passed" when the product is fixed — remove the marker then.
+Expected failures (`test.fail()`, each with the file:line of the product gap in the spec) flip to
+"unexpectedly passed" when the product is fixed — remove the marker then. Today (all live mode):
+duplicate confirmation emails under concurrent confirmation (G14), a canceled rental keeps its stock
+(G8), the partner cannot refund a Viva terminal payment (F21), an anonymous guest lands on "No
+booking found" after paying a rental, and the tab's paid screen loses the total and the receipt
+link after a hosted-page redirect.
 
 Two harness mechanics worth knowing: (1) pages are server-rendered, so a button is clickable before
 React attached its handler — wait with `hydrated(locator)` before the first click on a page;

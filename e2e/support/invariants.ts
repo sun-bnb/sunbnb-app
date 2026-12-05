@@ -26,6 +26,8 @@ export interface SettledReservation {
     paymentRef?: string
     /** What the provider actually charged, when the test can read it: must equal venue + fee. */
     providerAmount?: number
+    /** The rail's ref prefix (`vso_`, `viva_`, …), when the test did not see the ref itself. */
+    refPrefix?: string
   } | null
   /**
    * Where the confirmation must have gone: exactly one email to this address. `null` = the
@@ -33,6 +35,11 @@ export interface SettledReservation {
    * NULL on the row, so no confirmation can have been sent.
    */
   guestEmail: string | null
+  /**
+   * `false` = do not count confirmation emails here. ONLY for a test whose twin asserts the email
+   * count on its own (a known email-duplication gap must not hide the invoice assertions).
+   */
+  checkEmail?: boolean
   /** Seats the booking must hold, when the test knows them. */
   seatIds?: string[]
 }
@@ -45,6 +52,22 @@ export interface PaidOnline {
   fee: number
   /** The ref the test saw, when it saw one. */
   paymentRef?: string
+  /** What the provider actually charged, when the test can read it: must equal venue + fee. */
+  providerAmount?: number
+  /** The rail's ref prefix (`vso_`, …): the stored ref must start with it. */
+  refPrefix?: string
+}
+
+/** The provider-side half of the contract: the amount charged and the rail of the stored ref. */
+function expectProviderSide(paid: PaidOnline, storedRef: string | null, what: string): void {
+  if (paid.providerAmount !== undefined) {
+    expect(cents(paid.providerAmount), `${what}: provider amount = venue + fee (cents)`).toBe(
+      cents(paid.venueAmount) + cents(paid.fee),
+    )
+  }
+  if (paid.refPrefix) {
+    expect(storedRef ?? '', `${what}: paymentRef names the rail`).toMatch(new RegExp(`^${paid.refPrefix}`))
+  }
 }
 
 /** An F&B order placed from a reservation (`Order`, invoices by `orderId`). No email is sent. */
@@ -91,6 +114,8 @@ export interface SettledTableDeposit {
   id: string
   depositAmount: number
   paymentRef?: string
+  /** What the provider charged, when the test can read it: exactly the deposit (no fee on top). */
+  providerAmount?: number
   /** "Reservation confirmed at <restaurant>" goes here, exactly once. */
   guestEmail: string
   restaurantName: string
@@ -217,6 +242,7 @@ async function assertOrderSettled(p: SettledOrder): Promise<void> {
   expect(cents(o.totalPrice), 'totalPrice = venue amount (cents)').toBe(cents(p.paid.venueAmount))
   expect(o.guestServiceFee, 'guestServiceFee snapshot is written (NULL = legacy path)').not.toBeNull()
   expect(cents(o.guestServiceFee), 'guestServiceFee (cents)').toBe(cents(p.paid.fee))
+  expectProviderSide(p.paid, o.paymentRef, 'order')
   expectOnlineInvoices(o.invoices, p.paid, 'order')
 }
 
@@ -273,6 +299,7 @@ async function assertRentalGroupSettled(p: SettledRentalGroup): Promise<void> {
   }
 
   const invoices = await prisma.invoice.findMany({ where: { paymentRef: first.paymentRef } })
+  expectProviderSide(p.paid, first.paymentRef, 'rental group')
   expectOnlineInvoices(invoices, p.paid, 'rental group')
 
   // Stock agrees with the status, through the PUBLIC route, for the booked window.
@@ -319,6 +346,7 @@ async function assertTabSettled(p: SettledTab): Promise<void> {
     if (p.paid.paymentRef) expect(tab.paymentRef, 'paymentRef = the attempt that paid').toBe(p.paid.paymentRef)
     expect(tab.guestServiceFee, 'guestServiceFee snapshot is written (NULL = legacy path)').not.toBeNull()
     expect(cents(tab.guestServiceFee), 'guestServiceFee (cents)').toBe(cents(p.paid.fee))
+    expectProviderSide(p.paid, tab.paymentRef, 'tab')
     expectOnlineInvoices(tab.invoices, p.paid, 'tab')
   } else {
     expect(tab.paymentRef, 'no paymentRef on a cash tab').toBeNull()
@@ -354,6 +382,9 @@ async function assertTableDepositSettled(p: SettledTableDeposit): Promise<void> 
   expect(cents(r.depositAmount), 'depositAmount (cents)').toBe(cents(p.depositAmount))
   expect(r.paymentRef, 'paymentRef is set on a held deposit').toBeTruthy()
   if (p.paymentRef) expect(r.paymentRef).toBe(p.paymentRef)
+  if (p.providerAmount !== undefined) {
+    expect(cents(p.providerAmount), 'provider amount = the deposit, no fee on top (cents)').toBe(cents(p.depositAmount))
+  }
   expect(r.tableId, 'a table is assigned').toBeTruthy()
 
   // A deposit is held, not sold: no invoice, and never a guest fee.
@@ -470,6 +501,7 @@ async function assertReservationSettled(p: SettledReservation): Promise<void> {
   if (p.paid) {
     expect(r.paymentRef, 'paymentRef is set on a paid booking').toBeTruthy()
     if (p.paid.paymentRef) expect(r.paymentRef, 'paymentRef = the attempt that paid').toBe(p.paid.paymentRef)
+    if (p.paid.refPrefix) expect(r.paymentRef, 'paymentRef names the rail').toMatch(new RegExp(`^${p.paid.refPrefix}`))
     expect(cents(r.paymentAmount), 'paymentAmount = venue amount (cents)').toBe(cents(p.paid.venueAmount))
     expect(r.guestServiceFee, 'guestServiceFee snapshot is written (NULL = legacy path)').not.toBeNull()
     expect(cents(r.guestServiceFee), 'guestServiceFee (cents)').toBe(cents(p.paid.fee))
@@ -512,6 +544,7 @@ async function assertReservationSettled(p: SettledReservation): Promise<void> {
   }
 
   // ── Exactly one confirmation email ─────────────────────────────────────────
+  if (p.checkEmail === false) return
   if (p.guestEmail === null) {
     expect(r.guestEmail, 'no guest address on the booking (nothing to email)').toBeNull()
     return
