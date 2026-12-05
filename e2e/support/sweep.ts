@@ -4,8 +4,11 @@ import { E2E_GUEST_EMAIL_DOMAIN, E2E_ID_PREFIX } from './ids'
 // Deletes everything the suite created, in FK-safe order, and nothing else:
 //   - invoices issued under an e2e partner account (Invoice.reservation is SET NULL on delete,
 //     so they would outlive their site),
-//   - sites whose id starts with `ce2e` (cascades: seats, units, reservations, orders, rentals,
-//     site-level fees, till entries, cap entries, working hours),
+//   - restaurants whose id starts with `ce2e` (their tabs first — RESTRICT on the table — then
+//     the cascade: tables, menu items, orders, hours, table reservations),
+//   - employees whose id starts with `ce2e` (they belong to the persistent partner account),
+//   - sites whose id starts with `ce2e` (cascades: seats, units, reservations, orders, products,
+//     rental items + bookings, site-level fees, till entries, cap entries, working hours),
 //   - manage tokens whose id starts with `ce2e`,
 //   - guest users `@e2e.sunbnb.invalid`.
 // It never deletes the persistent e2e partner rows (User / PartnerAccount / Subscription): their
@@ -25,6 +28,7 @@ import { E2E_GUEST_EMAIL_DOMAIN, E2E_ID_PREFIX } from './ids'
 export interface SweepCounts {
   invoices: number
   sites: number
+  restaurants: number
   tokens: number
   guests: number
 }
@@ -64,20 +68,40 @@ export async function sweep(): Promise<SweepCounts> {
     return tx.invoice.deleteMany({ where: { accountId: { in: accountIds } } })
   })
 
+  // Restaurants: `table_tab.table_id → restaurant_table` is RESTRICT, so the tabs go before the
+  // restaurant's cascade reaches its tables (`Order.tabId` is SET NULL; the orders, menu items,
+  // tables, hours and table reservations then cascade from the restaurant). `Site.restaurantId`
+  // and `Restaurant.siteId` are plain columns, so sites and restaurants delete independently.
+  await prisma.tableTab.deleteMany({ where: { restaurantId: { startsWith: E2E_ID_PREFIX } } })
+  const restaurants = await prisma.restaurant.deleteMany({ where: { id: { startsWith: E2E_ID_PREFIX } } })
+  // Employees hang off the PERSISTENT partner account (cascade from PartnerAccount only), so the
+  // e2e ones are deleted by id; their till entries / bookings keep a NULL employee (SET NULL)
+  // until the site cascade removes them.
+  await prisma.employee.deleteMany({ where: { id: { startsWith: E2E_ID_PREFIX } } })
+
+  // Cascades from the site: seats, units, reservations, orders (+ items), products, rental
+  // items and bookings, till entries, site-level fees, linked table tabs.
   const sites = await prisma.site.deleteMany({ where: { id: { startsWith: E2E_ID_PREFIX } } })
   const tokens = await prisma.securityToken.deleteMany({ where: { id: { startsWith: E2E_ID_PREFIX } } })
   const guests = await prisma.user.deleteMany({
     where: { email: { endsWith: `@${E2E_GUEST_EMAIL_DOMAIN}` }, partnerAccount: null },
   })
 
-  return { invoices: invoices.count, sites: sites.count, tokens: tokens.count, guests: guests.count }
+  return {
+    invoices: invoices.count,
+    sites: sites.count,
+    restaurants: restaurants.count,
+    tokens: tokens.count,
+    guests: guests.count,
+  }
 }
 
 /** What a sweep would still find — the "no leftovers" check. */
-export async function leftovers(): Promise<{ sites: number; guests: number }> {
-  const [sites, guests] = await Promise.all([
+export async function leftovers(): Promise<{ sites: number; restaurants: number; guests: number }> {
+  const [sites, restaurants, guests] = await Promise.all([
     prisma.site.count({ where: { id: { startsWith: E2E_ID_PREFIX } } }),
+    prisma.restaurant.count({ where: { id: { startsWith: E2E_ID_PREFIX } } }),
     prisma.user.count({ where: { email: { endsWith: `@${E2E_GUEST_EMAIL_DOMAIN}` } } }),
   ])
-  return { sites, guests }
+  return { sites, restaurants, guests }
 }

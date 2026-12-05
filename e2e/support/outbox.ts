@@ -34,3 +34,4 @@ export function clearOutbox(): void {
 }
 
 export const CONFIRMATION_SUBJECT = /^Booking Confirmed/
+export const RENTAL_CONFIRMATION_SUBJECT = /^Equipment Rental Confirmed/

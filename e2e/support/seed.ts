@@ -1,3 +1,4 @@
+import { randomBytes } from 'crypto'
 import { prisma } from './prisma'
 import { e2eId } from './ids'
 
@@ -91,6 +92,10 @@ export interface SiteHandle {
   /** The guest service fee this site resolves to (site-level fee row; 0 on an unpaid site). */
   fee: number
   timeZone: string
+  /** `Site.code` (`S-XXXXXX`), the key of the printed QR routes `/q/[site]…`; null when not asked for. */
+  code: string | null
+  /** `Site.slug`, the key of the brand page `/s/[slug]`; null when not asked for. */
+  slug: string | null
 }
 
 export interface SeedSiteInput {
@@ -106,6 +111,28 @@ export interface SeedSiteInput {
    */
   fee?: number
   label?: string
+  /** Mint a `Site.code` so the canonical QR routes resolve (and the legacy POS routes redirect). */
+  code?: boolean
+  /** Give the site a slug so `/s/[slug]` (the standard branded page) resolves. */
+  slug?: boolean
+  /** `Site.features`; the column default is `['sunbeds']`. */
+  features?: string[]
+  /** `Site.orderPaymentType` — how F&B orders are paid (see seedProducts). */
+  orderPaymentType?: string
+  /** `Site.appSalesEnabled` — the F&B menu on the reservation page needs it. */
+  appSales?: boolean
+  /** `Site.rentalPaymentType` (`'paid'` charges rentals online; default falls back to `type`). */
+  rentalPaymentType?: string
+  /** Extra fixed site-level fee rows, by `ServiceFee.serviceCode` (e.g. the F&B / rental codes). */
+  fees?: Record<string, number>
+}
+
+// Crockford alphabet of `@repo/data/site-code` (no I, L, O, U).
+const SITE_CODE_ALPHABET = '0123456789ABCDEFGHJKMNPQRSTVWXYZ'
+function siteCode(): string {
+  let body = ''
+  for (const byte of randomBytes(6)) body += SITE_CODE_ALPHABET[byte & 31]
+  return `S-${body}`
 }
 
 /**
@@ -120,6 +147,8 @@ export async function seedSite(input: SeedSiteInput): Promise<SiteHandle> {
   const fee = input.paid ? (input.fee ?? DEFAULT_FEE) : 0
   const name = `E2E ${input.label ?? (input.paid ? 'Paid' : 'Free')} Beach ${id.slice(-5)}`
   const timeZone = 'Europe/Madrid'
+  const code = input.code ? siteCode() : null
+  const slug = input.slug ? `e2e-${id.slice(4)}` : null
 
   await prisma.site.create({
     data: {
@@ -133,6 +162,12 @@ export async function seedSite(input: SeedSiteInput): Promise<SiteHandle> {
       type: input.paid ? 'paid' : 'unpaid',
       price: input.paid ? price : null,
       vat: E2E_VAT,
+      code,
+      slug,
+      ...(input.features ? { features: input.features } : {}),
+      ...(input.orderPaymentType ? { orderPaymentType: input.orderPaymentType } : {}),
+      ...(input.rentalPaymentType ? { rentalPaymentType: input.rentalPaymentType } : {}),
+      ...(input.appSales ? { appSalesEnabled: true } : {}),
     },
   })
 
@@ -152,8 +187,21 @@ export async function seedSite(input: SeedSiteInput): Promise<SiteHandle> {
       },
     })
   }
+  for (const [serviceCode, feeAmount] of Object.entries(input.fees ?? {})) {
+    await seedSiteFee(id, serviceCode, feeAmount)
+  }
 
-  return { id, name, partner, paid: input.paid, price, fee, timeZone }
+  return { id, name, partner, paid: input.paid, price, fee, timeZone, code, slug }
+}
+
+/** A fixed SITE-level `ServiceFee` row (top of the cascade) for one service code. */
+export async function seedSiteFee(siteId: string, serviceCode: string, feeAmount: number): Promise<void> {
+  const settings =
+    (await prisma.settings.findFirst({ where: { country: 'ES' } })) ?? (await prisma.settings.findFirst())
+  if (!settings) throw new Error('No Settings row in the dev database — cannot seed a service fee.')
+  await prisma.serviceFee.create({
+    data: { id: e2eId(), settingsId: settings.id, siteId, serviceCode, chargeType: 'fixed', feeAmount },
+  })
 }
 
 // ─── Seats ───────────────────────────────────────────────────────────────────
@@ -206,7 +254,218 @@ export async function seedSeats(
 export async function seedManageToken(partner: PartnerHandle): Promise<{ id: string }> {
   const id = e2eId()
   await prisma.securityToken.create({
-    data: { id, userId: partner.userId, expires: new Date(Date.now() + 24 * 60 * 60 * 1000) },
+    // `resources` must name the surface: the manage page takes 'all' or 'manage_site', the
+    // restaurant orders page only 'all' (the column default is []).
+    data: { id, userId: partner.userId, resources: ['all'], expires: new Date(Date.now() + 24 * 60 * 60 * 1000) },
   })
   return { id }
+}
+
+// ─── F&B products (site menu, ordered from /reservations/[id]) ───────────────
+
+export interface ProductHandle {
+  id: string
+  name: string
+  /** Gross price the guest sees (`Product.totalPrice`). */
+  gross: number
+}
+
+/**
+ * Active `Product` rows on a site. `price` is net, `tax` the VAT RATE (%), `totalPrice` gross.
+ * The "Food & Drinks" button on the reservation page additionally needs `Site.appSalesEnabled`
+ * and a resolvable `food-and-beverage` service fee (seed one with `fees`), and paid ordering
+ * needs `orderPaymentType ?? type` to be exactly `'paid'`.
+ */
+export async function seedProducts(
+  site: SiteHandle,
+  items: Array<{ name: string; gross: number; category?: string }>,
+): Promise<ProductHandle[]> {
+  const out: ProductHandle[] = []
+  for (const item of items) {
+    const id = e2eId()
+    const net = Math.round((item.gross / 1.1) * 100) / 100
+    await prisma.product.create({
+      data: {
+        id,
+        siteId: site.id,
+        name: item.name,
+        price: net,
+        tax: 10,
+        totalPrice: item.gross,
+        category: item.category ?? 'food',
+      },
+    })
+    out.push({ id, name: item.name, gross: item.gross })
+  }
+  return out
+}
+
+// ─── Rental items ────────────────────────────────────────────────────────────
+
+export interface RentalItemHandle {
+  id: string
+  name: string
+  pricePerDay: number | null
+  pricePerHour: number | null
+  totalQuantity: number
+}
+
+/**
+ * Active `RentalItem` rows. The site needs `features` to include `'rentals'`. Items priced per
+ * day only pin the funnel to DAYS mode (no Hours/Days toggle, no working hours needed).
+ */
+export async function seedRentalItems(
+  site: SiteHandle,
+  items: Array<{ name: string; pricePerDay?: number; pricePerHour?: number; totalQuantity?: number }>,
+): Promise<RentalItemHandle[]> {
+  const out: RentalItemHandle[] = []
+  for (const item of items) {
+    const row = {
+      id: e2eId(),
+      name: item.name,
+      pricePerDay: item.pricePerDay ?? null,
+      pricePerHour: item.pricePerHour ?? null,
+      totalQuantity: item.totalQuantity ?? 3,
+    }
+    await prisma.rentalItem.create({ data: { ...row, siteId: site.id, category: 'other', active: true } })
+    out.push(row)
+  }
+  return out
+}
+
+// ─── Restaurant (dine-in tabs, table bookings) ───────────────────────────────
+
+export interface RestaurantHandle {
+  id: string
+  name: string
+  slug: string
+  /** The linked site, when there is one (the fee then resolves through the SITE rail). */
+  siteId: string | null
+  tables: Array<{ id: string; number: number; capacity: number }>
+  menu: Array<{ id: string; name: string; gross: number }>
+}
+
+export interface SeedRestaurantInput {
+  partner: PartnerHandle
+  /** Link the restaurant to this site (`Restaurant.siteId` + `Site.restaurantId`). */
+  site?: SiteHandle
+  dineIn?: boolean
+  tables?: Array<{ capacity: number; requiresDeposit?: boolean; depositPerGuest?: number }>
+  menu?: Array<{ name: string; gross: number }>
+  /** `'deposit'` + a table with `requiresDeposit` makes an online booking carry a deposit. */
+  noShowPolicy?: 'none' | 'deposit'
+  /** Open 00:00–23:59 every day, so a slot always exists for table bookings. */
+  alwaysOpen?: boolean
+}
+
+/**
+ * A restaurant with tables and a menu. Ids are `ce2e…` (menu item ids must be CUID-shaped or
+ * placing an order fails with "Invalid product ID"). The `restaurants` feature flag defaults to
+ * ON in development; dine-in and bookings also need the partner's plan (`FOOD_AND_BEVERAGE`),
+ * which the persistent PRO partner has.
+ */
+export async function seedRestaurant(input: SeedRestaurantInput): Promise<RestaurantHandle> {
+  const id = e2eId()
+  const name = `E2E Bistro ${id.slice(-5)}`
+  const slug = `e2e-${id.slice(4)}`
+  await prisma.restaurant.create({
+    data: {
+      id,
+      slug,
+      name,
+      partnerAccountId: input.partner.userId,
+      siteId: input.site?.id ?? null,
+      timeZone: 'Europe/Madrid',
+      dineInEnabled: input.dineIn ?? false,
+      noShowPolicy: input.noShowPolicy ?? 'none',
+    },
+  })
+  if (input.site) await prisma.site.update({ where: { id: input.site.id }, data: { restaurantId: id } })
+
+  const tables: RestaurantHandle['tables'] = []
+  for (const [i, t] of (input.tables ?? [{ capacity: 4 }]).entries()) {
+    const table = { id: e2eId(), number: i + 1, capacity: t.capacity }
+    await prisma.table.create({
+      data: {
+        ...table,
+        restaurantId: id,
+        status: 'active',
+        requiresDeposit: t.requiresDeposit ?? null,
+        depositPerGuest: t.depositPerGuest ?? null,
+      },
+    })
+    tables.push(table)
+  }
+
+  const menu: RestaurantHandle['menu'] = []
+  for (const [i, m] of (input.menu ?? []).entries()) {
+    const item = { id: e2eId(), name: m.name, gross: m.gross }
+    await prisma.menuItem.create({
+      data: {
+        id: item.id,
+        restaurantId: id,
+        name: m.name,
+        price: Math.round((m.gross / 1.1) * 100) / 100,
+        tax: 10,
+        totalPrice: m.gross,
+        category: 'main',
+        displayOrder: i,
+      },
+    })
+    menu.push(item)
+  }
+
+  if (input.alwaysOpen) {
+    for (let day = 0; day < 7; day++) {
+      await prisma.restaurantHours.create({
+        data: { id: e2eId(), restaurantId: id, day, openTime: '00:00', closeTime: '23:59' },
+      })
+    }
+  }
+
+  return { id, name, slug, siteId: input.site?.id ?? null, tables, menu }
+}
+
+// ─── A booking that already exists ───────────────────────────────────────────
+
+/**
+ * A sunbed reservation written straight into the DB for today (venue-day bounds are close
+ * enough in UTC for the flows that start from an existing booking: F&B ordering, recovery).
+ * Owned by an anonymous guest (`anonId`); `userId` is the site owner, as the booking action
+ * writes for anonymous guests.
+ */
+export async function seedReservation(
+  site: SiteHandle,
+  seats: SeatHandle[],
+  opts: { anonId: string; status?: string; guestEmail?: string; paymentAmount?: number },
+): Promise<{ id: string; from: Date; to: Date }> {
+  const id = e2eId()
+  const from = new Date()
+  from.setHours(0, 0, 0, 0)
+  const to = new Date(from.getTime() + 24 * 60 * 60 * 1000 - 1)
+  await prisma.reservation.create({
+    data: {
+      id,
+      userId: site.partner.userId,
+      siteId: site.id,
+      status: opts.status ?? 'complete',
+      type: 'days',
+      from,
+      to,
+      anonId: opts.anonId,
+      guestEmail: opts.guestEmail ?? null,
+      paymentAmount: opts.paymentAmount ?? null,
+      items: { connect: seats.map((s) => ({ id: s.id })) },
+    },
+  })
+  return { id, from, to }
+}
+
+// ─── Employee (manage-grid worker) ───────────────────────────────────────────
+
+/** An active `Employee` of the partner account. Optional for every manage action (no PIN, no till session). */
+export async function seedEmployee(partner: PartnerHandle, name = 'E2E Worker'): Promise<{ id: string; name: string }> {
+  const id = e2eId()
+  await prisma.employee.create({ data: { id, accountId: partner.userId, name, active: true } })
+  return { id, name }
 }

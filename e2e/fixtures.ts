@@ -33,6 +33,19 @@ export const test = base.extend<Fixtures>({
       }
     }
     page.on('load', () => void dismissCookie())
+    // `next dev` mounts its dev-tools overlay (<nextjs-portal>, bottom-left, with an "N Issues"
+    // badge once the page logs an error). It is not part of the product and it intercepts
+    // pointer events over whatever sits in that corner (the POS RESERVE button, the manage
+    // worker button) — hide it before any page script runs.
+    await page.addInitScript(() => {
+      const hide = () => {
+        const style = document.createElement('style')
+        style.textContent = 'nextjs-portal { display: none !important; pointer-events: none !important; }'
+        document.documentElement.appendChild(style)
+      }
+      if (document.documentElement) hide()
+      else document.addEventListener('DOMContentLoaded', hide)
+    })
     await use(page)
   },
 })

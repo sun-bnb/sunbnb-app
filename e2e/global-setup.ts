@@ -41,7 +41,7 @@ async function probe(app: string, url: string, mode: E2EMode): Promise<void> {
   }
 }
 
-async function warmUp(mode: E2EMode): Promise<void> {
+async function warmUp(_mode: E2EMode): Promise<void> {
   // A CUID-shaped id that matches nothing: the routes compile, no row is needed.
   const none = `${E2E_ID_PREFIX}0warmup00000000000000`
   const day = new Date().toISOString()
@@ -55,8 +55,23 @@ async function warmUp(mode: E2EMode): Promise<void> {
     '/payment/complete',
     '/sign-in',
     '/api/auth/csrf',
+    // QR / POS, brand page, F&B, dine-in, rentals, table bookings.
+    '/q/S-000000',
+    '/q/S-000000/1-1-1',
+    `/sites/${none}/pos`,
+    `/sites/${none}/pos/${none}`,
+    '/s/e2e-warmup',
+    `/tables/${none}`,
+    `/tabs/${none}/receipt`,
+    `/reservations/rental/${none}`,
+    `/api/sites/${none}/rental-availability?from=${day}&to=${new Date(Date.now() + 3_600_000).toISOString()}`,
+    `/sites/${none}/table`,
+    `/table-reservations/${none}`,
+    `/api/restaurants/${none}/availability?date=${day.slice(0, 10)}&partySize=2`,
+    '/api/reconcile',
   ]
-  const partner = mode === 'demo' ? ['/'] : ['/']
+  // The token-gated staff surfaces (an unknown key still compiles the route).
+  const partner = ['/', `/sites/${none}/manage/sunbeds?key=${none}`, `/restaurants/${none}/orders?key=${none}`]
   const api = await request.newContext({ ignoreHTTPSErrors: true })
   try {
     for (const [base, paths] of [[USER_APP, user], [PARTNER_APP, partner]] as const) {
@@ -92,7 +107,7 @@ export default async function globalSetup(_config: FullConfig): Promise<void> {
   await probe('partner', `${PARTNER_APP}/`, mode)
 
   const swept = await sweep()
-  if (swept.sites || swept.guests || swept.invoices || swept.tokens) {
+  if (swept.sites || swept.restaurants || swept.guests || swept.invoices || swept.tokens) {
     console.log(`[e2e] swept leftovers of an earlier run: ${JSON.stringify(swept)}`)
   }
   await ensurePartners(['demo'])

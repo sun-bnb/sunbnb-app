@@ -32,7 +32,7 @@ runs as two separate passes, each booting its own servers:
 | `live` | `viva`, `card-present` (2) · `mollie`, `stripe`, `failures` (1) | as shown |
 
 A project is a directory; a directory that does not exist yet just has no tests (today: `smoke`,
-`demo`, `free`). Criticality is the `@critical` tag. The old `tests/layer-N/` scaffolds
+`demo`, `free`, `cash`). Criticality is the `@critical` tag. The old `tests/layer-N/` scaffolds
 (`test.fixme` placeholders, [LAYERS.md](./LAYERS.md)) belong to no project and are not run; they
 are folded into this grouping as the track proceeds.
 
@@ -106,19 +106,50 @@ support/
   env.ts               # mode, app URLs, overlay parser, outbox path
   prisma.ts            # PrismaClient bound to the dev DB (not @repo/data); db.ts = raw psql()
   ids.ts               # e2eId() / guestEmail()
-  seed.ts              # seedPartner, seedSite({ provider, paid, price, fee }), seedSeats, seedManageToken
-  sweep.ts             # FK-safe delete of everything the suite created
+  seed.ts              # seedPartner, seedSite({ provider, paid, price, fee, code, slug, features, fees… }),
+                       # seedSeats, seedProducts, seedRentalItems, seedRestaurant (tables, menu, hours,
+                       # deposit), seedReservation, seedEmployee, seedManageToken
+  sweep.ts             # FK-safe delete of everything the suite created (rewinds the Veri*factu head)
   auth.ts              # withAnonId (localStorage `sunbnb-anonId`), signInGuest (credentials)
-  booking.ts           # consumer booking-funnel driver (selectors live here)
+  booking.ts           # consumer booking-funnel driver (/sites/[id], /s/[slug])
+  pos.ts               # QR / POS pages driver + `hydrated()` (wait for React before a first click)
+  dine.ts              # dine-in table page driver (placeRound)
+  manage.ts            # partner manage grid: openManage, tapSeat, presetWorker, openRentOut, …
+  cron.ts              # runReconcile, runCleanup (GLOBAL + destructive), backdate
   outbox.ts            # read the JSONL email outbox
-  invariants.ts        # assertSettled(payable), assertNoOrphans(siteId)
-  manage.ts            # partner manage-grid helpers (longPress / multiselect / manageUrl)
+  invariants.ts        # assertSettled(payable), assertNoOrphans(siteId), public availability reads
 tests/
-  smoke.spec.ts        # user app boots and renders
+  smoke.spec.ts             # user app boots and renders
   free/sunbed-web.spec.ts   # pay-at-the-venue one-day booking
   demo/sunbed-web.spec.ts   # paid demo booking: venue price + fee, one / two seats, signed-in
+  demo/sunbed-qr.spec.ts    # /q/[site], /q/[site]/[unit], legacy /sites/[id]/pos[/itemId], /s/[slug]
+  demo/fnb-order.spec.ts    # F&B from /reservations/[id]: its own payment, its own fee
+  demo/dine-in-tab.spec.ts  # /tables/[tableId]: two rounds, Close & pay, receipt; legacy dine alias
+  demo/rental.spec.ts       # two rental items in one payment: fee once (lowest-id booking), stock
+  demo/table-deposit.spec.ts# /sites/[id]/table with a deposit → held; no fee, no invoice
+  demo/collect.spec.ts      # manage grid: walk-in → Card (QR) collect (sunbed; rental = expected fail)
+  demo/recovery.spec.ts     # reconcile finishes a paid reservation whose confirmation never ran
   demo/refund.spec.ts       # fixme — see the file
+  cash/walk-in.spec.ts      # manage grid cash walk-in; refund (till void + credit note)
+  cash/rental.spec.ts       # cash walk-in rental
+  cash/tab.spec.ts          # staff settle a dine-in tab in cash (kitchen screen)
 ```
+
+`assertSettled` kinds: `reservation`, `order`, `rental-group`, `tab` (paid / cash), `table-deposit`,
+`cash-reservation`, `cash-rental`. Which payables email a confirmation: sunbed booking ("Booking
+Confirmed", only when the booking has a guest address — QR/POS and staff walk-ins have none), rental
+group ("Equipment Rental Confirmed", one per group), table booking ("Reservation confirmed at …");
+F&B orders and dine-in tabs send none. Cash sales: one un-voided `till_entry` + a PARTNER receipt,
+never a PLATFORM invoice (a cash TAB has no till entry — `till_entry` has no tab column).
+
+Expected failures (`test.fail()`, each with the file:line of the product gap in the spec): the
+canonical seat QR cannot book, the POS pay step hides the fee, the demo walk-in rental collect skips
+the fee snapshot. They flip to "unexpectedly passed" when the product is fixed — remove the marker then.
+
+Two harness mechanics worth knowing: (1) pages are server-rendered, so a button is clickable before
+React attached its handler — wait with `hydrated(locator)` before the first click on a page;
+(2) `next dev` mounts a dev-tools overlay (`<nextjs-portal>`) that intercepts clicks in the
+bottom-left corner — `fixtures.ts` hides it.
 
 Specs import `test` / `expect` from `../../fixtures`, **not** from `@playwright/test` directly, so
 every test gets the cookie-banner dismiss and the `pageErrors` collector for free. **Every spec

@@ -13,8 +13,13 @@ import type { SiteHandle } from './seed'
 export const euro = (amount: number) => `€${amount.toFixed(2)}`
 
 /** Open the site and wait until a seat is preselected and Reserve is live. */
-export async function openSite(page: Page, site: SiteHandle, seatCount: number): Promise<void> {
-  await page.goto(`/sites/${site.id}`)
+export async function openSite(
+  page: Page,
+  site: SiteHandle,
+  seatCount: number,
+  path: string = `/sites/${site.id}`,
+): Promise<void> {
+  await page.goto(path)
   const selected = seatCount === 1 ? '1 sunbed' : `${seatCount} sunbeds`
   await expect(page.getByText(selected, { exact: true }).filter({ visible: true })).toBeVisible({ timeout: 45_000 })
   await expect(reserveButton(page)).toBeEnabled()
