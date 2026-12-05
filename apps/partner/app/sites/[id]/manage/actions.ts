@@ -13,6 +13,7 @@ import {
 } from '@repo/data/reservations'
 import { issueReservationRefund } from '@repo/data/refund'
 import { guestTotal } from '@repo/data/guest-fee'
+import { guestChargeForRental } from '@repo/data/guest-charge'
 import { guestFeeFields } from '@/lib/guest-fee-fields'
 import {
   reverifyAndFinalizeReservation,
@@ -2376,12 +2377,20 @@ export async function collectRentalPayment(
 
   // Demo: skip the real provider — stamp a shared demo ref and move to processing.
   if (DEMO_MODE) {
-    await prisma.rentalBooking.updateMany({
-      where: { id: { in: bookingIds } },
-      data: { paymentRef: `pi_demo_${Date.now()}`, status: RENTAL_PROCESSING },
-    })
+    // Same guest-fee snapshot as the real rail (track 035): on the group's lowest-id booking
+    // only. Without it the demo collection is invoiced as a legacy payable.
+    const charge = await guestChargeForRental(bookingIds)
+    const [anchorId] = [...bookingIds].sort()
+    await prisma.$transaction([
+      prisma.rentalBooking.updateMany({
+        where: { id: { in: bookingIds } },
+        data: { paymentRef: `pi_demo_${Date.now()}`, status: RENTAL_PROCESSING, guestServiceFee: null },
+      }),
+      prisma.rentalBooking.update({ where: { id: anchorId! }, data: { guestServiceFee: charge.fee } }),
+    ])
     revalidatePath(`/sites/${siteId}/manage`)
-    return { status: 'ok', amount, demo: true, bookingId: primaryId }
+    const demoFee = charge.fee > 0 ? { guestServiceFee: charge.fee, guestTotal: charge.guestTotal } : {}
+    return { status: 'ok', amount, ...demoFee, demo: true, bookingId: primaryId }
   }
 
   const consumerAppUrl = process.env.CONSUMER_APP_URL

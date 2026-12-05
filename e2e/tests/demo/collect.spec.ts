@@ -67,21 +67,8 @@ test('walk-in collected by Card (QR): modal shows venue + fee, settles with PART
 })
 
 test('walk-in RENTAL collected by card: guest total with fee, PARTNER + GUEST invoices', async ({ page }) => {
-  // PRODUCT GAP (track 036 P0, 2026-12-05) — the DEMO branch of the walk-in rental card collect
-  // is still on the legacy fee path (the same class as G12, fixed for reservations in track 035).
-  // `collectRentalPayment`'s demo branch stamps the `pi_demo_` ref with NO guest-fee snapshot
-  // (apps/partner/app/sites/[id]/manage/actions.ts:2377-2385); the live branch right below it
-  // goes through `createRentalBookingMolliePayment`, which snapshots the fee and returns
-  // `guestServiceFee` / `guestTotal` to the modal. So in demo mode:
-  //   - the collect modal shows the venue amount only (no "Includes Sunbnb service fee" line),
-  //   - `RentalBooking.guestServiceFee` stays NULL,
-  //   - `processConfirmedRentalBooking` takes the NULL-snapshot (legacy) branch
-  //     (packages/data/src/payment.ts:1333) and bills the fee to the VENUE as a B2B PLATFORM
-  //     commission invoice instead of a B2C PLATFORM invoice to the guest.
-  // Observed: guestServiceFee NULL. Expected (track 035: uniform across every payable and rail
-  // except cash; the sunbed walk-in collect above already does this in demo mode): modal shows
-  // venue + fee, snapshot written, GUEST invoice.
-  test.fail()
+  // Regression (track 036 P0): the demo branch of `collectRentalPayment` once stamped the demo
+  // ref without the guest-fee snapshot, so the walk-in rental was invoiced as a legacy payable.
   const RENTAL_FEE = 0.6
   const site = await seedSite({
     provider: 'demo',
