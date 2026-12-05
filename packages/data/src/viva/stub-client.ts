@@ -9,12 +9,23 @@
  * asserting on it, can drive every branch on demand without waiting or mocking
  * `fetch`.
  *
- * **Module-level store.** Different importers within one process (a partner
+ * **Magic amounts** (track 036). The collect flow mints the `sessionId` on the
+ * server (a random UUID), so the markers above cannot be reached from a browser
+ * or an e2e test. A sale's AMOUNT can: it is the guest total, which a test
+ * controls through the seeded price and fee.
+ *   - amount in cents ending in `13` (e.g. 10.13 EUR) → `declined` at once;
+ *   - amount in cents ending in `14` (e.g. 10.14 EUR) → never resolves: the
+ *     session stays `pending` until it is aborted.
+ * A sessionId marker wins over a magic amount. Refunds are not affected.
+ *
+ * **Process-wide store.** Different importers within one process (a partner
  * dev-server route that creates the session, a poll endpoint that reads it)
  * must see the same session — mirrors the real API, where the session lives
- * server-side at Viva regardless of which of our routes calls in. This also
- * means state bleeds across tests in the same file unless `stubState.reset()`
- * runs in `beforeEach`.
+ * server-side at Viva regardless of which of our routes calls in. The store is
+ * held on `globalThis` (as in `checkout-stub.ts`): Next dev compiles routes and
+ * server actions into separate module graphs and re-evaluates a module on a
+ * recompile, so a module-level Map would lose or hide sessions. State bleeds
+ * across tests in the same file unless `stubState.reset()` runs in `beforeEach`.
  */
 
 import {
@@ -40,6 +51,10 @@ export const DEFAULT_RESOLVE_AFTER_MS = 4_000
 const DECLINE_MARKER = 'decline'
 const ABORT_MARKER = 'abort'
 
+/** Magic amounts (see the file header): the last two digits of the sale amount in cents. */
+export const STUB_DECLINE_CENTS = 13
+export const STUB_NEVER_RESOLVE_CENTS = 14
+
 interface StubRecord {
   sessionId: string
   state: VivaSessionState
@@ -49,15 +64,21 @@ interface StubRecord {
   timer: ReturnType<typeof setTimeout> | null
 }
 
-/** Module-level so every importer in this process shares one view of session state. */
-const store = new Map<string, StubRecord>()
+/** On globalThis so every module graph in this process shares one view of session state. */
+const STORE_KEY = '__sunbnbVivaTerminalStub'
+const g = globalThis as unknown as Record<string, Map<string, StubRecord> | undefined>
+const store: Map<string, StubRecord> = (g[STORE_KEY] ??= new Map<string, StubRecord>())
 
 let resolveAfterMsOverride: number | null = null
 
-function markerState(sessionId: string): 'approved' | 'declined' | 'aborted' {
-  const lower = sessionId.toLowerCase()
+/** What a new sale does: resolve at once (`declined` / `aborted`), auto-approve after the delay, or hang. */
+function plannedOutcome(req: VivaSaleRequest): 'approved' | 'declined' | 'aborted' | 'never' {
+  const lower = req.sessionId.toLowerCase()
   if (lower.includes(DECLINE_MARKER)) return 'declined'
   if (lower.includes(ABORT_MARKER)) return 'aborted'
+  const tail = Math.abs(Math.trunc(req.amount)) % 100
+  if (tail === STUB_DECLINE_CENTS) return 'declined'
+  if (tail === STUB_NEVER_RESOLVE_CENTS) return 'never'
   return 'approved'
 }
 
@@ -86,10 +107,10 @@ export function createStubVivaClient(options?: { resolveAfterMs?: number }): Viv
         throw new Error(`Stub Viva session already exists: ${req.sessionId}`)
       }
 
-      const forced = markerState(req.sessionId)
+      const forced = plannedOutcome(req)
       const record: StubRecord = {
         sessionId: req.sessionId,
-        state: forced === 'approved' ? 'pending' : forced,
+        state: forced === 'approved' || forced === 'never' ? 'pending' : forced,
         amount: req.amount,
         transactionId: nextTransactionId(),
         resolveAt: Date.now() + resolveAfterMs,
@@ -97,7 +118,8 @@ export function createStubVivaClient(options?: { resolveAfterMs?: number }): Viv
       }
 
       if (forced === 'approved') {
-        // No marker — simulate the terminal taking `resolveAfterMs` to resolve.
+        // No marker — simulate the terminal taking `resolveAfterMs` to resolve. Looked up by id at
+        // fire time, so the timer works whichever module graph created the session.
         record.timer = setTimeout(() => {
           const current = store.get(req.sessionId)
           if (current && current.state === 'pending') {

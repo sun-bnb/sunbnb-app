@@ -228,3 +228,74 @@ describe('createStubVivaClient — searchDevices', () => {
     expect(devices.every((d) => d.statusId === 1)).toBe(true)
   })
 })
+
+describe('createStubVivaClient — magic amounts (track 036: the server mints the sessionId)', () => {
+  it('an amount whose cents end in 13 declines at once, with no transaction', async () => {
+    const client = createStubVivaClient({ resolveAfterMs: 100 })
+    await client.createSale(saleReq({ amount: 1013 }))
+    const session = await client.getSession('session-1')
+    expect(session.state).toBe('declined')
+    expect(session.transactionId).toBeUndefined()
+    vi.advanceTimersByTime(10_000)
+    expect((await client.getSession('session-1')).state).toBe('declined')
+  })
+
+  it('an amount whose cents end in 14 never resolves: pending until aborted', async () => {
+    const client = createStubVivaClient({ resolveAfterMs: 100 })
+    await client.createSale(saleReq({ amount: 2514 }))
+    expect((await client.getSession('session-1')).state).toBe('pending')
+    vi.advanceTimersByTime(60 * 60 * 1000)
+    expect((await client.getSession('session-1')).state).toBe('pending')
+
+    expect((await client.abortSession('session-1', 'REG-1')).state).toBe('aborted')
+    expect((await client.getSession('session-1')).state).toBe('aborted')
+  })
+
+  it('only the last two digits count: 1300 cents approves, 113 cents declines', async () => {
+    const client = createStubVivaClient({ resolveAfterMs: 100 })
+    await client.createSale(saleReq({ sessionId: 'a', amount: 1300 }))
+    await client.createSale(saleReq({ sessionId: 'b', amount: 113 }))
+    vi.advanceTimersByTime(100)
+    expect((await client.getSession('a')).state).toBe('approved')
+    expect((await client.getSession('b')).state).toBe('declined')
+  })
+
+  it('a sessionId marker wins over a magic amount', async () => {
+    const client = createStubVivaClient({ resolveAfterMs: 100 })
+    await client.createSale(saleReq({ sessionId: 'session-abort-1', amount: 1013 }))
+    expect((await client.getSession('session-abort-1')).state).toBe('aborted')
+  })
+
+  it('a refund of a magic amount is not affected', async () => {
+    const client = createStubVivaClient({ resolveAfterMs: 0 })
+    await client.createSale(saleReq({ amount: 1000 }))
+    vi.advanceTimersByTime(0)
+    await client.refund({
+      sessionId: 'refund-1',
+      parentSessionId: 'session-1',
+      terminalId: '16000010',
+      cashRegisterId: 'REG-1',
+      amount: 1013,
+      isvDetails: { terminalMerchantId: 'merchant-1' },
+    })
+    expect((await client.getSession('refund-1')).state).toBe('approved')
+  })
+})
+
+describe('createStubVivaClient — process-wide store', () => {
+  it('keeps sessions on globalThis, so a re-evaluated module (Next dev recompile) still sees them', async () => {
+    const client = createStubVivaClient({ resolveAfterMs: 100 })
+    await client.createSale(saleReq({ sessionId: 'survivor' }))
+
+    vi.resetModules()
+    const fresh = await import('./stub-client')
+    expect(fresh.createStubVivaClient).not.toBe(createStubVivaClient)
+    expect((await fresh.createStubVivaClient().getSession('survivor')).state).toBe('pending')
+
+    // The timer armed by the first module instance resolves the session the second one reads.
+    vi.advanceTimersByTime(100)
+    expect((await fresh.createStubVivaClient().getSession('survivor')).state).toBe('approved')
+    fresh.stubState.reset()
+    expect((await client.getSession('survivor')).state).toBe('unknown')
+  })
+})
