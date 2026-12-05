@@ -46,6 +46,7 @@ import {
   OP_NO_SHOW,
   OP_RETURNED,
   RENTAL_CANCELED,
+  RENTAL_NON_BLOCKING_STATUSES,
 } from './reservation-status'
 import { siteDayBounds } from './site-day'
 
@@ -488,6 +489,7 @@ export async function createRentalBookingsWithGuard(
           rentalItemId: booking.rentalItemId,
           siteId: booking.siteId,
           operationalStatus: { notIn: nonBlockingOpStatuses as string[] },
+          status: { notIn: [...RENTAL_NON_BLOCKING_STATUSES] },
           from: { lt: booking.to },
           to: { gt: booking.from },
         },

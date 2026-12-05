@@ -125,6 +125,13 @@ export const RENTAL_PAYMENT_FAILED = 'payment_failed' as const
 export const RENTAL_CANCELED = 'canceled' as const
 export const RENTAL_REFUNDED = 'refunded' as const
 
+/**
+ * Payment statuses that hold NO rental stock: the booking was canceled, its payment failed, or it
+ * was refunded. Every stock aggregate filters these out next to the operational-status filter
+ * (cancel / fail / refund write `status`, not `operationalStatus`), or the item stays blocked.
+ */
+export const RENTAL_NON_BLOCKING_STATUSES = [RENTAL_CANCELED, RENTAL_PAYMENT_FAILED, RENTAL_REFUNDED] as const
+
 // ─── Operational Statuses (orthogonal to payment status) ────────────────────
 // These values live on TWO columns: Reservation.operationalStatus (whole-stay
 // legacy, will be retired in P4) and ReservationDay.operationalStatus (per-day

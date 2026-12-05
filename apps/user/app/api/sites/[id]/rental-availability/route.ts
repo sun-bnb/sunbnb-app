@@ -1,7 +1,7 @@
 import { NextRequest } from 'next/server'
 import prisma from '@repo/data/PrismaCient'
 import { isValidEntityId } from '@/app/api/_lib/payment-ids'
-import { OP_RETURNED, RENTAL_CANCELED } from '@repo/data/reservation-status'
+import { OP_RETURNED, RENTAL_CANCELED, RENTAL_NON_BLOCKING_STATUSES } from '@repo/data/reservation-status'
 
 /** Max date range allowed (90 days) to prevent expensive queries. */
 const MAX_RANGE_MS = 90 * 24 * 60 * 60 * 1000
@@ -56,6 +56,7 @@ export async function GET(request: NextRequest, { params }: { params: Promise<{ 
           rentalItemId: item.id,
           siteId: id,
           operationalStatus: { notIn: [OP_RETURNED, RENTAL_CANCELED] },
+          status: { notIn: [...RENTAL_NON_BLOCKING_STATUSES] },
           from: { lt: to },
           to: { gt: from },
         },

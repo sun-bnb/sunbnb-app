@@ -115,7 +115,7 @@ test('guest cancels a paid rental: full refund incl. fee, GUEST credit note, one
 })
 
 test('a canceled (refunded) rental frees its stock', async ({ page, context }) => {
-  // EXPECTED FAILURE — gap G8 (failure test F13, fix M7). The public stock query
+  // REGRESSION (fixed in track 036; was:) gap G8 (failure test F13, fix M7). The public stock query
   // (apps/user/app/api/sites/[id]/rental-availability/route.ts:57) excludes bookings only by
   // `operationalStatus NOT IN ('returned', 'canceled')`; `cancelRentalBooking`
   // (apps/user/app/reservations/rental/[id]/actions.ts:119-128) writes the PAYMENT `status`
@@ -125,11 +125,6 @@ test('a canceled (refunded) rental frees its stock', async ({ page, context }) =
   // (The marker is conditional on exactly that reading.)
   const { site, kayak, board, bookings } = await rentPayAndCancel(page, context, 'viva-refund-stock')
   const stock = await publicRentalAvailability(site.id, bookings[0]!.from, bookings[0]!.to)
-  test.fail(
-    stock.find((s) => s.rentalItemId === kayak.id)?.availableQuantity === 2 &&
-      stock.find((s) => s.rentalItemId === board.id)?.availableQuantity === 1,
-    'G8: a canceled rental still counts as in use',
-  )
   expect(stock.find((s) => s.rentalItemId === kayak.id)?.availableQuantity, 'kayaks free again').toBe(3)
   expect(stock.find((s) => s.rentalItemId === board.id)?.availableQuantity, 'boards free again').toBe(2)
 })
