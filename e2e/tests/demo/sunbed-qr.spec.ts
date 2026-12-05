@@ -52,17 +52,8 @@ async function settle(siteId: string, paid: { id: string; ref: string }, seatIds
 }
 
 test('seat QR /q/[site]/[unit] books and pays the unit @critical', async ({ page, context }) => {
-  // PRODUCT GAP (track 036 P0, 2026-12-05) — the canonical seat QR cannot book at all.
-  // RESERVE sends `siteId: items[0]!.site?.id!`
-  // (apps/user/app/sites/[id]/pos/[itemId]/Reservation.tsx:88), but this route passes the unit's
-  // seats from `resolveQrTarget`, which loads them WITHOUT the `site` relation
-  // (apps/user/app/q/resolve.ts:46; the legacy loader `loadPosUnitByItem` includes it). So
-  // `saveReservationForMultipleItems` gets no siteId and returns `Invalid site ID`
-  // (apps/user/app/sites/[id]/actions.ts:43); the page swallows the error and stays on RESERVE
-  // (state `saving`), no reservation is created. Every printed card of a site WITH a code is
-  // affected, because the legacy seat URL redirects here.
-  // Observed: no Reservation row after RESERVE. Expected: a paid booking, as on the legacy route.
-  test.fail()
+  // Regression (track 036 P0): this route's seats carry no `site` relation, and RESERVE once
+  // sent `items[0].site.id` (undefined) → "Invalid site ID", so no seat QR of a coded site could book.
   const { site, seats } = await seedQrSite({ code: true, unit: true })
   const anonId = await withAnonId(context)
 
@@ -174,15 +165,8 @@ test('brand page /s/[slug] mounts the booking funnel and completes a paid bookin
 })
 
 test('the POS pay step shows the Sunbnb fee and the guest total before payment', async ({ page, context }) => {
-  // PRODUCT GAP (track 036 P0, 2026-12-05) — both POS pages pass their own `preview` to
-  // `PaymentView` (apps/user/app/sites/[id]/pos/Reservation.tsx:145 and
-  // apps/user/app/sites/[id]/pos/[itemId]/Reservation.tsx:300), which REPLACES the
-  // `ReservationItem` block that carries the Subtotal / Sunbnb service fee / Total breakdown
-  // (apps/user/app/payment/CheckoutForm.tsx:29, apps/user/app/payment/ReservationItem.tsx:38).
-  // The preview shows the venue price only ("10 €").
-  // Observed: the guest is charged €10.49 but sees "10 €" and no fee line before paying.
-  // Expected (track 035, EU drip-pricing rule): venue price + fee = total shown before the pay step.
-  test.fail()
+  // Regression (track 036 P0, track 035 drip-pricing rule): the POS pay step once replaced the
+  // Subtotal / fee / Total block with its own preview and showed the venue price only.
   const { site, seats } = await seedQrSite({ code: true, unit: false })
   await withAnonId(context)
 

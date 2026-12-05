@@ -85,7 +85,9 @@ function ReservationButton({
               from: dateRange.from,
               to: dateRange.to,
               type: 'days',
-              siteId: items[0]!.site?.id!,
+              // The venue from the page props: seats loaded by the canonical /q route
+              // (app/q/resolve.ts) carry no `site` relation, so `items[0].site.id` was undefined.
+              siteId: site.id ?? '',
               items: selectedItems,
               userId: session?.user?.id,
               anonId

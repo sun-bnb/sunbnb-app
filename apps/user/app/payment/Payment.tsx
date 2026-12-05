@@ -23,7 +23,7 @@ import { initiateDemoReservationPayment } from './actions'
 import { usesLegacyMollieEndpoint, neutralCheckoutBody } from './checkout-endpoint'
 import { RESERVATION_COMPLETE } from '@repo/data/reservation-status'
 import CheckoutForm from './CheckoutForm'
-import ReservationItem from './ReservationItem'
+import ReservationItem, { ReservationTotals } from './ReservationItem'
 import { Reservation } from '../sites/types'
 import { trackBeginCheckout } from '../analytics/track'
 import { reservationFunnelInput } from '../analytics/reservation'
@@ -140,7 +140,14 @@ export function MolliePayment({
 
   return (
     <div className="px-1.5 pt-1 pb-2">
-      {preview || (
+      {preview ? (
+        <>
+          {preview}
+          <div className="px-1 mb-1 text-black">
+            <ReservationTotals reservation={reservation} />
+          </div>
+        </>
+      ) : (
         <div className="mb-1">
           <ReservationItem reservation={reservation} />
         </div>

@@ -5,7 +5,7 @@ import logger from '@/utils/logger'
 import React from 'react'
 import Button from '@mui/material/Button'
 import { useTranslations } from 'next-intl'
-import ReservationItem from './ReservationItem'
+import ReservationItem, { ReservationTotals } from './ReservationItem'
 import { Reservation } from '../sites/types'
 import { trackBeginCheckout } from '../analytics/track'
 import { reservationFunnelInput } from '../analytics/reservation'
@@ -27,7 +27,16 @@ export function DemoCheckoutForm({
     <>
       <div className="mt-[6px]">
         {
-          preview || (reservation &&
+          preview ? (
+            <>
+              {preview}
+              {reservation && (
+                <div className="px-1 text-black">
+                  <ReservationTotals reservation={reservation} />
+                </div>
+              )}
+            </>
+          ) : (reservation &&
             <div className="mt-[26px] mb-[12px]">
               <ReservationItem reservation={reservation} />
             </div>
