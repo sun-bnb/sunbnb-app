@@ -370,7 +370,18 @@ export default function DineView({
         const data: { id: string; status: string; closedAt: string | null } = await res.json()
 
         if (data.status === 'paid' || data.status === 'settled_cash') {
-          setUiState({ phase: 'paid', paidTotal: prePaidTotal })
+          // Back from a hosted checkout: the id comes from the return URL and the total from
+          // what handlePayClick stored, since neither survived the navigation in state.
+          let storedTotal: number | undefined
+          try {
+            const raw = sessionStorage.getItem(`sunbnb-tab-total-${tabReturnId}`)
+            const parsed = raw === null ? Number.NaN : Number(raw)
+            if (Number.isFinite(parsed)) storedTotal = parsed
+          } catch {
+            /* storage unavailable */
+          }
+          setPaidTabId(tabReturnId)
+          setUiState({ phase: 'paid', paidTotal: prePaidTotal ?? storedTotal })
           return
         }
 
@@ -441,8 +452,16 @@ export default function DineView({
     // Capture totals and the tab id before payment, so the paid state can
     // display the one and link to the receipt for the other.
     if (tab) {
-      setPrePaidTotal(tab.totals.guestTotal ?? tab.totals.payableTotal)
+      const total = tab.totals.guestTotal ?? tab.totals.payableTotal
+      setPrePaidTotal(total)
       setPaidTabId(tab.id)
+      // A hosted checkout (Mollie / Stripe / Viva) is a full navigation: React state is gone on
+      // return, so the paid screen reads the total back from here (see the tabReturn poll).
+      try {
+        sessionStorage.setItem(`sunbnb-tab-total-${tab.id}`, String(total))
+      } catch {
+        /* storage unavailable: the paid screen shows no amount */
+      }
     }
     setUiState({ phase: 'confirm_pay' })
   }

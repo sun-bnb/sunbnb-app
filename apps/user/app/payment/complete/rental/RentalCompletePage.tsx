@@ -17,9 +17,12 @@ export default function RentalCompletePage({
   bookingId,
   initialStatus,
   analytics,
+  anonId,
 }: {
   bookingId: string
   initialStatus: string
+  /** The anonymous guest's ownership token, forwarded to the booking page (absent when signed in). */
+  anonId?: string
   /** Server-computed purchase payload (site + summed paid amount) for GA4. */
   analytics?: { siteId: string; siteName: string | null; amount: number; quantity: number }
 }) {
@@ -39,10 +42,11 @@ export default function RentalCompletePage({
         if (analytics && isPaidPurchase(fetchedBooking, RENTAL_COMPLETE)) {
           trackPurchase({ kind: 'rental', transactionId: bookingId, siteId: analytics.siteId, siteName: analytics.siteName, value: analytics.amount, quantity: analytics.quantity })
         }
-        router.push(`/reservations/rental/${bookingId}`)
+        // Anonymous guests own the booking by anonId; without it the detail page is "No booking found".
+        router.push(`/reservations/rental/${bookingId}${anonId ? `?anonId=${anonId}` : ''}`)
       }
     }
-  }, [fetchedBooking?.status, bookingId, router])
+  }, [fetchedBooking?.status, bookingId, router, anonId])
 
   return (
     <div className="flex flex-col items-center justify-center pt-12" style={{ height: '100dvh' }}>

@@ -62,5 +62,12 @@ export default async function RentalComplete({ searchParams }: SearchParams) {
     quantity: siblings.length,
   }
 
-  return <RentalCompletePage bookingId={booking.id} initialStatus={booking.status} analytics={analytics} />
+  return (
+    <RentalCompletePage
+      bookingId={booking.id}
+      initialStatus={booking.status}
+      analytics={analytics}
+      anonId={sessionUserId ? undefined : anonId}
+    />
+  )
 }

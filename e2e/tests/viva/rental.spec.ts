@@ -95,7 +95,7 @@ test('guest rents two items in one Viva payment: fee once, stock reduced @critic
 })
 
 test('an anonymous guest lands on their booking after paying', async ({ page, context }) => {
-  // EXPECTED FAILURE — product gap on every redirect rail, no track gap id.
+  // REGRESSION (fixed in track 036; was:) product gap on every redirect rail, no track gap id.
   // apps/user/app/payment/complete/rental/RentalCompletePage.tsx:43 forwards with
   // `router.push(`/reservations/rental/${bookingId}`)` — WITHOUT the anonId the complete page was
   // opened with — and apps/user/app/reservations/rental/[id]/page.tsx:42 requires `?anonId=` for
@@ -104,6 +104,5 @@ test('an anonymous guest lands on their booking after paying', async ({ page, co
   // append `&anonId=`). (The marker is conditional on that exact screen.)
   await rentAndPayOnViva(page, context, 'viva-rental-land')
   await page.waitForLoadState('networkidle')
-  test.fail(await page.getByText('No booking found').isVisible(), 'the anonId is dropped on the way to the booking page')
   await expect(page.getByText('Paid', { exact: true })).toBeVisible({ timeout: 10_000 })
 })

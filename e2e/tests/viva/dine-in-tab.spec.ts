@@ -103,7 +103,7 @@ test('back from the hosted page, the paid screen shows the total and links to th
   page,
   context,
 }) => {
-  // EXPECTED FAILURE — product gap on every REDIRECT rail (Mollie / Stripe / Viva), no track gap id.
+  // REGRESSION (fixed in track 036; was:) product gap on every REDIRECT rail (Mollie / Stripe / Viva), no track gap id.
   // apps/user/app/tables/[tableId]/view.tsx keeps the paid total and the tab id in React state
   // set before the redirect (`handlePayClick`, :445-446). The hosted page is a full navigation, so
   // on return both are gone: the `tabReturn` poll sets `{ phase: 'paid', paidTotal: prePaidTotal }`
@@ -114,10 +114,6 @@ test('back from the hosted page, the paid screen shows the total and links to th
   // (The marker is conditional on the paid screen being up WITHOUT the link.)
   const { tab } = await payTabOnViva(page, context)
   await page.waitForTimeout(1_000)
-  test.fail(
-    (await page.getByRole('link', { name: 'View receipt' }).count()) === 0,
-    'the paid screen loses the tab id and the total across the redirect',
-  )
   await expect(page.getByText(money(GUEST_TOTAL))).toBeVisible({ timeout: 5_000 })
   await expect(page.getByRole('link', { name: 'View receipt' })).toHaveAttribute('href', `/tabs/${tab.id}/receipt`, {
     timeout: 5_000,
