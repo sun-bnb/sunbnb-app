@@ -1,0 +1,103 @@
+import { request, type FullConfig } from '@playwright/test'
+import { e2eMode, PARTNER_APP, USER_APP, type E2EMode } from './support/env'
+import { prisma } from './support/prisma'
+import { sweep } from './support/sweep'
+import { ensurePartners } from './support/seed'
+import { clearOutbox } from './support/outbox'
+import { E2E_ID_PREFIX } from './support/ids'
+
+// Runs once, after the webServers are up and before any test (track 036):
+//   1. the dev database answers,
+//   2. leftovers of a crashed run are swept and the persistent e2e partners exist,
+//   3. MODE PROBE — both apps must report this run's mode in `X-E2E-Mode` (set in each
+//      next.config.mjs only when E2E_MODE is in the server's env). A missing header means the
+//      server was not booted through the e2e overlay (a plain `npm run dev`); a different value
+//      means a server of the other mode is still up. Either way the run aborts: demo mode is
+//      compile-time, so tests against the wrong server prove nothing.
+//   4. the heavy routes are compiled once so Turbopack's first compile is not charged to a test.
+
+async function probe(app: string, url: string, mode: E2EMode): Promise<void> {
+  const api = await request.newContext({ ignoreHTTPSErrors: true })
+  try {
+    let got: string | undefined
+    try {
+      const res = await api.get(url, { maxRedirects: 0, timeout: 120_000 })
+      got = res.headers()['x-e2e-mode']
+    } catch (err) {
+      throw new Error(`[e2e] ${app} app is not reachable at ${url}: ${(err as Error).message}`)
+    }
+    if (got !== mode) {
+      const why = got
+        ? `it is running in E2E mode "${got}"`
+        : 'it sends no X-E2E-Mode header, so it was not started through the e2e overlay (e.g. a plain `npm run dev`)'
+      throw new Error(
+        `[e2e] Wrong server on ${url}: this run is E2E_MODE=${mode}, but ${why}.\n` +
+          `      Stop the servers on :3001 / :3002 / :3011 (lsof -ti:3001,3002,3011 | xargs kill) and re-run ` +
+          `without E2E_REUSE, or start them with e2e/env/${mode}.env sourced.`,
+      )
+    }
+  } finally {
+    await api.dispose()
+  }
+}
+
+async function warmUp(mode: E2EMode): Promise<void> {
+  // A CUID-shaped id that matches nothing: the routes compile, no row is needed.
+  const none = `${E2E_ID_PREFIX}0warmup00000000000000`
+  const day = new Date().toISOString()
+  const user = [
+    '/',
+    `/sites/${none}`,
+    `/api/sites/${none}/availability?from=${day}&to=${new Date(Date.now() + 3_600_000).toISOString()}`,
+    `/api/sites/${none}/daily-availability`,
+    `/api/reservations/${none}`,
+    `/reservations/${none}`,
+    '/payment/complete',
+    '/sign-in',
+    '/api/auth/csrf',
+  ]
+  const partner = mode === 'demo' ? ['/'] : ['/']
+  const api = await request.newContext({ ignoreHTTPSErrors: true })
+  try {
+    for (const [base, paths] of [[USER_APP, user], [PARTNER_APP, partner]] as const) {
+      for (const p of paths) {
+        const started = Date.now()
+        try {
+          const res = await api.get(base + p, { timeout: 150_000, maxRedirects: 0 })
+          console.log(`[e2e] warm ${base.slice(-4)}${p.split('?')[0]} → ${res.status()} in ${Date.now() - started}ms`)
+        } catch (err) {
+          // A warm-up miss only costs time later; the tests decide pass/fail.
+          console.warn(`[e2e] warm-up of ${p} failed: ${(err as Error).message.split('\n')[0]}`)
+        }
+      }
+    }
+  } finally {
+    await api.dispose()
+  }
+}
+
+export default async function globalSetup(_config: FullConfig): Promise<void> {
+  const mode = e2eMode()
+
+  try {
+    await prisma.$queryRaw`SELECT 1`
+  } catch (err) {
+    throw new Error(
+      `[e2e] The dev database is not reachable (docker container sunbnb-postgres, localhost:5432/postgres): ` +
+        (err as Error).message,
+    )
+  }
+
+  await probe('user', `${USER_APP}/`, mode)
+  await probe('partner', `${PARTNER_APP}/`, mode)
+
+  const swept = await sweep()
+  if (swept.sites || swept.guests || swept.invoices || swept.tokens) {
+    console.log(`[e2e] swept leftovers of an earlier run: ${JSON.stringify(swept)}`)
+  }
+  await ensurePartners(['demo'])
+  clearOutbox()
+
+  await warmUp(mode)
+  await prisma.$disconnect()
+}

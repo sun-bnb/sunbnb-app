@@ -41,6 +41,9 @@ const nextConfig = {
       { key: 'X-DNS-Prefetch-Control', value: 'on' },
       { key: 'Strict-Transport-Security', value: 'max-age=63072000; includeSubDomains; preload' },
       { key: 'Permissions-Policy', value: 'camera=(), microphone=(), geolocation=(self)' },
+      // e2e mode probe (track 036): lets the suite refuse a server booted in the wrong mode.
+      // Inert unless E2E_MODE is set (only e2e/env/*.env sets it).
+      ...(process.env.E2E_MODE ? [{ key: 'X-E2E-Mode', value: process.env.E2E_MODE }] : []),
     ]
     return [
       // The embeddable booking widget must be framable on any venue's site, so

@@ -1,5 +1,11 @@
 # E2E test layers
 
+> **Superseded by track 036 (2026-12-05).** The suite is now grouped by payment provider × order
+> type (`tests/<project>/`, see [README.md](./README.md)) and criticality is the `@critical` tag.
+> The `layer-N` projects and `e2e:lN` scripts below no longer exist; the remaining `tests/layer-N/`
+> files are un-run `test.fixme` placeholders, kept until their flows are ported.
+
+
 The e2e suite is graded into **4 layers by criticality**, plus a boot **smoke** precondition.
 Each layer is a Playwright **project** backed by a directory under `tests/`. Run a layer in
 isolation, run the critical gate, or run everything — failures are localized to a layer.

@@ -51,6 +51,9 @@ yarn-error.log*
 # MCP secrets
 .env.mcp
 
+# e2e provider prerequisites (track 036): Mollie partner user id, Stripe connected account, password
+e2e/.env.e2e.local
+
 # Knowledge store local config (no secrets, but machine-specific)
 .claude/.env.knowledge
 

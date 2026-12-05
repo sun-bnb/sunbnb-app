@@ -1,50 +1,85 @@
-import { defineConfig, devices } from '@playwright/test'
+import { defineConfig, devices, type Project } from '@playwright/test'
+import { e2eMode, PARTNER_APP, USER_APP } from './support/env'
 
-// E2E layer for the Sunbnb apps. Manual / on-demand only — NOT wired into turbo, CI,
-// the pre-push hook, or the promote/deploy scripts (see README.md). Run with `npm run e2e`.
+// E2E layer for the Sunbnb apps (track 036). Manual / on-demand only — NOT wired into turbo, CI,
+// the pre-push hook, or the promote/deploy scripts (see README.md).
 //
-// The mkcert self-signed HTTPS + cookie-banner mechanics that the verifier-sunbnb skill's
-// handle.mjs absorbs for ad-hoc verify scripts are reproduced here at the config/fixture level:
-//   - ignoreHTTPSErrors  → mkcert (both the test context and the webServer readiness poll)
-//   - cookie dismiss      → e2e/fixtures.ts (auto, per test)
+// TWO MODES, run one after the other, never in one server process: `NEXT_PUBLIC_DEMO_MODE` is
+// compile-time and short-circuits every payment provider, and Next 16 refuses a second `next dev`
+// in the same app directory.
+//
+//   E2E_MODE=demo (default)  projects: smoke, demo, free, cash                       2 workers
+//   E2E_MODE=live            projects: viva, card-present (2) · mollie, stripe, failures (1)
+//
+// A project is a directory under tests/<project>/ (smoke is the single tests/smoke.spec.ts). A
+// project whose directory does not exist yet simply has no tests. The legacy tests/layer-N/
+// scaffolds (`test.fixme` placeholders, see LAYERS.md) belong to no project and are not run.
+//
+// Both apps are booted by Playwright with the mode's env overlay sourced on top of .env.local.
+// Ports are fixed, so stop your dev servers first; `E2E_REUSE=1` reuses running servers instead —
+// global setup then refuses them unless they report this run's mode (X-E2E-Mode header).
 
-const USER_APP = 'https://local.sunbnb.app:3002'
+const mode = e2eMode()
+const chrome = { ...devices['Desktop Chrome'], viewport: { width: 1100, height: 900 } }
+
+const dir = (name: string, extra: Partial<Project> = {}): Project => ({
+  name,
+  testDir: `./tests/${name}`,
+  use: chrome,
+  ...extra,
+})
+
+const demoProjects: Project[] = [
+  { name: 'smoke', testDir: './tests', testMatch: /smoke\.spec\.ts/, use: chrome },
+  dir('demo'),
+  dir('free'),
+  dir('cash'),
+]
+
+// Real provider test modes: one worker (shared provider accounts, hosted pages), a retry for the
+// hosted-page projects only — never for `failures`, where a retry would hide the bug.
+const serial = { workers: 1, fullyParallel: false }
+const liveProjects: Project[] = [
+  dir('viva'),
+  dir('card-present'),
+  dir('mollie', { ...serial, retries: 1 }),
+  dir('stripe', { ...serial, retries: 1 }),
+  dir('failures', serial),
+]
+
+const server = (app: 'user' | 'partner', url: string) => ({
+  // `set -a` exports everything sourced: .env.local first, then the overlay, which wins.
+  command: `bash -c "set -a; source .env.local; source ../../e2e/env/${mode}.env; set +a; node server.js"`,
+  cwd: `../apps/${app}`,
+  url,
+  ignoreHTTPSErrors: true, // mkcert
+  reuseExistingServer: process.env.E2E_REUSE === '1',
+  timeout: 180_000,
+  stdout: 'ignore' as const,
+  stderr: 'pipe' as const,
+})
 
 export default defineConfig({
   testDir: './tests',
   fullyParallel: true,
   forbidOnly: !!process.env.CI,
   retries: 0,
+  workers: 2,
+  timeout: 90_000,
+  expect: { timeout: 15_000 },
   reporter: [['list'], ['html', { open: 'never' }]],
+  globalSetup: './global-setup.ts',
+  globalTeardown: './global-teardown.ts',
 
   use: {
     baseURL: USER_APP,
-    ignoreHTTPSErrors: true, // mkcert — same as handle.mjs openApp()
-    trace: 'on-first-retry',
+    locale: 'en-US', // specs assert the English copy (next-intl follows Accept-Language)
+    ignoreHTTPSErrors: true, // mkcert
+    trace: 'retain-on-failure',
     screenshot: 'only-on-failure',
-    viewport: { width: 1100, height: 900 },
   },
 
-  // One project per test layer (see LAYERS.md). `smoke` is the boot precondition; `layer-0`
-  // is the critical core (a few must-pass tests incl. the full partner→booking happy path);
-  // layers 1-3 grade outward to "the rest". Run a layer with `--project=layer-N` (npm run e2e:lN),
-  // the critical gate with `npm run e2e:critical`, or everything with `npm run e2e`.
-  projects: [
-    { name: 'smoke', testMatch: /smoke\.spec\.ts/, use: { ...devices['Desktop Chrome'] } },
-    { name: 'layer-0', testDir: './tests/layer-0', use: { ...devices['Desktop Chrome'] } },
-    { name: 'layer-1', testDir: './tests/layer-1', use: { ...devices['Desktop Chrome'] } },
-    { name: 'layer-2', testDir: './tests/layer-2', use: { ...devices['Desktop Chrome'] } },
-    { name: 'layer-3', testDir: './tests/layer-3', use: { ...devices['Desktop Chrome'] } },
-  ],
+  projects: mode === 'demo' ? demoProjects : liveProjects,
 
-  // Boot the user app if it isn't already up; reuse a dev server the developer already has
-  // running. `source .env.local` because the custom HTTPS server (apps/user/server.js) needs it.
-  webServer: {
-    command: 'bash -c "source .env.local && npm run dev"',
-    cwd: '../apps/user',
-    url: USER_APP,
-    ignoreHTTPSErrors: true,
-    reuseExistingServer: true,
-    timeout: 120_000,
-  },
+  webServer: [server('user', USER_APP), server('partner', PARTNER_APP)],
 })

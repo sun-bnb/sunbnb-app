@@ -5,12 +5,11 @@
   "description": "On-demand end-to-end browser suite (Playwright). Deliberately excluded from automated runs — see README.md.",
   "scripts": {
     "e2e": "playwright test",
-    "e2e:smoke": "playwright test --project=smoke",
-    "e2e:critical": "playwright test --project=smoke --project=layer-0",
-    "e2e:l0": "playwright test --project=layer-0",
-    "e2e:l1": "playwright test --project=layer-1",
-    "e2e:l2": "playwright test --project=layer-2",
-    "e2e:l3": "playwright test --project=layer-3",
+    "e2e:demo": "E2E_MODE=demo playwright test",
+    "e2e:live": "E2E_MODE=live playwright test --pass-with-no-tests",
+    "e2e:all": "npm run e2e:demo && npm run e2e:live",
+    "e2e:critical": "E2E_MODE=demo playwright test --grep @critical",
+    "e2e:smoke": "E2E_MODE=demo playwright test --project=smoke",
     "e2e:ui": "playwright test --ui",
     "e2e:headed": "playwright test --headed",
     "e2e:report": "playwright show-report"

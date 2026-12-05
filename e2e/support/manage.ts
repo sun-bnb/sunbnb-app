@@ -1,18 +1,20 @@
 import type { Page } from '@playwright/test'
+import { PARTNER_APP } from './env'
 
 // Partner manage-grid driving helpers, ported from the verifier-sunbnb skill's handle.mjs so
 // the next e2e test (manage-grid reserve → DB assert) can reuse them under the runner instead
 // of re-deriving the grid mechanics. NOT exercised by the smoke test yet — staged for growth.
 //
-// The manage page is token-gated and session-less:  /sites/<siteId>/manage?key=<SecurityToken.id>
+// The manage page is token-gated and session-less:  /sites/<siteId>/manage/sunbeds?key=<SecurityToken.id>
 // Seats render as "NNN-1" labelled <div>s; parcel tabs are text (not buttons); multiselect is a
 // long-press on the first seat (enters multiselect), then taps on the rest.
 
-const PARTNER_APP = 'https://local.sunbnb.app:3001'
-
-/** Build the token-gated manage URL for a site. */
+/**
+ * Build the token-gated manage GRID URL for a site. The grid lives at `/manage/sunbeds`; bare
+ * `/manage` is a landing page.
+ */
 export function manageUrl(siteId: string, token: string): string {
-  return `${PARTNER_APP}/sites/${siteId}/manage?key=${token}`
+  return `${PARTNER_APP}/sites/${siteId}/manage/sunbeds?key=${token}`
 }
 
 /**
