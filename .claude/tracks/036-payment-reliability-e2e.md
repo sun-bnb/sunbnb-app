@@ -29,8 +29,10 @@ Founder decisions (2026-12-05, settled):
 
 ## Resume here
 
-- **Next action:** P1a — live mode on the Viva stub (`E2E_MODE=live`, project `viva`): all order
-  types, consumer refund, webhook driver; then P2 `card-present`. Demo mode runs with `cd e2e && E2E_MODE=demo npx playwright test`
+- **Next action:** P3 — red failure tests for the critical gaps (`e2e/tests/failures/`, Viva rail;
+  `packages/data/src/payment-crash.integration.test.ts`), then the `PaymentAttempt` migration and
+  M1, M2, M3, M5 (wedge), M6. Live mode: `E2E_MODE=live npx playwright test` (25 passed, 6
+  skipped). Demo mode runs with `cd e2e && E2E_MODE=demo npx playwright test`
   (dev servers on :3001/:3002 must be stopped; under an agent shell re-run up to 3× past the Next
   upgrade notice).
 - **Context needed:** this file (Design below); `e2e/README.md`, `e2e/fixtures.ts`,
@@ -56,11 +58,12 @@ Each phase is one focused session; a failure test is committed red before its fi
 - ✅ **P0b** Remaining demo order types (QR entries, F&B order, dine-in tab, rental, table
   deposit, partner collect), the `cash` project, `support/cron.ts` + a reconcile baseline spec.
   26 passing, 1 fixme. Three product defects exposed and fixed (see Log).
-- ⬜ **P1a** Live mode on the Viva stub: all order types, consumer refund, webhook driver.
-- ⬜ **P1b** Mollie drivers and specs (green 3× in a row).
-- ⬜ **P1c** Stripe drivers and specs (green 3× in a row).
-- ⬜ **P2** `card-present`: Viva terminal stub (magic amounts, `globalThis` store), Tap to Pay
-  server leg (success works or is documented n/a).
+- ✅ **P1a** Live mode on the Viva stub: all order types, consumer refund, webhook driver, failure
+  baselines (`e2e/tests/viva/`).
+- ⬜ **P1b** Mollie drivers and specs (green 3× in a row). **Blocked: founder prerequisites.**
+- ⬜ **P1c** Stripe drivers and specs (green 3× in a row). **Blocked: founder prerequisites.**
+- ✅ **P2** `card-present`: Viva terminal stub (magic amounts …13 decline / …14 never resolves,
+  `globalThis` store). Tap to Pay specs are `test.fixme` until a Stripe test account exists.
 - ⬜ **P3** Red F1–F8, F16 → `PaymentAttempt` migration; M1, M2, M3, M5 (wedge part), M6.
 - ⬜ **P4** Red F9–F15, F19–F23 → M4, M5, M7, M8; `assertNoOrphans` on globally.
 - ⬜ **P5** F17, F24, G11, G13; M9; docs (wiki `subsystems/payments.md`, `rules/payments.md`,
@@ -304,6 +307,22 @@ refuses a second `next dev` in the same app directory, so the two modes run one 
   mode and multi-day sunbed bookings are not covered yet. Reconcile is global: a run also polls the
   developer's own stale rows (one stale Mollie ref makes a real Mollie API call).
   Seed requirements per order type are encoded in `e2e/support/seed.ts`.
+
+- **2026-12-05 (P1a + P2):** Live suite on the Viva stub and terminal: 25 passing, 6 fixme (Tap to
+  Pay ×4, sunbed cancel has no UI, partner refund of a `vso_` payment is untestable on the stub).
+  Five defects found by red tests and fixed:
+  - **G14 / M9 done** for reservations and rentals: the confirmation email is sent only by the call
+    that performed the transition (`payment.ts`). Deposit email not yet covered.
+  - **G8 / M7 done:** `RENTAL_NON_BLOCKING_STATUSES` excluded from both rental stock aggregates.
+  - **F21 done:** partner `refundReservation` passes `reservationId` (terminal refunds work).
+  - Anonymous rental guest landed on "No booking found" after any hosted checkout (anonId dropped).
+  - Dine-in tab paid screen lost total + receipt link after a hosted checkout (React state).
+  Open observations: after a full online refund the PARTNER invoice keeps no credit note (only the
+  GUEST fee gets one); consumer cancel leaves `canceled` and a later Viva 1797 webhook flips it to
+  `refunded`; the stub's Pay action hits the return route twice ~20 ms apart; whether real Viva
+  accepts `isvAmount 0` for deposits is unverified.
+  Test-writing lessons: conditional `test.fail(<exact symptom>, …)` after the act; split a
+  known-gap assertion into its own test; concurrency (3 parallel webhooks) is what exposes races.
 
 ## Open decisions
 
