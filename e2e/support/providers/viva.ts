@@ -130,3 +130,88 @@ export async function deliverWebhook(
     await api.dispose()
   }
 }
+
+// ─── Reading the provider (track 036 P3, failure tests) ──────────────────────
+//
+// The stub order store lives inside the user app's process and has NO read endpoint, so the test
+// runner cannot ask "what does the provider say about order X" directly. Two indirect readers:
+//
+//   PAID      — the test itself makes the provider say "paid" by pressing Pay. `tryStubPay` tells
+//               whether the hosted page still let the guest pay (a checkout the product CLOSED must
+//               not offer Pay, or must refuse it).
+//   REFUNDED  — the webhook acts only on the RE-FETCHED transaction state, whatever the event id
+//               says. `providerRefunded` plants a throw-away PROBE row that owns the ref (an e2e
+//               `Order`, status `complete`, no items, no invoices), delivers a "Reversal Created"
+//               event and reads the probe back: the handler writes `refunded` only when the stub
+//               reports the transaction refunded (`paid` is a no-op on a complete order, `pending`
+//               is ignored). Only valid while NO real payable holds the ref (it would be found
+//               first) — the helper refuses otherwise. When a real payable holds the ref, deliver
+//               the reversal to it and read its status instead (see viva/refund.spec.ts).
+//
+// Both are stand-ins for a real read (`GET order` at the provider, or the `PaymentAttempt` row's
+// refund marker once M1 lands) — replace them when one exists.
+
+/** Open an order's hosted page again (a second tab, a reload, the link from the browser history). */
+export async function openStubCheckout(page: Page, orderCode: string): Promise<void> {
+  await page.goto(`/payment/viva/stub?ref=${orderCode}`)
+  await expect(page.getByRole('heading', { name: 'Viva checkout (stub)' })).toBeVisible({ timeout: 45_000 })
+  const pay = page.getByRole('button', { name: 'Pay', exact: true })
+  if (await pay.isVisible().catch(() => false)) await hydrated(pay)
+}
+
+/**
+ * The guest presses Pay on the hosted page that is open (they never come back). Returns `false`
+ * when the provider no longer lets this order be paid (no Pay button, or the press is refused) —
+ * i.e. the checkout was closed. `true` = the provider now says PAID.
+ */
+export async function tryStubPay(page: Page): Promise<boolean> {
+  const pay = page.getByRole('button', { name: 'Pay', exact: true })
+  if (!(await pay.isVisible().catch(() => false))) return false
+  await hydrated(pay)
+  let navigations = 0
+  await page.unroute(RETURN_ROUTE)
+  await page.route(RETURN_ROUTE, (route) => {
+    if (route.request().isNavigationRequest()) navigations++
+    return route.abort()
+  })
+  await pay.click()
+  const paid = await expect
+    .poll(() => navigations, { timeout: 15_000 })
+    .toBeGreaterThan(0)
+    .then(() => true)
+    .catch(() => false)
+  await page.unroute(RETURN_ROUTE)
+  return paid
+}
+
+/**
+ * Does the (stub) provider report this order REFUNDED? See the note above: a probe `Order` on
+ * `siteId` (an e2e site — it dies with the site) owns the ref for the length of the call.
+ */
+export async function providerRefunded(orderCode: string, siteId: string, ownerUserId: string): Promise<boolean> {
+  const { prisma } = await import('../prisma')
+  const { e2eId } = await import('../ids')
+  const ref = `vso_${orderCode}`
+  const holders =
+    (await prisma.reservation.count({ where: { paymentRef: ref } })) +
+    (await prisma.tableTab.count({ where: { paymentRef: ref } })) +
+    (await prisma.order.count({ where: { paymentRef: ref } })) +
+    (await prisma.rentalBooking.count({ where: { paymentRef: ref } })) +
+    (await prisma.tableReservation.count({ where: { paymentRef: ref } }))
+  if (holders > 0) {
+    throw new Error(`providerRefunded: a payable still holds ${ref} — read ITS status after a reversal event instead`)
+  }
+  const id = e2eId()
+  await prisma.order.create({
+    data: { id, siteId, userId: ownerUserId, price: 0, tax: 0, totalPrice: 0, status: 'complete', paymentRef: ref },
+  })
+  try {
+    const [status] = await deliverWebhook(orderCode, VIVA_EVENT.reversed)
+    if (status !== 200) throw new Error(`providerRefunded: the webhook answered HTTP ${status}`)
+    const probe = await prisma.order.findUniqueOrThrow({ where: { id }, select: { status: true } })
+    return probe.status === 'refunded'
+  } finally {
+    await prisma.invoice.deleteMany({ where: { orderId: id } })
+    await prisma.order.delete({ where: { id } }).catch(() => undefined)
+  }
+}

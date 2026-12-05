@@ -32,8 +32,8 @@ runs as two separate passes, each booting its own servers:
 | `live` | `viva`, `card-present` (2) · `mollie`, `stripe`, `failures` (1) | as shown |
 
 A project is a directory; a directory that does not exist yet just has no tests (today: `smoke`,
-`demo`, `free`, `cash` in demo mode; `viva`, `card-present` in live mode — `mollie`, `stripe`,
-`failures` are still to come). Criticality is the `@critical` tag. The old `tests/layer-N/` scaffolds
+`demo`, `free`, `cash` in demo mode; `viva`, `card-present`, `failures` in live mode — `mollie`,
+`stripe` are still to come). Criticality is the `@critical` tag. The old `tests/layer-N/` scaffolds
 (`test.fixme` placeholders, [LAYERS.md](./LAYERS.md)) belong to no project and are not run; they
 are folded into this grouping as the track proceeds.
 
@@ -126,7 +126,12 @@ support/
   pos.ts               # QR / POS pages driver + `hydrated()` (wait for React before a first click)
   dine.ts              # dine-in table page driver (placeRound)
   manage.ts            # partner manage grid: openManage, tapSeat, presetWorker, openRentOut, …
-  cron.ts              # runReconcile, runCleanup (GLOBAL + destructive), backdate
+  cron.ts              # runReconcile(siteId), runCleanup(siteId), runCollectReconcile(siteId) — all
+                       # REQUIRE an e2e site id (`?siteId=` scope); backdate (e2e-owned rows only)
+  payables.ts          # the five online payables driven to the pay step / the hosted checkout, per
+                       # rail; createCheckouts (concurrent POST /api/payment/create)
+  providers/rail.ts    # RailDriver: one interface per online rail (today: viva) — failure specs
+                       # loop over RAILS
   outbox.ts            # read the JSONL email outbox
   invariants.ts        # assertSettled(payable), assertNoOrphans(siteId), public availability reads
 tests/
@@ -158,7 +163,37 @@ tests/
   card-present/viva-terminal.spec.ts # approve, decline (…13), never resolves (…14) + cancel, wrong
                                      # terminal, the manage-grid modal (+ expected fail: partner refund)
   card-present/tap-to-pay.spec.ts    # all fixme — needs E2E_STRIPE_CONNECT_ACCOUNT_ID
+  # ── live mode, `failures` project (1 worker, no retries) — track 036 Part C ──
+  failures/cleanup-vs-late-payment.spec.ts # F1/F2: abandoned checkout reaped (baseline); cleanup then a
+                                           # late payment (expected fail, G1)
+  failures/double-create.spec.ts           # F3: two concurrent creates — reservation, order, rental
+                                           # (expected fail, G2); tab 409 (baseline)
+  failures/stale-failure.spec.ts           # F4/F5: late failure of a superseded payment (green on Viva)
+  failures/terminal-abandoned.spec.ts      # F6: staff never poll (expected fail, G4 — no sweep route)
+  failures/webhook-lost.spec.ts            # F16/F18: no return + no webhook → reconcile, 5 kinds × paid /
+                                           # failed (expected fail: failed rental, failed deposit — G7)
+  failures/late-paid-after-cancel.spec.ts  # F9: canceled rental paid late (expected fail, G6)
+  failures/provider-readers.spec.ts        # harness self-test: the "refunded at the provider" reader
 ```
+
+### The `failures` project
+
+Red-first (track 036): a known gap is a **conditional** `test.fail(<exact observed symptom>, 'Fnn/Gnn: …')`
+placed after the act, with the file:line and the observed values in the comment above it; when the
+product is fixed the test turns "unexpectedly passed" — remove the marker. Each test prints one
+`[Fnn rail] …` line with what it observed. Injected-fault cases that no browser can force (a DB
+write failing right after a provider call) are `it.fails` in
+`packages/data/src/payment-crash.integration.test.ts`.
+
+- **Scoped cron jobs.** `/api/reservations-cleanup` (partner) and `/api/reconcile` (user) take an
+  optional `?siteId=`, honoured only behind their secret; `support/cron.ts` always sends it, so a
+  run never touches a developer's rows. Reconcile reaches tabs / table deposits through the
+  restaurant's site link — seed restaurants linked to a site.
+- **Reading the provider.** The Viva stub store is in the user app's process and has no read
+  endpoint: "paid" = the test pressed Pay (`tryPay` is `false` when the page no longer lets the
+  guest pay), "refunded" = `orphanRefunded` (a probe row + a reversal event, only for a ref no
+  payable holds) or, when a payable holds the ref, a reversal event and that payable's status.
+- **Rails.** Specs loop over `RAILS` (`providers/rail.ts`); add the Mollie / Stripe drivers there.
 
 ### Live mode on the Viva stub (`viva`, `card-present`)
 

@@ -16,7 +16,7 @@ import { assertNoOrphans, assertSettled } from '../../support/invariants'
  * `POST /api/reconcile` must leave it fully settled: complete, PARTNER + GUEST invoices from the
  * SNAPSHOT (never recomputed), seat held, one confirmation email.
  *
- * Reconcile is global over the dev database (accepted — see support/cron.ts).
+ * The reconcile call is scoped to this test's site (`?siteId=`, see support/cron.ts).
  */
 test('reconcile completes a paid reservation whose confirmation was interrupted @critical', async () => {
   const site = await seedSite({ provider: 'demo', paid: true, price: 10, fee: 0.49 })
@@ -37,11 +37,13 @@ test('reconcile completes a paid reservation whose confirmation was interrupted 
   backdate('Reservation', reservation.id, { updatedAt: true }, 16)
   expect(await prisma.invoice.count({ where: { reservationId: reservation.id } })).toBe(0)
 
-  // The job is global: its buckets also count the developer's own stale rows (which may error —
-  // e.g. refs of a retired provider), so only "at least ours" can be asserted from the response.
-  const result = await runReconcile()
-  expect(result.reservations, `reconcile reports a reservations bucket: ${JSON.stringify(result)}`).toBeTruthy()
-  expect(result.reservations.processed, 'at least this reservation was confirmed').toBeGreaterThanOrEqual(1)
+  // Scoped to this site: exactly this reservation is in the buckets.
+  const result = await runReconcile(site.id)
+  expect(result.reservations, `reconcile reports a reservations bucket: ${JSON.stringify(result)}`).toEqual({
+    processed: 1,
+    failed: 0,
+    errors: 0,
+  })
 
   await assertSettled({
     kind: 'reservation',
@@ -53,7 +55,7 @@ test('reconcile completes a paid reservation whose confirmation was interrupted 
   await assertNoOrphans(site.id)
 
   // Idempotent: a second pass changes nothing (no second invoice, no second email).
-  await runReconcile()
+  await runReconcile(site.id)
   await assertSettled({
     kind: 'reservation',
     id: reservation.id,
