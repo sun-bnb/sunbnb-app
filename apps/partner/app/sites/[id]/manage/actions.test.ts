@@ -2332,7 +2332,7 @@ describe('refundReservation', () => {
     const res = await refundReservation(SITE_ID, ITEM_ID)
 
     expect(res.status).toBe('ok')
-    expect(vi.mocked(issueReservationRefund)).toHaveBeenCalledWith('tr_test123', 'pa-1')
+    expect(vi.mocked(issueReservationRefund)).toHaveBeenCalledWith('tr_test123', 'pa-1', { reservationId: RES_ID })
     const updateArg = vi.mocked(prisma.reservation.update).mock.calls[0]![0] as any
     expect(updateArg.where).toEqual({ id: RES_ID })
     expect(updateArg.data.refundedAt).toBeInstanceOf(Date)

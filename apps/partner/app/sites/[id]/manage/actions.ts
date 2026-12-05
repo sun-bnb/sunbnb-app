@@ -1736,7 +1736,8 @@ export async function refundReservation(
   if (reservation.refundedAt) return { status: 'ok' }
 
   const partnerAccountId = await resolvePartnerAccountId(siteId)
-  const result = await issueReservationRefund(reservation.paymentRef, partnerAccountId)
+  // The reservation id is what a Viva terminal refund resolves its sale from (refund.ts).
+  const result = await issueReservationRefund(reservation.paymentRef, partnerAccountId, { reservationId: reservation.id })
   if (result.status === 'error') {
     // `needsReconnect` lets the UI offer the Mollie re-consent ("Enable refunds")
     // action for a missing-permission (403) failure, vs a plain retry for transient ones.

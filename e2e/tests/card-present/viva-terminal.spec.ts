@@ -167,7 +167,7 @@ test('collect is refused for a terminal that is not registered to the site', asy
 })
 
 test('partner refunds a terminal payment from the manage floor', async () => {
-  // EXPECTED FAILURE — the "partner refundReservation passes no reservationId" gap of the track
+  // REGRESSION (fixed in track 036; was:) the "partner refundReservation passes no reservationId" gap of the track
   // (failure test F21, fix M8). `refundReservation`
   // (apps/partner/app/sites/[id]/manage/actions.ts:1739) calls
   // `issueReservationRefund(reservation.paymentRef, partnerAccountId)` with no `ctx`, and the
@@ -182,7 +182,6 @@ test('partner refunds a terminal payment from the manage floor', async () => {
   await pollCollect(site.id, reservationId, key, 'complete')
 
   const refund = await refundReservation(site.id, bed.id, key)
-  test.fail(refund.errors?.[0] === 'reservationId required for a Viva refund', 'F21: refundReservation passes no reservationId')
   expect(refund, `refundReservation: ${JSON.stringify(refund)}`).toMatchObject({ status: 'ok' })
   const r = await prisma.reservation.findUniqueOrThrow({ where: { id: reservationId }, include: { invoices: true } })
   expect(r.refundedAt, 'the refund is stamped').not.toBeNull()
