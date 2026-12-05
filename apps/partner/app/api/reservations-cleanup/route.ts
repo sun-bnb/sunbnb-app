@@ -13,8 +13,13 @@ import {
   OP_CHECKED_IN,
 } from '@repo/data/reservation-status'
 import { releaseAbandonedCapEntries } from '@repo/data/commission-cap'
+import { abandonCheckout } from '@repo/data/payment-abandon'
+import { confirmPaidByRef } from '@repo/data/payment-confirm'
 
 const CRON_SECRET = process.env.CRON_SECRET
+
+/** Pending/processing candidates examined per run (each may cost provider calls). */
+const PENDING_BATCH = 300
 
 /** Entity ids are CUIDs (`c` + 24 or more lowercase alphanumerics). */
 const SITE_ID = /^c[a-z0-9]{24,}$/
@@ -54,27 +59,74 @@ export async function GET(request: Request) {
   const cutoffPaidInCash = dayjs().startOf('day').toDate()
   const now = new Date()
 
+  // I4 deletable rule (track 018): a row that ever produced money evidence
+  // — ANY TillEntry (voided included: refund audit) or invoice — is NEVER
+  // hard-deleted. Settled walk-ins and receipted rows survive the sweep as
+  // queryable history (they already read as released via the stay-over
+  // rule); only zero-money rows (holds, comps, unsettled walk-ins,
+  // abandoned checkouts, failed payments) are GC'd.
+  const baseWhere: Prisma.ReservationWhereInput = {
+    ...(siteScope ? { siteId: siteScope } : {}),
+    tillEntries: { none: {} },
+    invoices: { none: {} },
+  }
+
+  const pendingClause: Prisma.ReservationWhereInput = {
+    status: { in: [ RESERVATION_PENDING, RESERVATION_PROCESSING ] },
+    createdAt: { lt: cutoffPending },
+    // Never GC an occupied walk-in mid-collection: a QR collection flips an
+    // already-seated walk-in (old createdAt) to PROCESSING, which would
+    // otherwise be swept on the next run. Abandoned ONLINE checkouts are
+    // operationalStatus 'expected' and still cleaned.
+    operationalStatus: { notIn: [ OP_WALKED_IN, OP_CHECKED_IN ] },
+  }
+
+  // Track 036 M2 / G1: an abandoned checkout may still be paid at the provider. Ask first —
+  // `abandonCheckout` closes the provider checkout where the provider allows (the payment attempt
+  // survives the delete, so a LATE payment is refunded automatically) and says per row:
+  //   deletable → delete; paid → confirm it, never delete; unknown → skip this run.
+  const candidates = await prisma.reservation.findMany({
+    where: { ...baseWhere, ...pendingClause },
+    select: { id: true },
+    orderBy: { createdAt: 'asc' },
+    // Bounded: each candidate may cost provider calls. The backlog drains over successive runs.
+    take: PENDING_BATCH,
+  })
+  const candidateIds = (candidates ?? []).map((c) => c.id)
+
+  const deletableIds: string[] = []
+  let confirmed = 0
+  let refunded = 0
+  let skipped = 0
+  if (candidateIds.length > 0) {
+    const verdicts = await abandonCheckout('reservation', candidateIds)
+    for (const id of candidateIds) {
+      const v = verdicts[id]
+      if (v?.verdict === 'deletable') {
+        deletableIds.push(id)
+      } else if (v?.verdict === 'paid' && v.paidRef) {
+        try {
+          const outcome = await confirmPaidByRef(v.paidRef)
+          if (outcome.outcome === 'confirmed' || outcome.outcome === 'already') confirmed++
+          else if (outcome.outcome === 'orphan_refunded') refunded++
+          else skipped++
+        } catch (err) {
+          console.error('[reservations-cleanup] confirm failed for', id, err)
+          skipped++
+        }
+      } else {
+        skipped++
+      }
+    }
+  }
+
   const result = await prisma.reservation.deleteMany({
     where: {
-      ...(siteScope ? { siteId: siteScope } : {}),
-      // I4 deletable rule (track 018): a row that ever produced money evidence
-      // — ANY TillEntry (voided included: refund audit) or invoice — is NEVER
-      // hard-deleted. Settled walk-ins and receipted rows survive the sweep as
-      // queryable history (they already read as released via the stay-over
-      // rule); only zero-money rows (holds, comps, unsettled walk-ins,
-      // abandoned checkouts, failed payments) are GC'd.
-      tillEntries: { none: {} },
-      invoices: { none: {} },
+      ...baseWhere,
       OR: [
-        {
-          status: { in: [ RESERVATION_PENDING, RESERVATION_PROCESSING ] },
-          createdAt: { lt: cutoffPending },
-          // Never GC an occupied walk-in mid-collection: a QR collection flips an
-          // already-seated walk-in (old createdAt) to PROCESSING, which would
-          // otherwise be swept on the next run. Abandoned ONLINE checkouts are
-          // operationalStatus 'expected' and still cleaned.
-          operationalStatus: { notIn: [ OP_WALKED_IN, OP_CHECKED_IN ] },
-        },
+        // Re-applies the full original filter next to the verdict: a row that changed between the
+        // verdict and the delete (paid, claimed by a walk-in, invoiced) no longer matches.
+        { ...pendingClause, id: { in: deletableIds } },
         {
           status: RESERVATION_PAYMENT_FAILED,
           createdAt: { lt: cutoffPaymentFailed }
@@ -105,6 +157,6 @@ export async function GET(request: Request) {
     }
   }
 
-  return Response.json({ deleted: result.count, capReleased, ...(siteScope ? { siteId: siteScope } : {}) })
+  return Response.json({ deleted: result.count, capReleased, confirmed, refunded, skipped, ...(siteScope ? { siteId: siteScope } : {}) })
 
 }

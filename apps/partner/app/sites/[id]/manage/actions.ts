@@ -15,9 +15,7 @@ import { issueReservationRefund } from '@repo/data/refund'
 import { guestTotal } from '@repo/data/guest-fee'
 import { guestChargeForRental } from '@repo/data/guest-charge'
 import { guestFeeFields } from '@/lib/guest-fee-fields'
-import {
-  reverifyAndFinalizeReservation,
-} from '@repo/data/reservation-payment'
+import { reverifyCollectingReservation } from '@/lib/collect-settle'
 import {
   createRentalBookingMolliePayment,
   reverifyAndFinalizeRentalBooking,
@@ -2195,16 +2193,30 @@ export async function getCollectStatus(
   }
 
   if (reservation.status === RESERVATION_PROCESSING && reservation.paymentRef) {
-    const fin = await reverifyAndFinalizeReservation(reservationId)
-    if (fin.settled === 'complete') {
+    // Shared with the card-present recovery sweep (lib/collect-settle.ts): a failure reverts the
+    // walk-in bound to THIS ref, so a late outcome of an old attempt cannot wipe a newer one.
+    const outcome = await reverifyCollectingReservation(reservationId, reservation.paymentRef)
+    if (outcome === 'complete') {
       revalidatePath(`/sites/${siteId}/manage`)
       return { status: 'ok', paymentStatus: 'complete' as const }
     }
-    if (fin.settled === 'failed') {
-      // Machine pay.fail: collecting → unsettled cash, paymentRef cleared.
-      await applyTransition(reservationId, 'pay.fail')
+    if (outcome === 'reverted') {
       revalidatePath(`/sites/${siteId}/manage`)
       return { status: 'ok', paymentStatus: 'failed' as const }
+    }
+    if (outcome === 'changed') {
+      // The machine refused (stale ref / concurrent change): someone else moved the row first.
+      // Not an error for the staff — report whatever it is now.
+      const now = await prisma.reservation.findUnique({
+        where: { id: reservationId },
+        select: { status: true, paymentRef: true },
+      })
+      revalidatePath(`/sites/${siteId}/manage`)
+      if (now?.status === RESERVATION_COMPLETE) return { status: 'ok', paymentStatus: 'complete' as const }
+      if (now?.status === RESERVATION_PROCESSING && now.paymentRef) {
+        return { status: 'ok', paymentStatus: 'processing' as const }
+      }
+      return { status: 'ok', paymentStatus: 'cash' as const }
     }
     return { status: 'ok', paymentStatus: 'processing' as const }
   }
@@ -2232,7 +2244,7 @@ export async function cancelCollection(
 
   const reservation = await prisma.reservation.findUnique({
     where: { id: reservationId },
-    select: { siteId: true, status: true },
+    select: { siteId: true, status: true, paymentRef: true },
   })
   if (!reservation || reservation.siteId !== siteId) {
     return { status: 'error', errors: ['Reservation not found'] }
@@ -2248,7 +2260,25 @@ export async function cancelCollection(
 
   const result = await applyTransition(reservationId, 'collect.abandon', {
     collect: { terminalId: opts?.terminalId },
+    // Bind the abandon to the attempt the staff is looking at (track 036 G3).
+    ...(reservation.paymentRef ? { ref: reservation.paymentRef } : {}),
   })
+  if (result.outcome === 'rejected' && (result.reason === 'stale ref' || result.reason === 'concurrent change')) {
+    // Someone else moved the row first (a newer attempt, a webhook): a no-op re-read, not an error.
+    const now = await prisma.reservation.findUnique({
+      where: { id: reservationId },
+      select: { status: true, paymentRef: true },
+    })
+    revalidatePath(`/sites/${siteId}/manage`)
+    return {
+      status: 'ok',
+      paymentStatus: (now?.status === RESERVATION_COMPLETE
+        ? 'complete'
+        : now?.status === RESERVATION_PROCESSING && now.paymentRef
+          ? 'processing'
+          : 'cash') as 'complete' | 'cash' | 'processing',
+    }
+  }
   if (result.outcome !== 'applied') {
     return { status: 'error', errors: ['Could not abandon the collection'] }
   }

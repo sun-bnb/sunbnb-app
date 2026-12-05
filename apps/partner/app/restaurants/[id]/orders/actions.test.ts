@@ -24,6 +24,9 @@ import { HISTORY_TAB_LIMIT } from '../../../sites/[id]/orders/shared'
 import { auth } from '@/app/auth'
 import prisma from '@repo/data/PrismaCient'
 import { processConfirmedTabPayment } from '@repo/data/tab-payment'
+import { issueReservationRefund } from '@repo/data/refund'
+import { fetchProviderPayment } from '@repo/data/payment-provider-state'
+import { settleRefundedByRef } from '@repo/data/payment-confirm'
 
 const mockAuth = vi.mocked(auth)
 const OWNER_ID = 'owner-1'
@@ -351,5 +354,99 @@ describe('discardRestaurantTab', () => {
 
     const updateCall = vi.mocked(prisma.tableTab.update).mock.calls[0][0]
     expect(updateCall.data.openTableId).toBeNull()
+  })
+})
+
+
+// ─── Paid order reject / discard → automatic full refund (track 036 M8 / G10) ─────────────
+
+describe('setRestaurantOrderStatus: voiding a PAID order refunds it in full', () => {
+  const paid = (over: Record<string, unknown> = {}) =>
+    vi.mocked(prisma.order.findUnique).mockResolvedValue({
+      status: 'complete', restaurantId: RESTAURANT_ID, paymentRef: 'tr_paid1', tabId: null,
+      site: { userId: 'partner-1' }, restaurant: null, ...over,
+    } as any)
+
+  beforeEach(() => {
+    vi.mocked(prisma.order.update).mockResolvedValue({} as any)
+    vi.mocked(issueReservationRefund).mockResolvedValue({ status: 'ok', provider: 'mollie' } as any)
+    vi.mocked(fetchProviderPayment).mockResolvedValue({ state: 'pending', amount: null } as any)
+  })
+
+  it('reject: refunds through the neutral refund, then marks the order refunded', async () => {
+    authenticateAsOwner()
+    paid()
+    const res = await setRestaurantOrderStatus(RESTAURANT_ID, 'order-1', 'rejected', 'out of fish')
+    expect(res.status).toBe('ok')
+    expect(issueReservationRefund).toHaveBeenCalledTimes(1)
+    expect(issueReservationRefund).toHaveBeenCalledWith('tr_paid1', 'partner-1', undefined)
+    const data = vi.mocked(prisma.order.update).mock.calls[0]![0].data as any
+    expect(data.status).toBe('refunded')
+    expect(data.rejectReason).toBe('out of fish')
+  })
+
+  it('discard of a kitchen-state paid order refunds too', async () => {
+    authenticateAsOwner()
+    paid({ status: 'preparing' })
+    const res = await setRestaurantOrderStatus(RESTAURANT_ID, 'order-1', 'discarded')
+    expect(res.status).toBe('ok')
+    expect(issueReservationRefund).toHaveBeenCalledTimes(1)
+    expect((vi.mocked(prisma.order.update).mock.calls[0]![0].data as any).status).toBe('refunded')
+  })
+
+  it('a failed refund leaves the order untouched and tells the staff', async () => {
+    authenticateAsOwner()
+    paid()
+    vi.mocked(issueReservationRefund).mockResolvedValue({ status: 'error', error: 'Mollie refund failed (500)' } as any)
+    const res: any = await setRestaurantOrderStatus(RESTAURANT_ID, 'order-1', 'rejected', 'x')
+    expect(res.status).toBe('error')
+    expect(res.errors[0]).toContain('Mollie refund failed (500)')
+    expect(prisma.order.update).not.toHaveBeenCalled()
+  })
+
+  it('a provider that says "already refunded" is success (a second reject never errors)', async () => {
+    authenticateAsOwner()
+    paid()
+    vi.mocked(issueReservationRefund).mockResolvedValue({ status: 'error', error: 'Mollie refund failed (422)' } as any)
+    vi.mocked(fetchProviderPayment).mockResolvedValue({ state: 'refunded', amount: null } as any)
+    const res = await setRestaurantOrderStatus(RESTAURANT_ID, 'order-1', 'rejected')
+    expect(res.status).toBe('ok')
+    expect(settleRefundedByRef).toHaveBeenCalledWith('tr_paid1')
+    expect((vi.mocked(prisma.order.update).mock.calls[0]![0].data as any).status).toBe('refunded')
+  })
+
+  it('a replay after the order is already refunded does not refund again', async () => {
+    authenticateAsOwner()
+    paid({ status: 'refunded' })
+    const res: any = await setRestaurantOrderStatus(RESTAURANT_ID, 'order-1', 'rejected')
+    expect(res.status).toBe('error') // refunded -> rejected is not a valid kitchen transition
+    expect(issueReservationRefund).not.toHaveBeenCalled()
+  })
+
+  it('never refunds cash, off-platform or tab-linked orders', async () => {
+    for (const over of [{ paymentRef: null }, { paymentRef: 'offplatform_123' }, { tabId: 'tab-1' }]) {
+      vi.clearAllMocks()
+      vi.mocked(prisma.order.update).mockResolvedValue({} as any)
+      authenticateAsOwner()
+      paid(over)
+      const res = await setRestaurantOrderStatus(RESTAURANT_ID, 'order-1', 'rejected', 'r')
+      expect(res.status).toBe('ok')
+      expect(issueReservationRefund).not.toHaveBeenCalled()
+      expect((vi.mocked(prisma.order.update).mock.calls[0]![0].data as any).status).toBe('rejected')
+    }
+  })
+
+  it('kitchen progress (accept) never refunds', async () => {
+    authenticateAsOwner()
+    paid()
+    await setRestaurantOrderStatus(RESTAURANT_ID, 'order-1', 'accepted')
+    expect(issueReservationRefund).not.toHaveBeenCalled()
+  })
+
+  it('a restaurant-only order refunds on the restaurant partner account', async () => {
+    authenticateAsOwner()
+    paid({ site: null, restaurant: { partnerAccountId: 'rest-partner' } })
+    await setRestaurantOrderStatus(RESTAURANT_ID, 'order-1', 'rejected')
+    expect(issueReservationRefund).toHaveBeenCalledWith('tr_paid1', 'rest-partner', undefined)
   })
 })

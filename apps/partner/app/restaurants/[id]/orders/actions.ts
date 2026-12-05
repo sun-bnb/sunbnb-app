@@ -8,9 +8,11 @@ import {
   ORDER_ACCEPTED,
   ORDER_READY,
   ORDER_DELIVERED,
+  ORDER_REFUNDED,
   TAB_OPEN,
   TAB_PENDING_PAYMENT,
 } from '@repo/data/reservation-status'
+import { owesRefundOnVoid, refundPaidOrder } from '@/lib/order-refund'
 import { processConfirmedTabPayment } from '@repo/data/tab-payment'
 import {
   isValidTransition,
@@ -58,7 +60,11 @@ export async function setRestaurantOrderStatus(
 
   const order = await prisma.order.findUnique({
     where: { id: orderId },
-    select: { status: true, restaurantId: true },
+    select: {
+      status: true, restaurantId: true, paymentRef: true, tabId: true,
+      site: { select: { userId: true } },
+      restaurant: { select: { partnerAccountId: true } },
+    },
   })
 
   if (!order || order.restaurantId !== restaurantId) {
@@ -75,6 +81,17 @@ export async function setRestaurantOrderStatus(
   if (status === ORDER_READY)     data.readyAt = new Date()
   if (status === ORDER_DELIVERED) data.deliveredAt = new Date()
   if (status === 'rejected' && reason) data.rejectReason = reason
+
+  // Track 036 M8 / G10: rejecting or discarding a PAID online order refunds it in full, BEFORE the
+  // status moves — a failed refund leaves the order as it was so the staff can retry, and a replay
+  // after a lost status write finds the payment already refunded (success) and completes it.
+  if (owesRefundOnVoid(order, status)) {
+    const refund = await refundPaidOrder(order)
+    if (refund.status === 'error') {
+      return { status: 'error', errors: [`Refund failed, the order was not ${status}: ${refund.error}`], needsReconnect: refund.needsReconnect === true }
+    }
+    data.status = ORDER_REFUNDED
+  }
 
   await prisma.order.update({ where: { id: orderId }, data })
   revalidatePath(`/restaurants/${restaurantId}/orders`)

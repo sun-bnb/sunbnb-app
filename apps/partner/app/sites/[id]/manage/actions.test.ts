@@ -3733,7 +3733,45 @@ describe('getCollectStatus (machine pay.fail for the revert)', () => {
 
     const res = await getCollectStatus(SITE_ID, RES_ID)
     expect(res.paymentStatus).toBe('failed')
-    expect(mockApply).toHaveBeenCalledWith(RES_ID, 'pay.fail')
+    // Bound to the verified ref (track 036 G3): a late failure of an OLD attempt cannot wipe a new one.
+    expect(mockApply).toHaveBeenCalledWith(RES_ID, 'pay.fail', { ref: 'tr_x' })
+  })
+
+  it('a pay.fail the machine refuses as a stale ref is a no-op re-read, not an error', async () => {
+    authenticateAsOwner()
+    vi.mocked(prisma.reservation.findUnique)
+      .mockResolvedValueOnce({ siteId: SITE_ID, status: 'processing', paymentRef: 'viva_old' } as any)
+      // the re-read: a NEWER attempt is now in flight on the reservation
+      .mockResolvedValueOnce({ status: 'processing', paymentRef: 'viva_new' } as any)
+    vi.mocked(reverifyAndFinalizeReservation).mockResolvedValue({ settled: 'failed' } as any)
+    mockApply.mockResolvedValueOnce({ outcome: 'rejected', reason: 'stale ref' } as any)
+
+    const res: any = await getCollectStatus(SITE_ID, RES_ID)
+    expect(res.status).toBe('ok')
+    expect(res.paymentStatus).toBe('processing')
+  })
+
+  it('a concurrent change that completed the payment reads back as complete', async () => {
+    authenticateAsOwner()
+    vi.mocked(prisma.reservation.findUnique)
+      .mockResolvedValueOnce({ siteId: SITE_ID, status: 'processing', paymentRef: 'tr_x' } as any)
+      .mockResolvedValueOnce({ status: 'complete', paymentRef: 'tr_x' } as any)
+    vi.mocked(reverifyAndFinalizeReservation).mockResolvedValue({ settled: 'failed' } as any)
+    mockApply.mockResolvedValueOnce({ outcome: 'rejected', reason: 'concurrent change' } as any)
+
+    const res: any = await getCollectStatus(SITE_ID, RES_ID)
+    expect(res).toMatchObject({ status: 'ok', paymentStatus: 'complete' })
+  })
+
+  it('leaves an undecided provider outcome alone (no pay.fail)', async () => {
+    authenticateAsOwner()
+    vi.mocked(prisma.reservation.findUnique).mockResolvedValue({
+      siteId: SITE_ID, status: 'processing', paymentRef: 'viva_x',
+    } as any)
+    vi.mocked(reverifyAndFinalizeReservation).mockResolvedValue({ settled: 'pending' } as any)
+    const res: any = await getCollectStatus(SITE_ID, RES_ID)
+    expect(res.paymentStatus).toBe('processing')
+    expect(mockApply).not.toHaveBeenCalled()
   })
 })
 
@@ -3752,6 +3790,21 @@ describe('cancelCollection (machine collect.abandon — D5: never deletes)', () 
     expect(res.status).toBe('ok')
     expect((res as any).paymentStatus).toBe('cash')
     expect(mockApply).toHaveBeenCalledWith(RES_ID, 'collect.abandon', { collect: { terminalId: undefined } })
+  })
+
+  it('binds collect.abandon to the ref staff are looking at and treats a stale-ref rejection as a re-read', async () => {
+    authenticateAsOwner()
+    vi.mocked(prisma.reservation.findUnique)
+      .mockResolvedValueOnce({ siteId: SITE_ID, status: 'processing', paymentRef: 'viva_old' } as any)
+      .mockResolvedValueOnce({ status: 'processing', paymentRef: 'viva_new' } as any)
+    mockApply.mockResolvedValueOnce({ outcome: 'rejected', reason: 'stale ref' } as any)
+
+    const res: any = await cancelCollection(SITE_ID, RES_ID)
+    expect(mockApply).toHaveBeenCalledWith(RES_ID, 'collect.abandon', {
+      collect: { terminalId: undefined },
+      ref: 'viva_old',
+    })
+    expect(res).toMatchObject({ status: 'ok', paymentStatus: 'processing' })
   })
 
   it('passes opts.terminalId through to collect.abandon', async () => {

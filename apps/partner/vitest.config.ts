@@ -59,6 +59,9 @@ export default defineConfig({
       '@repo/data/fiscal': path.resolve(__dirname, '__mocks__/@repo/data/fiscal'),
       '@repo/data/stripe': path.resolve(__dirname, '__mocks__/@repo/data/stripe'),
       '@repo/data/tab-payment': path.resolve(__dirname, '__mocks__/@repo/data/tab-payment'),
+      '@repo/data/payment-abandon': path.resolve(__dirname, '__mocks__/@repo/data/payment-abandon'),
+      '@repo/data/payment-confirm': path.resolve(__dirname, '__mocks__/@repo/data/payment-confirm'),
+      '@repo/data/payment-provider-state': path.resolve(__dirname, '__mocks__/@repo/data/payment-provider-state'),
     },
   },
 })

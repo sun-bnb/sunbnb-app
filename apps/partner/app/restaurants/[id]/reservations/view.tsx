@@ -37,6 +37,8 @@ export default function ReservationsView({ restaurantId }: { restaurantId: strin
   const [items, setItems] = useState<TableReservationListItem[]>([])
   const [waitlist, setWaitlist] = useState<WaitlistEntryRecord[]>([])
   const [loading, setLoading] = useState(true)
+  // A deposit refund that failed AFTER the seat / cancel committed (deposit stays held).
+  const [refundError, setRefundError] = useState<string | null>(null)
 
   const refresh = useCallback(async () => {
     const [resv, wl] = await Promise.all([
@@ -88,6 +90,17 @@ export default function ReservationsView({ restaurantId }: { restaurantId: strin
       <RestaurantSubNav restaurantId={restaurantId} active="reservations" />
       <div className="py-4 space-y-4">
         <RestaurantHeader restaurantId={restaurantId} />
+        {refundError && (
+          <div
+            role="alert"
+            className="flex items-start justify-between gap-3 rounded-lg border border-red-200 bg-red-50 px-4 py-3 text-sm text-red-700"
+          >
+            <span>{t('resDepositRefundFailed', { error: refundError })}</span>
+            <button type="button" onClick={() => setRefundError(null)} className="shrink-0 font-semibold" aria-label="Dismiss">
+              ×
+            </button>
+          </div>
+        )}
         {loading ? (
           <div className="text-sm text-gray-500">{t('loading')}</div>
         ) : (
@@ -106,6 +119,7 @@ export default function ReservationsView({ restaurantId }: { restaurantId: strin
             onMarkSeated={async (id) => {
               const res = await markRestaurantReservationSeated(restaurantId, id)
               if (res.status === 'ok') await refresh()
+              if ('refundError' in res && res.refundError) setRefundError(res.refundError)
               return res
             }}
             onMarkDeparted={async (id) => {
@@ -121,6 +135,7 @@ export default function ReservationsView({ restaurantId }: { restaurantId: strin
             onCancel={async (id) => {
               const res = await cancelRestaurantReservation(restaurantId, id)
               if (res.status === 'ok') await refresh()
+              if ('refundError' in res && res.refundError) setRefundError(res.refundError)
               return res
             }}
             onUpdateNotes={async (id, notes) => {

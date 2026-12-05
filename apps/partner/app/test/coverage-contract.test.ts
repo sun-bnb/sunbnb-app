@@ -777,6 +777,11 @@ const UNGATED_ALLOWLIST: AllowlistEntry[] = [
   },
   {
     export: 'GET',
+    file: 'app/api/cron/collect-reconcile/route.ts',
+    reason: 'Cron route -- gated by CRON_SECRET bearer only (fails closed 503 without it, 401 otherwise); re-verifies stuck card-present collections through lib/collect-settle.ts, the same path as the token-gated staff poll (track 036 M6). Covered by cron/collect-reconcile/route.test.ts',
+  },
+  {
+    export: 'GET',
     file: 'app/api/cron/purge-assistant-uploads/route.ts',
     reason: 'Cron route -- gated by CRON_SECRET (fails closed 503 without it); deletes expired assistant upload blobs (track 030 D8). Covered by cron/purge-assistant-uploads/route.test.ts',
   },

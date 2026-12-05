@@ -65,7 +65,8 @@ shows only `PARTNER`. `buildCommissionInvoice` returns null for both "not yours"
 |---|---|---|
 | `/api/auth/[...nextauth]` | GET, POST | NextAuth handlers |
 | `/api/reservations/[siteId]` | GET | Day reservations (`?date=`) or monthly counts (`?month=&year=`) |
-| `/api/reservations-cleanup` | GET | Cron (15 min) — stale pending/processing/hold cleanup |
+| `/api/reservations-cleanup` | GET | Cron (15 min) — stale cleanup; pending/processing rows go through `abandonCheckout` first (paid → confirm, unknown → skip) |
+| `/api/cron/collect-reconcile` | GET | Cron (5 min, bearer only, `?siteId=`) — settle stuck `viva_`/`stripe_pi_` collections |
 | `/api/onboarding-status` | GET | Live-syncs Mollie/Viva/Stripe state → `syncEffectiveProviderSafe` |
 | `/api/stripe-connect/account-session` | POST | Embedded Connect client secret; 400 until details submitted |
 | `/api/stripe-connect/webhook` | POST | `account.updated`/`capability.updated` → `PartnerAccount` columns → sync |

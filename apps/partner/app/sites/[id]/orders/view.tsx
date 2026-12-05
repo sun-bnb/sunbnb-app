@@ -15,6 +15,7 @@ import {
   ORDER_COMPLETED,
   ORDER_REJECTED,
   ORDER_DISCARDED,
+  ORDER_REFUNDED,
   TAB_OPEN,
   TAB_PENDING_PAYMENT,
 } from '@repo/data/reservation-status'
@@ -157,6 +158,7 @@ const STATUS_STYLE: Record<string, { bg: string; text: string; labelKey: string 
   [ORDER_COMPLETED]: { bg: 'bg-gray-100',    text: 'text-gray-600',    labelKey: 'statusCompleted' },
   [ORDER_REJECTED]:  { bg: 'bg-red-100',     text: 'text-red-700',     labelKey: 'statusRejected' },
   [ORDER_DISCARDED]: { bg: 'bg-gray-100',    text: 'text-gray-500',    labelKey: 'statusDiscarded' },
+  [ORDER_REFUNDED]:  { bg: 'bg-red-100',     text: 'text-red-700',     labelKey: 'statusRefunded' },
 }
 
 // ─── Action Buttons Per Status ───────────────────────────────────────────────
@@ -176,11 +178,16 @@ function OrderActions({
   const [busy, setBusy] = useState(false)
   const [showReject, setShowReject] = useState(false)
   const [rejectReason, setRejectReason] = useState('')
+  const [error, setError] = useState<string | null>(null)
 
   const act = async (status: string, reason?: string) => {
     setBusy(true)
-    await scopedSetOrderStatus(scope, order.id, status, reason, accessKey)
+    setError(null)
+    const res = await scopedSetOrderStatus(scope, order.id, status, reason, accessKey)
     setBusy(false)
+    // A rejected PAID order refunds first; a failed refund leaves the order as it was.
+    if (res.status === 'error') setError(res.errors?.[0] ?? null)
+    else setShowReject(false)
     onUpdated()
   }
 
@@ -189,6 +196,7 @@ function OrderActions({
   if (showReject) {
     return (
       <div className="space-y-2 mt-3">
+        {error && <p role="alert" className="rounded-lg border border-red-200 bg-red-50 px-3 py-2 text-sm text-red-700">{error}</p>}
         <input
           type="text"
           placeholder={t('rejectReasonPlaceholder')}
@@ -609,7 +617,7 @@ export default function Orders({
     incoming: [ORDER_COMPLETE],
     active:   [ORDER_ACCEPTED, ORDER_PREPARING],
     ready:    [ORDER_READY, ORDER_DELIVERED],
-    history:  [ORDER_COMPLETED, ORDER_REJECTED, ORDER_DISCARDED],
+    history:  [ORDER_COMPLETED, ORDER_REJECTED, ORDER_DISCARDED, ORDER_REFUNDED],
   }
 
   const tabOrders = useMemo(

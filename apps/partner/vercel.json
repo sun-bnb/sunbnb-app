@@ -5,6 +5,10 @@
       "schedule": "*/15 * * * *"
     },
     {
+      "path": "/api/cron/collect-reconcile",
+      "schedule": "*/5 * * * *"
+    },
+    {
       "path": "/api/cron/sync-promotion-trials",
       "schedule": "30 4 * * *"
     },

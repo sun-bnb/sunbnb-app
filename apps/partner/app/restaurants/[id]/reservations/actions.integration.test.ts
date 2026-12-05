@@ -38,10 +38,13 @@ vi.mock('@/app/flags', () => ({
   isFlagEnabled: vi.fn().mockResolvedValue(true),
 }))
 
-// Mollie refund is an app-level concern that hits an external API —
-// stub it to a no-op so the deposit tests don't try to call Mollie.
-vi.mock('@/app/api/_lib/mollie', () => ({
-  refundDepositPayment: vi.fn().mockResolvedValue(undefined),
+// The provider-neutral refund hits external APIs (Mollie / Stripe / Viva) — stub the dispatcher;
+// everything around it (the held → refunded flip, the staff-visible failure) is real.
+const refundMock = vi.hoisted(() => vi.fn())
+vi.mock('@repo/data/refund', () => ({ issueReservationRefund: refundMock }))
+vi.mock('@repo/data/payment-provider-state', () => ({
+  fetchProviderPayment: vi.fn().mockResolvedValue({ state: 'pending', amount: null }),
+  closeProviderCheckout: vi.fn(),
 }))
 
 // ---------------------------------------------------------------------------
@@ -51,6 +54,8 @@ vi.mock('@/app/api/_lib/mollie', () => ({
 import {
   chargeRestaurantReservationDeposit,
   modifyRestaurantReservation,
+  markRestaurantReservationSeated,
+  cancelRestaurantReservation,
 } from './actions'
 
 // ---------------------------------------------------------------------------
@@ -358,5 +363,72 @@ describe('modifyRestaurantReservation integration', () => {
     })
     expect(result.status).toBe('error')
     expect(result.errors?.[0]).toMatch(/past/i)
+  })
+})
+
+
+// ---------------------------------------------------------------------------
+// Held-deposit refund is provider-neutral and never silent (track 036 M8 / G9)
+// ---------------------------------------------------------------------------
+
+describe('held-deposit refund on arrival / staff cancel (integration)', () => {
+  async function heldDeposit(paymentRef: string) {
+    const user = await createTestUser()
+    await createTestPartnerAccount(user.id)
+    const site = await createTestSite(user.id)
+    const restaurant = await createTestRestaurant(user.id, { siteId: site.id })
+    const table = await createTestTable(restaurant.id)
+    const reservation = await createTestTableReservation(restaurant.id, {
+      tableId: table.id, depositStatus: 'held', depositAmount: 20, paymentRef,
+    })
+    mockUserId = user.id
+    return { user, restaurant, reservation }
+  }
+  const depositStatus = async (id: string) =>
+    (await prisma.tableReservation.findUniqueOrThrow({ where: { id } })).depositStatus
+
+  beforeEach(() => {
+    refundMock.mockReset().mockResolvedValue({ status: 'ok', provider: 'stripe' })
+  })
+
+  it('a STRIPE deposit is refunded through the neutral refund and ends refunded (was Mollie-only)', async () => {
+    const { user, restaurant, reservation } = await heldDeposit('stripe_cs_deposit1')
+    const res: any = await markRestaurantReservationSeated(restaurant.id, reservation.id)
+    expect(res.status).toBe('ok')
+    expect(res.refundError).toBeUndefined()
+    expect(refundMock).toHaveBeenCalledTimes(1)
+    expect(refundMock.mock.calls[0]![0]).toBe('stripe_cs_deposit1')
+    expect(refundMock.mock.calls[0]![1]).toBe(user.id)
+    expect(await depositStatus(reservation.id)).toBe('refunded')
+  })
+
+  it('a VIVA deposit cancelled by staff is refunded too', async () => {
+    const { restaurant, reservation } = await heldDeposit('vso_5551234')
+    const res: any = await cancelRestaurantReservation(restaurant.id, reservation.id)
+    expect(res.status).toBe('ok')
+    expect(refundMock.mock.calls[0]![0]).toBe('vso_5551234')
+    expect(await depositStatus(reservation.id)).toBe('refunded')
+  })
+
+  it('a failed refund is returned to the staff and the deposit stays HELD (retryable)', async () => {
+    const { restaurant, reservation } = await heldDeposit('stripe_cs_deposit2')
+    refundMock.mockResolvedValue({ status: 'error', error: 'Partner has not connected Stripe' })
+    const res: any = await markRestaurantReservationSeated(restaurant.id, reservation.id)
+    expect(res.status).toBe('ok')
+    expect(res.refundError).toBe('Partner has not connected Stripe')
+    expect(await depositStatus(reservation.id)).toBe('held')
+
+    // Retry after the cause is fixed: refunds once and ends refunded.
+    refundMock.mockResolvedValue({ status: 'ok', provider: 'stripe' })
+    const retry: any = await cancelRestaurantReservation(restaurant.id, reservation.id)
+    expect(retry.refundError).toBeUndefined()
+    expect(await depositStatus(reservation.id)).toBe('refunded')
+  })
+
+  it('does not refund twice: a deposit already refunded is skipped on replay', async () => {
+    const { restaurant, reservation } = await heldDeposit('stripe_cs_deposit3')
+    await markRestaurantReservationSeated(restaurant.id, reservation.id)
+    await cancelRestaurantReservation(restaurant.id, reservation.id)
+    expect(refundMock).toHaveBeenCalledTimes(1)
   })
 })

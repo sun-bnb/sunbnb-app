@@ -9,6 +9,7 @@ vi.mock('next/cache', () => ({
 }))
 
 import { auth } from '@/app/auth'
+import { processConfirmedOrder } from '@repo/data/payment'
 import { cleanDatabase, disconnectDatabase, prisma } from '@/app/test/setup'
 import {
   createTestUser,
@@ -17,6 +18,8 @@ import {
   createTestRestaurant,
   createTestTable,
   createTestProduct,
+  createTestPlatformIdentity,
+  ensureOwnerOnPlan,
 } from '@/app/test/fixtures'
 import { setOrderStatus, getOrders, getOpenTabs, settleTabCash, discardTab } from './actions'
 
@@ -394,5 +397,66 @@ describe('dine-in tab actions (integration)', () => {
       },
     })
     expect(newTab.openTableId).toBe(table.id)
+  })
+})
+
+// ---------------------------------------------------------------------------
+// Paid order reject → automatic full refund (track 036 M8 / G10), REAL refund path (demo rail:
+// no provider call, but the whole settlement — guest-fee credit note — is the real code)
+// ---------------------------------------------------------------------------
+
+describe('rejecting a PAID order refunds it in full, once', () => {
+  async function paidOrder(paymentRef: string | null) {
+    await ensureOwnerOnPlan(owner.id)
+    await createTestPlatformIdentity()
+    const product = await createTestProduct(site.id, { price: 10, totalPrice: 10 })
+    const order = await prisma.order.create({
+      data: {
+        userId: owner.id, siteId: site.id, status: 'processing',
+        price: 10, tax: 0, totalPrice: 10, paymentAmount: 10, paymentRef,
+        guestServiceFee: paymentRef ? 0.49 : null,
+        orderItems: { create: [{ productId: product.id, quantity: 1, name: 'Drink', price: 10, tax: 0, totalPrice: 10 }] },
+      },
+    })
+    if (paymentRef) await processConfirmedOrder(order.id)
+    return order
+  }
+
+  it('demo-paid order: reject → refunded, guest fee credited, a second reject is refused (no second credit)', async () => {
+    mockSession(owner.id)
+    const order = await paidOrder('pi_demo_1700000000000')
+    expect((await prisma.order.findUniqueOrThrow({ where: { id: order.id } })).status).toBe('complete')
+    const feeInvoices = await prisma.invoice.count({ where: { orderId: order.id, recipientType: 'GUEST' } })
+    expect(feeInvoices, 'the guest fee was invoiced').toBe(1)
+
+    const res = await setOrderStatus(site.id, order.id, 'rejected', 'sold out')
+    expect(res.status).toBe('ok')
+    const after = await prisma.order.findUniqueOrThrow({ where: { id: order.id } })
+    expect(after.status).toBe('refunded')
+    expect(after.rejectReason).toBe('sold out')
+    const credits = await prisma.invoice.findMany({ where: { orderId: order.id, creditsInvoiceId: { not: null } } })
+    expect(credits, 'the guest-fee invoice is credited').toHaveLength(1)
+
+    const again = await setOrderStatus(site.id, order.id, 'rejected')
+    expect(again.status).toBe('error')
+    expect(await prisma.invoice.count({ where: { orderId: order.id, creditsInvoiceId: { not: null } } })).toBe(1)
+  })
+
+  it('a cash order (no payment ref) is rejected as before: nothing to refund', async () => {
+    mockSession(owner.id)
+    const order = await createOrder(owner.id, site.id, 'complete')
+    expect((await setOrderStatus(site.id, order.id, 'rejected', 'r')).status).toBe('ok')
+    expect((await prisma.order.findUniqueOrThrow({ where: { id: order.id } })).status).toBe('rejected')
+  })
+
+  it('a paid order whose refund fails stays untouched (retryable), nothing is voided', async () => {
+    mockSession(owner.id)
+    const order = await paidOrder('pi_demo_1700000000001')
+    // A Mollie ref with no connected Mollie account: the real refund cannot succeed.
+    await prisma.order.update({ where: { id: order.id }, data: { paymentRef: 'tr_unconnected1' } })
+    const res: any = await setOrderStatus(site.id, order.id, 'rejected', 'r')
+    expect(res.status).toBe('error')
+    expect(res.errors[0]).toMatch(/order was not rejected/i)
+    expect((await prisma.order.findUniqueOrThrow({ where: { id: order.id } })).status).toBe('complete')
   })
 })

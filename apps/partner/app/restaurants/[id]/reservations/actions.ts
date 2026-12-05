@@ -23,7 +23,7 @@ import {
   type TableReservationListItem,
   type WaitlistEntryRecord,
 } from '@repo/table-reservations-core'
-import { refundDepositPayment } from '@/app/api/_lib/mollie'
+import { refundPaymentFull } from '@/lib/refund-payment'
 import { getRestaurantWaitlist } from '../queries'
 
 type AuthOk = { ok: true; restaurantId: string; userId: string }
@@ -36,26 +36,41 @@ async function requireAuth(restaurantId: string): Promise<AuthOk | AuthErr> {
 }
 
 /**
- * Refund a HELD deposit (guest arrived / timely cancel). Best-effort: the
- * operational transition has already committed, so a refund failure must not
- * fail the action — we log it and leave the deposit HELD (status integrity:
- * never mark refunded unless the money actually moved). Demo refs are a no-op.
+ * Refund a HELD deposit (guest arrived / timely cancel) through the provider-neutral refund
+ * (`issueReservationRefund` dispatches on the ref prefix: Mollie, Stripe Connect, Viva, demo no-op).
+ * Track 036 M8 / G9: this used to be Mollie-only, so a Stripe/Viva venue's refund failed silently.
+ *
+ * The operational transition has already committed, so a failure must not fail the action — but it
+ * is RETURNED (not swallowed) so the staff see it, and the deposit stays HELD (status integrity:
+ * never mark refunded unless the money actually moved). Deposits carry no guest fee, so the fee
+ * settlement inside `issueReservationRefund` finds no payable and is a no-op.
+ *
+ * Idempotent: only a HELD deposit is refunded; a provider that reports the payment already
+ * refunded (a replay, or a refund made in its dashboard) counts as success.
+ *
+ * @returns an error message for the staff, or `null` (nothing to refund, or refunded).
  */
-async function refundHeldDeposit(reservationId: string): Promise<void> {
+async function refundHeldDeposit(reservationId: string): Promise<string | null> {
   try {
     const tr = await prisma.tableReservation.findUnique({
       where: { id: reservationId },
       select: {
         depositStatus: true,
         paymentRef: true,
-        restaurant: { select: { partnerAccount: { select: { userId: true } } } },
+        restaurant: { select: { partnerAccountId: true } },
       },
     })
-    if (!tr || tr.depositStatus !== DEPOSIT_STATUS.HELD || !tr.paymentRef) return
-    await refundDepositPayment(tr.paymentRef, tr.restaurant?.partnerAccount?.userId)
+    if (!tr || tr.depositStatus !== DEPOSIT_STATUS.HELD || !tr.paymentRef) return null
+    const outcome = await refundPaymentFull(tr.paymentRef, tr.restaurant?.partnerAccountId)
+    if (outcome.status === 'error') {
+      console.error('[deposit] refund failed', reservationId, outcome.error)
+      return outcome.error
+    }
     await refundDeposit(reservationId)
+    return null
   } catch (err) {
     console.error('[deposit] refund-on-arrival/cancel failed', err)
+    return err instanceof Error ? err.message : 'Deposit refund failed'
   }
 }
 
@@ -103,8 +118,9 @@ export async function markRestaurantReservationSeated(restaurantId: string, rese
   if (!r.ok) return { status: 'error' as const, errors: [r.error] }
   const res = await markSeated(reservationId, r.userId)
   if (res.status === 'ok') {
-    await refundHeldDeposit(reservationId) // refund on arrival
+    const refundError = await refundHeldDeposit(reservationId) // refund on arrival
     revalidatePath(`/restaurants/${restaurantId}/reservations`)
+    if (refundError) return { ...res, refundError }
   }
   return res
 }
@@ -133,9 +149,10 @@ export async function cancelRestaurantReservation(restaurantId: string, reservat
   if (!r.ok) return { status: 'error' as const, errors: [r.error] }
   const res = await cancelReservationAsStaff(reservationId, r.userId)
   if (res.status === 'ok') {
-    await refundHeldDeposit(reservationId) // refund deposit on staff cancel
+    const refundError = await refundHeldDeposit(reservationId) // refund deposit on staff cancel
     await notifyWaitlistOnFreed(restaurantId, reservationId) // freed table → notify waitlist
     revalidatePath(`/restaurants/${restaurantId}/reservations`)
+    if (refundError) return { ...res, refundError }
   }
   return res
 }

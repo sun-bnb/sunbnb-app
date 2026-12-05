@@ -1,5 +1,7 @@
 import { describe, it, expect, vi, beforeEach } from 'vitest'
 
+vi.mock('@repo/data/payment-abandon', () => ({ abandonCheckout: vi.fn() }))
+vi.mock('@repo/data/payment-confirm', () => ({ confirmPaidByRef: vi.fn() }))
 vi.mock('@repo/data/commission-cap', () => ({ releaseAbandonedCapEntries: vi.fn().mockResolvedValue(0) }))
 vi.mock('@/app/auth', () => ({
   auth: vi.fn().mockResolvedValue(null),
@@ -13,12 +15,17 @@ import { GET } from './route'
 import { auth } from '@/app/auth'
 import prisma from '@repo/data/PrismaCient'
 import { releaseAbandonedCapEntries } from '@repo/data/commission-cap'
+import { abandonCheckout } from '@repo/data/payment-abandon'
+import { confirmPaidByRef } from '@repo/data/payment-confirm'
 
 const mockAuth = vi.mocked(auth)
 
 beforeEach(() => {
   vi.clearAllMocks()
   mockAuth.mockResolvedValue(null)
+  // Default: no stale pending/processing candidates.
+  vi.mocked(prisma.reservation.findMany).mockResolvedValue([] as any)
+  vi.mocked(abandonCheckout).mockResolvedValue({})
 })
 
 describe('GET /api/reservations-cleanup', () => {
@@ -105,8 +112,10 @@ describe('GET /api/reservations-cleanup', () => {
         }),
       )
       expect(response.status).toBe(200)
-      expect(await response.json()).toEqual({ deleted: 1, capReleased: 0, siteId: SITE })
+      expect(await response.json()).toEqual({ deleted: 1, capReleased: 0, confirmed: 0, refunded: 0, skipped: 0, siteId: SITE })
       expect(whereOf().siteId).toBe(SITE)
+      // The candidate selection carries the same scope as the delete.
+      expect(vi.mocked(prisma.reservation.findMany).mock.calls[0]![0]!.where).toMatchObject({ siteId: SITE })
       // The deletable rule is unchanged inside the scope.
       expect(whereOf().OR).toHaveLength(3)
       expect(releaseAbandonedCapEntries).not.toHaveBeenCalled()
@@ -128,7 +137,7 @@ describe('GET /api/reservations-cleanup', () => {
       vi.mocked(prisma.reservation.deleteMany).mockResolvedValue({ count: 0 } as any)
       const response = await GET(new Request(`http://localhost/api/reservations-cleanup?siteId=${SITE}`))
       expect(response.status).toBe(200)
-      expect(await response.json()).toEqual({ deleted: 0, capReleased: 0 })
+      expect(await response.json()).toEqual({ deleted: 0, capReleased: 0, confirmed: 0, refunded: 0, skipped: 0 })
       expect(whereOf()).not.toHaveProperty('siteId')
     })
 
@@ -146,6 +155,104 @@ describe('GET /api/reservations-cleanup', () => {
       const response = await GET(new Request(`http://localhost/api/reservations-cleanup?siteId=${SITE}`))
       expect(response.status).toBe(401)
       expect(prisma.reservation.deleteMany).not.toHaveBeenCalled()
+    })
+  })
+  describe('payment verdicts before deleting (track 036 M2 / G1)', () => {
+    const cron = () =>
+      new Request('http://localhost/api/reservations-cleanup', { headers: { authorization: 'Bearer test-cron-secret' } })
+    const deleteWhere = () => vi.mocked(prisma.reservation.deleteMany).mock.calls[0]![0]!.where as any
+
+    beforeEach(() => {
+      vi.mocked(prisma.reservation.deleteMany).mockResolvedValue({ count: 0 } as any)
+    })
+
+    it('selects candidates with the original invariants (no till entries, no invoices, no occupied walk-in)', async () => {
+      await GET(cron())
+      const where = vi.mocked(prisma.reservation.findMany).mock.calls[0]![0]!.where as any
+      expect(where.tillEntries).toEqual({ none: {} })
+      expect(where.invoices).toEqual({ none: {} })
+      expect(where.status.in).toEqual(['pending', 'processing'])
+      expect(where.operationalStatus.notIn).toEqual(expect.arrayContaining(['walked-in', 'checked-in']))
+      expect(where.createdAt.lt).toBeInstanceOf(Date)
+    })
+
+    it('asks the provider before deleting and deletes only the deletable ids, re-applying the filter', async () => {
+      vi.mocked(prisma.reservation.findMany).mockResolvedValue([{ id: 'r-del' }, { id: 'r-unk' }] as any)
+      vi.mocked(abandonCheckout).mockResolvedValue({
+        'r-del': { verdict: 'deletable' },
+        'r-unk': { verdict: 'unknown' },
+      })
+      vi.mocked(prisma.reservation.deleteMany).mockResolvedValue({ count: 1 } as any)
+
+      const res = await GET(cron())
+      expect(abandonCheckout).toHaveBeenCalledWith('reservation', ['r-del', 'r-unk'])
+      const first = deleteWhere().OR[0]
+      expect(first.id).toEqual({ in: ['r-del'] })
+      // the original filter is re-applied next to the verdict (a row that changed is not deleted)
+      expect(first.status.in).toEqual(['pending', 'processing'])
+      expect(first.operationalStatus.notIn).toEqual(expect.arrayContaining(['walked-in', 'checked-in']))
+      expect(deleteWhere().tillEntries).toEqual({ none: {} })
+      expect(deleteWhere().invoices).toEqual({ none: {} })
+      expect(await res.json()).toMatchObject({ deleted: 1, confirmed: 0, skipped: 1 })
+    })
+
+    it('a PAID verdict confirms the payment and is NOT deleted', async () => {
+      vi.mocked(prisma.reservation.findMany).mockResolvedValue([{ id: 'r-paid' }] as any)
+      vi.mocked(abandonCheckout).mockResolvedValue({ 'r-paid': { verdict: 'paid', paidRef: 'tr_paid1' } })
+      vi.mocked(confirmPaidByRef).mockResolvedValue({ outcome: 'confirmed' } as any)
+
+      const res = await GET(cron())
+      expect(confirmPaidByRef).toHaveBeenCalledWith('tr_paid1')
+      expect(deleteWhere().OR[0].id).toEqual({ in: [] })
+      expect(await res.json()).toMatchObject({ confirmed: 1, skipped: 0 })
+    })
+
+    it('a paid payment the guarded confirm had to refund is counted separately, never deleted', async () => {
+      vi.mocked(prisma.reservation.findMany).mockResolvedValue([{ id: 'r-paid' }] as any)
+      vi.mocked(abandonCheckout).mockResolvedValue({ 'r-paid': { verdict: 'paid', paidRef: 'tr_paid1' } })
+      vi.mocked(confirmPaidByRef).mockResolvedValue({ outcome: 'orphan_refunded' } as any)
+      const res = await GET(cron())
+      expect(deleteWhere().OR[0].id).toEqual({ in: [] })
+      expect(await res.json()).toMatchObject({ confirmed: 0, refunded: 1 })
+    })
+
+    it('a confirm that throws is skipped (kept, retried next run) and does not abort the sweep', async () => {
+      vi.mocked(prisma.reservation.findMany).mockResolvedValue([{ id: 'r-paid' }, { id: 'r-del' }] as any)
+      vi.mocked(abandonCheckout).mockResolvedValue({
+        'r-paid': { verdict: 'paid', paidRef: 'tr_paid1' },
+        'r-del': { verdict: 'deletable' },
+      })
+      vi.mocked(confirmPaidByRef).mockRejectedValue(new Error('db down'))
+      const res = await GET(cron())
+      expect(deleteWhere().OR[0].id).toEqual({ in: ['r-del'] })
+      expect(await res.json()).toMatchObject({ skipped: 1 })
+    })
+
+    it('an UNKNOWN verdict deletes nothing for that row', async () => {
+      vi.mocked(prisma.reservation.findMany).mockResolvedValue([{ id: 'r-unk' }] as any)
+      vi.mocked(abandonCheckout).mockResolvedValue({ 'r-unk': { verdict: 'unknown' } })
+      const res = await GET(cron())
+      expect(deleteWhere().OR[0].id).toEqual({ in: [] })
+      expect(confirmPaidByRef).not.toHaveBeenCalled()
+      expect(await res.json()).toMatchObject({ skipped: 1 })
+    })
+
+    it('does not consult the provider when there are no candidates', async () => {
+      await GET(cron())
+      expect(abandonCheckout).not.toHaveBeenCalled()
+    })
+
+    it('returns 503 when CRON_SECRET is unset at module load', async () => {
+      vi.resetModules()
+      const saved = process.env.CRON_SECRET
+      delete process.env.CRON_SECRET
+      try {
+        const { GET: bare } = await import('./route')
+        const res = await bare(cron())
+        expect(res.status).toBe(503)
+      } finally {
+        process.env.CRON_SECRET = saved
+      }
     })
   })
 })

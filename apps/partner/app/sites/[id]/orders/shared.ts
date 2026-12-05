@@ -20,6 +20,7 @@ import {
   ORDER_COMPLETED,
   ORDER_REJECTED,
   ORDER_DISCARDED,
+  ORDER_REFUNDED,
 } from '@repo/data/reservation-status'
 
 // ─── Tab Order Void Statuses ──────────────────────────────────────────────────
@@ -60,7 +61,7 @@ export const TAB_STATUSES: Record<OrderTab, string[]> = {
   incoming: [ORDER_COMPLETE],
   active:   [ORDER_ACCEPTED, ORDER_PREPARING],
   ready:    [ORDER_READY, ORDER_DELIVERED],
-  history:  [ORDER_COMPLETED, ORDER_REJECTED, ORDER_DISCARDED],
+  history:  [ORDER_COMPLETED, ORDER_REJECTED, ORDER_DISCARDED, ORDER_REFUNDED],
 }
 
 export const VALID_ORDER_TABS: OrderTab[] = ['incoming', 'active', 'ready', 'history']
