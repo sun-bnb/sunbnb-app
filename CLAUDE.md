@@ -217,8 +217,9 @@ account** from those available in their country (`/account/payments`, select-the
 - **Viva Smart Checkout** online — stub only until the Viva merchant account clears KYC.
 - **Demo mode** (`NEXT_PUBLIC_DEMO_MODE`) mints `pi_demo_*` refs through the same invoicing path.
 
-**Agent model** — each payment yields a gross PARTNER invoice plus a separate B2B PLATFORM
-commission invoice; they do not sum to the consumer total. The rule is canonical in
+**Guest fee model** ([[track:035]]) — the guest pays the venue's price + the Sunbnb service fee;
+each payment yields a PARTNER invoice (venue price) plus a B2C PLATFORM fee invoice to the guest,
+summing to what the guest paid (legacy payables: B2B commission). The rule is canonical in
 `.claude/rules/payments.md`; the subsystem walkthrough is `.claude/wiki/subsystems/payments.md`.
 
 **Card-present** (`apps/mobile`): Viva Cloud Terminal ([[track:024]]) + Stripe Tap to Pay ([[track:028]]).

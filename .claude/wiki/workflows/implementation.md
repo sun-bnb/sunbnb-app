@@ -48,7 +48,7 @@ The rules are canonical in `.claude/rules/` (always loaded) — don't re-derive 
 
 - **`data-access.md`** — `@repo/data` owns Prisma; status constants from `@repo/data/reservation-status`; `{ status, errors }` action shape; availability check + create in one operation.
 - **`auth.md`** — ownership verified before every read/mutation (partner `requireSiteOwner()` / `authorizeSite()`, user `getRequestIdentity()` + `verifyOwnership()`, admin sudo).
-- **`payments.md`** — DB prices only; idempotent invoices; fee cascade; consumer pays the listed price only (commission deducted from partner revenue); `round()` for money; provider identified by `paymentRef` prefix via `@repo/data/payment-refs` (`isDemoPayment()` before any provider call); webhooks re-fetch from the provider.
+- **`payments.md`** — DB prices only; idempotent invoices; fee cascade; guest pays the venue price + the snapshotted Sunbnb service fee (track 035); `round()` for money; provider identified by `paymentRef` prefix via `@repo/data/payment-refs` (`isDemoPayment()` before any provider call); webhooks re-fetch from the provider.
 - **`ui.md`** — Tailwind-first, one `accent` token, component classes, status colours.
 
 Surface-specific patterns live in the surface's `CLAUDE.md` and its pulled siblings (`PATTERNS.md`, `TESTING.md`, `UI.md`, `EXPORTS.md`, …) — read the one for the code you touch.

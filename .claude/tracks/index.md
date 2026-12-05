@@ -10,6 +10,8 @@ drift. Regenerate after every `handoff` / `close`.
 
 | ID | Track | Next action | Worktree | Updated |
 |---|---|---|---|---|
+| [036](036-payment-reliability-e2e.md) | Order and payment reliability — provider × order-type e2e suite, then gap fixes | **Next action:** P0 — build the harness in `e2e/` (config with `E2E_MODE`, env overlays, | — | 2026-12-05 |
+| [035](035-guest-service-fee.md) | Guest-paid €0.49 Sunbnb service fee on top of the venue's price | **Next action:** before pushing `main`, run `cd packages/data && npm run migrate:test` (push only | — | 2026-12-05 |
 | [033](033-context-system-plugin.md) | Package the context system as a distributable Claude Code plugin | **Next action:** step 4 — finish the public README (what loads when, the layers, the | — | 2026-10-13 |
 | [032](032-retire-settlements.md) | Retire the legacy admin settlement feature (expand/contract) | **Next action:** after 2026-11-12, delete `.claude/wiki/entities/settlement.md` and | — | 2026-10-13 |
 | [030](030-partner-ai-assistant.md) | Partner AI assistant — site tabs, inventory/schematic editing, documents, photos | **State 2026-10-12:** all slices S0–S8 **committed and pushed** on `main` (`534d9c3`, `c978ce3`, | — | 2026-10-12 |
@@ -42,6 +44,7 @@ drift. Regenerate after every `handoff` / `close`.
 
 | ID | Track | Status | Outcome | Updated |
 |---|---|---|---|---|
+| [034](034-pricing-catalogue.md) | Gratis / Temporada / Grupo pricing catalogue replaces Starter / Pro / Business (CR-002) | done | **CR-002 done in run 5 (T-148).** Gating, hamaca limits, cards and copy are committed on | 2026-11-19 |
 | [031](031-context-system-v2.md) | Context system v2 — close the curation loop (health signal, cross-layer recall, groom, budgets) | done | **DONE 2026-10-13.** The curation loop is closed: one health signal at session start and push, | 2026-10-13 |
 | [022](022-short-qr-urls.md) | Short QR URLs — address-keyed POS entry | done | **DONE 2026-10-13** (track 031 status pass) — short QR URLs shipped (`20260820101055_add_site_code`); the address-keyed entry is live and documented in `apps/user/PATTERNS.md`. | 2026-10-13 |
 | [018](018-reservation-state-machine.md) | Reservation state machine — explicit model, conservation contracts, matrix enforcement | done | **DONE 2026-10-13** (track 031 status pass) — state machine P0–P4 shipped and ingested into wiki `subsystems/reservation-state-machine.md` (2026-08-11). | 2026-10-13 |

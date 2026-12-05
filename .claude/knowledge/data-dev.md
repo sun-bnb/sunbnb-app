@@ -34,6 +34,8 @@ What this playbook knows, by section. **Generated** from the entry headings and 
   - 2026-07-10 · getMonthlySourceSummary — rental cash-walk-in status shares RESERVATION_PAID_IN_CASH — analytics, rental-booking, status-constants
   - 2026-07-10 · Order.paymentAmount — non-null only for post-payment status rows — order, analytics, fixtures
   - 2026-07-10 · getMonthlyFiscalReport — site scoping for rental invoices via paymentRef-set join — invoice, fiscal-report, rental-booking, vat
+- **Payments** (1)
+  - 2026-12-05 · Guest-paid service fee — one resolver, snapshot at charge, invoice the snapshot — guest-service-fee, invoice, refund, commission-cap · track 035
 - **Till & receipts** (1)
   - 2026-07-23 · closeEmployeeTill shared writer + today/carryOver window math — till, till-close, employee · track 016
 - **Integration test failures & fixes** (3)
@@ -170,6 +172,14 @@ tags: entities=order,analytics,fixtures · files=packages/data/src/analytics.ts,
 tags: entities=invoice,fiscal-report,rental-booking,vat · files=packages/data/src/fiscal.ts
 **Pattern:** `Invoice` has no `siteId`; reservation/order invoices scope via `reservation: { siteId }` / `order: { siteId }`, but rental invoices link only by `paymentRef`. Fetch the site's non-null `rentalBooking.paymentRef`s and add `paymentRef: { in: refs }` as a third OR clause (omitted when empty). `InvoiceLine.vatRate = null` buckets as rate 0 (PLATFORM reverse-charge lines). `refunds` is informational (from `refundedAt`/status, not credit notes) — same population as `getMonthlySourceSummary`.
 **Prevention:** `fiscal.ts` needs only `RENTAL_REFUNDED`/`ORDER_REFUNDED`; importing more trips `no-unused-vars` at `--max-warnings 0`.
+
+## Payments
+
+### 2026-12-05: Guest-paid service fee — one resolver, snapshot at charge, invoice the snapshot
+tags: entities=guest-service-fee,invoice,refund,commission-cap · files=packages/data/src/guest-charge.ts,packages/data/src/guest-fee-refund.ts,packages/data/src/payment.ts · track=035
+**Shape:** `guest-charge.ts` is THE fee resolver (`guestChargeFor{Reservation,Order,Rental,Tab}`; `mode:'preview'` skips the cap reserve). `intent.amount` = guest total, `applicationFee` = fee, `guestServiceFee` snapshot written in the same update as `paymentRef`. `processConfirmed*` read `guestServiceFee ?? recomputed` and go through ONE emitter `issuePlatformInvoices` (legacy NULL = old single B2B invoice; non-null = B2C `recipientType:'GUEST'` fee invoice via `guestFeeInvoiceModel` + a separate processing-only B2B invoice).
+**Gotchas:** (1) the B2C fee invoice also has `issuerType PLATFORM` and `accountId = venue`, so every "commission billed to the venue" query must filter `recipientType: null` (commission-invoice.ts, fiscal.ts; the partner dashboard raw SQL is an app-side follow-up). (2) Stripe pass-through is estimated on the CHARGED amount (guest total) for guest-fee payables, venue amount for legacy. (3) Rental fee lives on the lowest-id booking only; write ref+fee in one `$transaction`. (4) Refund: Stripe `refund_application_fee` only on a full refund of a guest-fee payable; Mollie cannot reverse, so credit the venue's `Subscription.stripeCustomerId` balance (idempotency key `guest-fee-refund:<ref>`).
+**Prevention:** never recompute the fee at invoice time; a charge point that forgets to snapshot silently falls into the legacy branch.
 
 ## Till & receipts
 

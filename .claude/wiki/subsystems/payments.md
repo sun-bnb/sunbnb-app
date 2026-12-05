@@ -11,6 +11,9 @@ sources:
   - apps/user/app/api/_lib/payment-events.ts
   - apps/user/app/api/webhooks/mollie/route.ts
   - .claude/rules/payments.md
+  - packages/data/src/guest-fee.ts
+  - packages/data/src/guest-charge.ts
+  - packages/data/src/guest-fee-refund.ts
 related:
   - entity:invoice
   - entity:service-fee
@@ -18,7 +21,7 @@ related:
   - flow:order-payment
   - flow:rental-booking
   - subsystem:auth
-last_verified: 2026-10-13
+last_verified: 2026-12-05
 ---
 
 # Subsystem: Payments
@@ -29,6 +32,31 @@ their country, plus Demo. The rail is identified **only by the `paymentRef` pref
 ledger), and the invoicing core (`processConfirmed*`) is provider-neutral. Webhook + polling +
 reconciliation remain three layers of confirmation. Stripe additionally powers **partner
 subscriptions** (platform-as-merchant — a separate concern).
+
+## Guest service fee ([[track:035-guest-service-fee]], 2026-12-05)
+
+The Sunbnb fee (€0.49 once per payment on the plan; resolved by the fee cascade → launch-offer
+waiver → cap) is **paid by the guest on top of the venue's price** on every rail and payable —
+online, QR, card at the venue (Viva terminal, Tap to Pay) — never on cash or table deposits.
+
+- **Amounts.** `paymentAmount` = the venue amount (partner revenue analytics unchanged);
+  `guestServiceFee` = the fee snapshot, written with the `paymentRef` (RentalBooking: the group's
+  lowest-id booking only). The provider charges `guestTotal = paymentAmount + guestServiceFee` with
+  application fee = fee (+ Stripe pass-through). Resolve only via `@repo/data/guest-charge`
+  (`guestChargeFor*` to charge, `guestFeeForSite` / `guestFeeForRestaurant` to display).
+- **Invoices** (`issuePlatformInvoices`): PARTNER = venue lines; PLATFORM **B2C to the guest**
+  (`recipientType 'GUEST'`, built only by `guestFeeInvoiceModel` — VAT at the platform rate, no
+  reverse charge; D1 is a working assumption pending a tax adviser); Stripe pass-through on a
+  separate processing-only B2B invoice to the venue. Venue-commission reporting filters
+  `recipientType IS NULL` (assistant view column: `bill_to`).
+- **Legacy seam.** `guestServiceFee IS NULL` = a payable from before the switch: fee inside the
+  price, B2B commission invoice — the old branch stays for in-flight payments.
+- **Refunds.** Every refund is full, so the fee goes back with it (`settleGuestFeeRefund`: GUEST
+  credit note; Stripe reverses the application fee; Mollie can't, so the venue's Stripe Billing
+  balance is credited). The product has no partial refunds.
+- **Display.** EU drip-pricing: the guest sees fee + total before paying (sunbed footer/summary,
+  cart, rental, tab, staff collect screens incl. mobile). Partner price fields show "Guests pay …"
+  and a final-price input helper (`venuePriceFromFinal`).
 
 ## Provider matrix
 
@@ -129,7 +157,7 @@ the **Connect platform** (`STRIPE_CONNECT_SECRET_KEY`; platform = the Sunbnb Tes
 
 ### Fee pass-through
 
-`application_fee_amount` = commission + a processing estimate (`fee-policy.ts`,
+`application_fee_amount` = the fee (guest fee or legacy commission) + a processing estimate (`fee-policy.ts`,
 `STRIPE_PROCESSING_ESTIMATE` 1.5% + €0.25 — one constant). For Stripe refs every
 `processConfirmed*` (incl. table deposits) books it on the PLATFORM invoice as a VAT-exempt
 `payment-processing` line and sets `Invoice.processingFee` (`payment.ts#platformPassThroughFor`).
@@ -202,9 +230,9 @@ is safe. (The partner subscription webhook is separate — see Stripe specifics.
 
 `issueRefund(ref)` (user) and `packages/data/src/refund.ts` dispatch on `providerFromRef`: Mollie
 refund on the partner's payment; Stripe refund on the connected account with
-`refund_application_fee` (`stripe_cs_` and `stripe_pi_` alike); Viva terminal via the Cloud Terminal client; Viva online via the Smart Checkout client; demo no-op; an unrecognised ref returns an error rather than guessing Mollie. Open: a refunded
-online payment leaves the PLATFORM commission invoice standing (no credit note) — same as Mollie
-today.
+`refund_application_fee` (`stripe_cs_` and `stripe_pi_` alike); Viva terminal via the Cloud Terminal client; Viva online via the Smart Checkout client; demo no-op; an unrecognised ref returns an error rather than guessing Mollie. For guest-fee payables a full refund also returns the fee
+(see Guest service fee above). Open for legacy payables: a refunded online payment leaves the
+PLATFORM commission invoice standing (no credit note).
 
 ## Configuration
 
@@ -228,7 +256,7 @@ today.
 ## Related
 
 - `[[entity:invoice]]` — created downstream of every confirmed payment
-- `[[entity:service-fee]]` — drives the commission line
+- `[[entity:service-fee]]` — drives the guest fee (legacy: the commission line)
 - `[[flow:reservation-payment]]`, `[[flow:order-payment]]`, `[[flow:rental-booking]]` — three flows that all feed into this subsystem
 
 ## Common pitfalls
@@ -236,6 +264,8 @@ today.
 - **Skipping `isDemoPayment` check** before calling a provider — a `pi_demo_*` id has no provider record.
 - **A Stripe call without `{ stripeAccount }`.** It lands on the platform — a platform charge, the exact thing [[track:003-stripe-connect-compliance]] removed.
 - **Forgetting `applicationFee` on Mollie.** Then the platform takes nothing.
+- **Charging `paymentAmount` instead of `guestTotal`**, or recomputing the fee instead of reading the `guestServiceFee` snapshot — collected must equal invoiced.
+- **Counting GUEST invoices as venue cost.** Filter `recipientType IS NULL` for commission-to-venue figures.
 - **Trusting return-URL query params** (`reservationId` / `payment_intent`). Always re-verify status with the provider before treating a payment as paid.
 - **Logging full webhook payloads.** Contains PII / partial card data.
 - **Re-issuing refunds because the first one's response was lost.** Provider also has idempotency keys — use them where available.

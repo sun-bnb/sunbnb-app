@@ -57,7 +57,7 @@ The two do **not** sum to the consumer payment — the PARTNER invoice alone equ
 3. **Reverse VAT.** Prices are VAT-inclusive. `computeVatAndBaseAmounts(gross, vatRate)`: `base = round(gross / (1 + vatRate / 100))`, `vat = round(gross − base)`. PSP processing fees are never reverse-VATed.
 4. **Per-issuer numbering.** `allocateInvoiceIdentity` keys the series on `seriesKey` (`PartnerAccount.userId`, or `PLATFORM`), counter row `InvoiceSeries` under a transaction-scoped advisory lock; `seriesCode` `F` (factura) / `R` (rectificativa) each dense per issuer-year; the year comes from `invoicedAt`, never the clock. Rendered `PREFIX-F-YYYY-NNNNN`.
 5. **Per-issuer SHA-256 hash chain.** `computeInvoiceHash` covers `seriesKey`, number, `invoicedAt`, amount, issuer VAT id and `previousHash`; the chain head is stored in `InvoiceChain`, not searched. `verifyInvoiceChain(seriesKey)` re-walks it.
-6. **Fee handling is uniform across reservation / order / rental / deposit / tab.** Partner booked gross; fee is a separate B2B commission — never netted into PARTNER, never added to the consumer total. See `[[entity:service-fee]]`.
+6. **Fee handling is uniform across reservation / order / rental / deposit / tab.** PARTNER = the venue's price; the guest-paid fee is a separate B2C PLATFORM invoice to the guest (`recipientType 'GUEST'`) — PARTNER + GUEST = what the guest paid. Legacy payables (NULL `guestServiceFee`): B2B commission to the venue, never added to the consumer total. See `[[subsystem:payments]]` § Guest service fee.
 7. **Invoices are immutable.** Refunds/corrections issue a credit note (`issueCashCreditNote`, `creditsInvoiceId`), never an edit or delete.
 
 ## Related entities

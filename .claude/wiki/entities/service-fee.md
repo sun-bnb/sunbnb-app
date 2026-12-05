@@ -19,7 +19,7 @@ last_verified: 2026-10-13
 
 # Service Fee
 
-The platform commission charged on each reservation, order, and rental. Configured (not hardcoded) and resolved via a three-tier cascade.
+The Sunbnb service fee on each reservation, order, tab and rental — paid by the guest on top of the venue's price since [[track:035-guest-service-fee]] (before: a commission taken from the venue). Configured (not hardcoded) and resolved via a three-tier cascade.
 
 ## Schema essentials
 
@@ -57,7 +57,7 @@ Each tier is filtered by `serviceCode`. `loadFeeContext(siteId, serviceCode)` is
 
 ## Where it's applied
 
-The fee is the platform's **commission**, applied identically in every context (sunbed reservation, F&B order, rental, no-show deposit, dine-in tab). The consumer pays the listed price; the partner is booked **gross**; the commission is a **separate B2B `PLATFORM` invoice billed to the partner** (product code `sunbnb-service-fee`, reverse-charged for cross-border EU B2B) and is collected by the provider's application fee, reducing the partner's **net payout**. Canonical: `.claude/rules/payments.md`; line composition: `[[entity:invoice]]`; provider mechanics: `[[subsystem:payments]]`.
+Since [[track:035-guest-service-fee]] the fee is **paid by the guest on top of the venue's price**, identically in every context (sunbed reservation, F&B order, rental, dine-in tab; never cash or table deposits). The charge snapshots it in `guestServiceFee`; the provider charges venue amount + fee with the application fee = fee; it is invoiced B2C to the guest (`recipientType 'GUEST'`, product code `sunbnb-service-fee`). The partner keeps its full price and is never invoiced the fee. Legacy payables (NULL snapshot) kept the old model: consumer paid the listed price, commission on a B2B `PLATFORM` invoice to the partner, reducing its net payout. Canonical: `.claude/rules/payments.md`; line composition: `[[entity:invoice]]`; provider mechanics: `[[subsystem:payments]]`.
 
 ## Invariants
 
@@ -81,7 +81,7 @@ The fee is the platform's **commission**, applied identically in every context (
 
 ## Common pitfalls
 
-- **Treating the fee as part of the consumer payment, or as reducing booked revenue.** It's a separate B2B commission billed to the partner: the partner books gross, and the fee reduces their *net payout*. Don't net it into the PARTNER invoice or add it to the consumer total.
+- **Recomputing the fee instead of reading the `guestServiceFee` snapshot**, or charging `paymentAmount` instead of venue amount + fee — collected must equal invoiced. For legacy (NULL) payables the fee is still the old B2B commission.
 - **Assuming the cascade is union.** It is **first-match-wins per tier**. A site fee fully shadows the account-tier and settings-tier fees for that `serviceCode`.
 - **Reading `percentage` as a fraction.** `10` means 10%; `0.10` would charge 0.1%.
 - **Multiplying a fixed fee by beds or booking lines.** Since 2026-11-27 a fixed fee is once per payment (`serviceFeeForPayment`).
