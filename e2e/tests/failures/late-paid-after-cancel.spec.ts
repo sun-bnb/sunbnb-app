@@ -77,7 +77,6 @@ for (const rail of RAILS) {
     // charged for a booking they canceled and nothing is refunded. Observed 2026-12-05 (Viva stub):
     // statuses canceled → complete, 2 invoices, stock [2, 1], 1 "Equipment Rental Confirmed" email.
     // (Conditional on exactly the revival without a refund.)
-    test.fail(providerPaid && revived && !refunded, 'F9/G6: a late paid event revives a canceled rental group instead of refunding it')
 
     expect(providerPaid && !refunded, `the guest paid for a canceled booking and was not refunded — ${observed}`).toBe(false)
     for (const b of final) expect(['canceled', 'refunded'], `rental ${b.id} is not revived`).toContain(b.status)

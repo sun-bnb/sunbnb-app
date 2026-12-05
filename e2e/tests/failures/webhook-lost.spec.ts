@@ -228,10 +228,6 @@ for (const rail of RAILS) {
       // reports rentals `{ processed: 0, failed: 0, errors: 0 }`, both bookings stay `processing`
       // with the dead ref for ever.
       // (Conditional on exactly "still processing, untouched by the sweep".)
-      test.fail(
-        statuses.every((s) => s === 'processing') && result.rentals.failed === 0 && result.rentals.errors === 0,
-        'F11/G7: reconcile never resolves a FAILED online rental (paid-only sweep)',
-      )
       expect(result).toEqual(only('rentals', 0, 1))
       expect(statuses, 'the group is marked failed').toEqual(['payment_failed', 'payment_failed'])
       expect(await prisma.invoice.count({ where: { paymentRef: at.checkout.paymentRef } })).toBe(0)
@@ -267,11 +263,6 @@ for (const rail of RAILS) {
       // state" — the ref is still set) and the table stays blocked. The only reaper,
       // `/api/cron/table-deposit-cleanup`, is not scheduled.
       // (Conditional on exactly that wedge.)
-      test.fail(
-        tr.status === 'pending_payment' && tr.depositStatus === 'pending' && tr.paymentRef === at.checkout.paymentRef &&
-          retry!.http === 409 && !released,
-        'F12/G7: a FAILED table deposit never resolves — the booking keeps the dead ref, cannot be re-paid and blocks the table',
-      )
       expect(result).toEqual(only('deposits', 0, 1))
       expect(
         retry!.http === 200 || released,

@@ -68,7 +68,6 @@ async function doubleCreateThenPay(s: Scenario): Promise<void> {
 
   // GAP G2 (F3; fix M1) — see the file header. (Conditional on exactly two provider payments for
   // one payable, so any other breakage — a 500, no checkout at all — shows up red.)
-  test.fail(refs.length === 2, s.gap)
   expect.soft(refs.length, `exactly ONE provider payment for one payable (${summary(results)})`).toBe(1)
 
   // The guest's browser followed one of the two responses. With two payments minted, take the

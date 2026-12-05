@@ -97,10 +97,6 @@ for (const rail of RAILS) {
       // `/?payment=unknown` (apps/user/app/api/payment/viva/return/route.ts:69); no booking, no
       // invoice, no refund: the guest paid 10.49 EUR for nothing.
       // (Conditional on exactly that: the row deleted, the provider paid, no refund.)
-      test.fail(
-        swept.deleted === 1 && providerPaid && booking === null && !refunded,
-        'F1/G1: cleanup deleted a reservation whose checkout was still payable; the late payment has no booking and no refund',
-      )
       expect(providerPaid && !completed && !refunded, `money taken, no booking, no refund — ${observed}`).toBe(false)
 
       // Whichever way the product kept the invariant, the rest must agree with it.

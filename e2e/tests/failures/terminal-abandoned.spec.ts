@@ -60,7 +60,6 @@ test('terminal approved, staff never poll: the recovery sweep collects the payme
   // 2026-12-05: the terminal approved 10.49 EUR; minutes later the reservation is still
   // `processing` with its `viva_` ref and no invoice — until someone opens the collect modal.
   // (Conditional on exactly the missing route, so a sweep that exists but fails shows up red.)
-  test.fail(sweep.httpStatus === 404, 'F6/G4: no card-present recovery sweep (GET /api/cron/collect-reconcile → 404)')
   expect(sweep.httpStatus, 'the recovery sweep exists and ran').toBe(200)
 
   await assertSettled({
@@ -89,7 +88,6 @@ test('terminal outcome unknown (never resolves): the sweep neither completes nor
 
   const sweep = await runCollectReconcile(site.id)
   // Same missing route as above (G4 / M6): until it exists this assertion cannot be made.
-  test.fail(sweep.httpStatus === 404, 'F6/G4: no card-present recovery sweep (GET /api/cron/collect-reconcile → 404)')
   expect(sweep.httpStatus, 'the recovery sweep exists and ran').toBe(200)
 
   // The card may still be read: the sale stays in flight, the ref is kept, the bed is kept.
