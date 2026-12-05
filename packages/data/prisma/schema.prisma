@@ -650,6 +650,9 @@ model Reservation {
   to                DateTime         @map("to")
   paymentAmount     Float?           @map("payment_amount")
   paymentRef        String?          @map("payment_ref")
+  /// Track 035: Sunbnb service fee the guest paid ON TOP of the venue's price for this payment
+  /// (once per payment). NULL = legacy payment, fee taken out of the venue's price.
+  guestServiceFee   Float?           @map("guest_service_fee")
   anonId            String?          @map("anon_id")
   checkedInAt       DateTime?        @map("checked_in_at")
   departedAt        DateTime?        @map("departed_at")
@@ -736,42 +739,45 @@ model Product {
 }
 
 model Order {
-  id            String         @id @unique @default(cuid())
-  price         Float
-  tax           Float
-  totalPrice    Float
-  createdAt     DateTime       @default(now())
-  updatedAt     DateTime       @updatedAt
+  id              String         @id @unique @default(cuid())
+  price           Float
+  tax             Float
+  totalPrice      Float
+  createdAt       DateTime       @default(now())
+  updatedAt       DateTime       @updatedAt
   // Nullable since dine-in v2 (owner CHECK order_owner_chk enforces at least
   // one of siteId/restaurantId). Linked-venue dine orders dual-write both;
   // standalone-restaurant orders carry restaurantId only.
-  siteId        String?        @map("site_id")
-  restaurantId  String?        @map("restaurant_id")
-  status        String         @default("created")
-  anonId        String?        @map("anon_id")
-  paymentAmount Float?         @map("payment_amount")
-  paymentRef    String?        @map("payment_ref")
-  userId        String         @map("user_id")
-  reservationId String?        @map("reservation_id")
-  seatId        String?        @map("seat_id")
+  siteId          String?        @map("site_id")
+  restaurantId    String?        @map("restaurant_id")
+  status          String         @default("created")
+  anonId          String?        @map("anon_id")
+  paymentAmount   Float?         @map("payment_amount")
+  paymentRef      String?        @map("payment_ref")
+  /// Track 035: Sunbnb service fee the guest paid ON TOP of the venue's price for this payment
+  /// (once per payment). NULL = legacy payment, fee taken out of the venue's price.
+  guestServiceFee Float?         @map("guest_service_fee")
+  userId          String         @map("user_id")
+  reservationId   String?        @map("reservation_id")
+  seatId          String?        @map("seat_id")
   // Dine-in tab link. tabId relates to the TableTab that groups this order
   // with other rounds for a single payment. tableId is a denormalized label
   // (no FK relation) for the kitchen/orders dashboard to display the table.
-  tabId         String?        @map("tab_id")
-  tableId       String?        @map("table_id")
-  notes         String?
-  rejectReason  String?        @map("reject_reason")
-  acceptedAt    DateTime?      @map("accepted_at")
-  readyAt       DateTime?      @map("ready_at")
-  deliveredAt   DateTime?      @map("delivered_at")
-  invoices      Invoice[]
-  reservation   Reservation?   @relation(fields: [reservationId], references: [id])
-  seat          InventoryItem? @relation(fields: [seatId], references: [id])
-  tab           TableTab?      @relation(fields: [tabId], references: [id])
-  site          Site?          @relation(fields: [siteId], references: [id], onDelete: Cascade)
-  restaurant    Restaurant?    @relation(fields: [restaurantId], references: [id], onDelete: Cascade)
-  user          User           @relation(fields: [userId], references: [id], onDelete: Cascade)
-  orderItems    OrderItem[]
+  tabId           String?        @map("tab_id")
+  tableId         String?        @map("table_id")
+  notes           String?
+  rejectReason    String?        @map("reject_reason")
+  acceptedAt      DateTime?      @map("accepted_at")
+  readyAt         DateTime?      @map("ready_at")
+  deliveredAt     DateTime?      @map("delivered_at")
+  invoices        Invoice[]
+  reservation     Reservation?   @relation(fields: [reservationId], references: [id])
+  seat            InventoryItem? @relation(fields: [seatId], references: [id])
+  tab             TableTab?      @relation(fields: [tabId], references: [id])
+  site            Site?          @relation(fields: [siteId], references: [id], onDelete: Cascade)
+  restaurant      Restaurant?    @relation(fields: [restaurantId], references: [id], onDelete: Cascade)
+  user            User           @relation(fields: [userId], references: [id], onDelete: Cascade)
+  orderItems      OrderItem[]
 
   @@index([restaurantId])
 }
@@ -812,6 +818,9 @@ model Invoice {
   recipientCompanyName    String?           @map("recipient_company_name")
   recipientVatNumber      String?           @map("recipient_vat_number")
   recipientCompanyAddress String?           @map("recipient_company_address")
+  /// Track 035: 'GUEST' = a B2C invoice from Sunbnb to the guest (the guest service fee). NULL =
+  /// every other invoice (PARTNER receipt, B2B commission invoice to the venue).
+  recipientType           String?           @map("recipient_type")
   // EU B2B reverse charge: when set, the issuer charged 0 VAT and the recipient
   // self-accounts. Used on cross-border PLATFORM commission invoices.
   reverseCharge           Boolean           @default(false) @map("reverse_charge")
@@ -1135,6 +1144,9 @@ model RentalBooking {
   guestName         String?     @map("guest_name")
   paymentRef        String?     @map("payment_ref")
   paymentAmount     Float?      @map("payment_amount")
+  /// Track 035: the guest fee for the WHOLE grouped payment, stored on the group's lowest-id
+  /// booking only (same anchor as `rentalCapSourceKey`); NULL on the others and on legacy rows.
+  guestServiceFee   Float?      @map("guest_service_fee")
   pickedUpAt        DateTime?   @map("picked_up_at")
   returnedAt        DateTime?   @map("returned_at")
   anonId            String?     @map("anon_id")
@@ -1586,13 +1598,13 @@ model ImpersonationLog {
 // ═══════════════════════════════════════════════════════════════════════════
 
 model TableTab {
-  id           String     @id @default(cuid())
-  tableId      String     @map("table_id")
-  restaurantId String     @map("restaurant_id")
+  id              String     @id @default(cuid())
+  tableId         String     @map("table_id")
+  restaurantId    String     @map("restaurant_id")
   // Nullable since dine-in v2: linked venues dual-write their siteId so site
   // dashboards/accounting keep working; standalone restaurants leave it NULL.
-  siteId       String?    @map("site_id")
-  status       String     @default("open") @map("status")
+  siteId          String?    @map("site_id")
+  status          String     @default("open") @map("status")
   // Concurrency guard: exactly one OPEN tab per table. Set to `tableId` while
   // the tab is open, NULLed when it closes (paid/settled/discarded) — NULLs
   // never collide, so this plain unique index enforces "one open tab per
@@ -1601,23 +1613,26 @@ model TableTab {
   // relies on the unique violation: the loser of a concurrent create re-reads
   // and joins the winner's tab. Every tab-closing path MUST null this column
   // in the same update that sets the terminal status.
-  openTableId  String?    @unique @map("open_table_id")
+  openTableId     String?    @unique @map("open_table_id")
   // Opener attribution (mirrors Reservation.anonId / .userId conventions).
   // Plain columns, no FK relations — attribution only, not authorization.
-  anonId       String?    @map("anon_id")
-  userId       String?    @map("user_id")
+  anonId          String?    @map("anon_id")
+  userId          String?    @map("user_id")
   // Payment reference populated when the tab is submitted for payment.
   // Shared across all orders in the tab (mirrors RentalBooking group pattern).
-  paymentRef   String?    @map("payment_ref")
-  openedAt     DateTime   @default(now()) @map("opened_at")
-  closedAt     DateTime?  @map("closed_at")
-  createdAt    DateTime   @default(now()) @map("created_at")
-  updatedAt    DateTime   @updatedAt @map("updated_at")
-  table        Table      @relation(fields: [tableId], references: [id])
-  site         Site?      @relation(fields: [siteId], references: [id], onDelete: Cascade)
-  restaurant   Restaurant @relation(fields: [restaurantId], references: [id], onDelete: Cascade)
-  orders       Order[]
-  invoices     Invoice[]
+  paymentRef      String?    @map("payment_ref")
+  /// Track 035: Sunbnb service fee the guest paid ON TOP of the venue's price for this payment
+  /// (once per payment). NULL = legacy payment, fee taken out of the venue's price.
+  guestServiceFee Float?     @map("guest_service_fee")
+  openedAt        DateTime   @default(now()) @map("opened_at")
+  closedAt        DateTime?  @map("closed_at")
+  createdAt       DateTime   @default(now()) @map("created_at")
+  updatedAt       DateTime   @updatedAt @map("updated_at")
+  table           Table      @relation(fields: [tableId], references: [id])
+  site            Site?      @relation(fields: [siteId], references: [id], onDelete: Cascade)
+  restaurant      Restaurant @relation(fields: [restaurantId], references: [id], onDelete: Cascade)
+  orders          Order[]
+  invoices        Invoice[]
 
   @@index([tableId])
   @@index([siteId])

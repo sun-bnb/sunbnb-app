@@ -52,6 +52,8 @@ import {
   type FeeContext,
 } from './payment'
 import { capSourceKey } from './commission-cap'
+import { guestTotal } from './guest-fee'
+import { guestChargeForReservation } from './guest-charge'
 import {
   createReservationMolliePayment,
   reverifyAndFinalizeReservation,
@@ -624,11 +626,20 @@ async function runCollectStart(
   })
 
   if (collect.demo) {
+    // Same guest-fee snapshot as a real rail, so the demo flows through the identical invoicing path.
+    const gc = await guestChargeForReservation(r.id)
     await prisma.reservation.update({
       where: { id: r.id },
-      data: { paymentRef: `pi_demo_${(opts.now ?? new Date()).getTime()}`, status: RESERVATION_PROCESSING },
+      data: {
+        paymentRef: `pi_demo_${(opts.now ?? new Date()).getTime()}`,
+        status: RESERVATION_PROCESSING,
+        guestServiceFee: gc.fee,
+      },
     })
-    return { outcome: 'applied', transition: row, state, data: { amount, demo: true } }
+    return {
+      outcome: 'applied', transition: row, state,
+      data: { amount, guestServiceFee: gc.fee, guestTotal: gc.guestTotal, demo: true },
+    }
   }
 
   if (!collect.buildRedirectUrl || !collect.webhookUrl) {
@@ -645,12 +656,17 @@ async function runCollectStart(
     // CASH walk-in (the guest is on the bed) — revert, never strand.
     await prisma.reservation.update({
       where: { id: r.id },
-      data: { status: RESERVATION_PAID_IN_CASH, paymentRef: null },
+      data: { status: RESERVATION_PAID_IN_CASH, paymentRef: null, guestServiceFee: null },
     })
     return { outcome: 'effect-failed', effect: 'mollieCreate', event: row.event, error: created.error ?? 'payment creation failed' }
   }
 
-  return { outcome: 'applied', transition: row, state, data: { amount, checkoutUrl: created.checkoutUrl } }
+  // Display values only (the fee was reserved and snapshotted by createReservationMolliePayment).
+  const shown = await guestChargeForReservation(r.id, { mode: 'preview' })
+  return {
+    outcome: 'applied', transition: row, state,
+    data: { amount, guestServiceFee: shown.fee, guestTotal: shown.guestTotal, checkoutUrl: created.checkoutUrl },
+  }
 }
 
 /**
@@ -685,8 +701,11 @@ async function runCollectStartCard(
   // The per-sale fee rides as the Viva ISV amount; `processConfirmedReservation` invoices the
   // same amount for `viva_` refs, so collected === invoiced. `isvDetails` also names the venue's
   // merchant (it routes the sale).
-  const amountCents = toCents(amount)
-  const feeCents = toCents(await cardPresentCommission(r, ctx, amount))
+  // Track 035 (D3): card at the venue charges venue amount + fee; the fee is the ISV amount.
+  const fee = await cardPresentCommission(r, ctx, amount)
+  const guestAmount = guestTotal(amount, fee)
+  const amountCents = toCents(guestAmount)
+  const feeCents = toCents(fee)
 
   const sessionId = randomUUID()
   const seatCount = r.items.length
@@ -706,7 +725,7 @@ async function runCollectStartCard(
   } catch (e) {
     await prisma.reservation.update({
       where: { id: r.id },
-      data: { status: RESERVATION_PAID_IN_CASH, paymentRef: null },
+      data: { status: RESERVATION_PAID_IN_CASH, paymentRef: null, guestServiceFee: null },
     })
     const message =
       e instanceof VivaFeeGuardError
@@ -717,9 +736,12 @@ async function runCollectStartCard(
 
   await prisma.reservation.update({
     where: { id: r.id },
-    data: { paymentRef: vivaRefFromSession(sessionId), status: RESERVATION_PROCESSING },
+    data: { paymentRef: vivaRefFromSession(sessionId), status: RESERVATION_PROCESSING, guestServiceFee: fee },
   })
-  return { outcome: 'applied', transition: row, state, data: { amount, card: true, sessionId } }
+  return {
+    outcome: 'applied', transition: row, state,
+    data: { amount, guestServiceFee: fee, guestTotal: guestAmount, card: true, sessionId },
+  }
 }
 
 /**
@@ -737,7 +759,7 @@ async function runCollectStartTapToPay(
   const fail = async (error: string): Promise<ApplyResult> => {
     await prisma.reservation.update({
       where: { id: r.id },
-      data: { status: RESERVATION_PAID_IN_CASH, paymentRef: null },
+      data: { status: RESERVATION_PAID_IN_CASH, paymentRef: null, guestServiceFee: null },
     })
     return { outcome: 'effect-failed', effect: 'stripeTerminalIntent', event: row.event, error }
   }
@@ -752,7 +774,9 @@ async function runCollectStartTapToPay(
   try {
     // Per-sale fee + processing pass-through; processConfirmedReservation invoices the same
     // commission (read back from the cap ledger) and the pass-through for `stripe_pi_` refs.
-    const applicationFee = stripeApplicationFee(await cardPresentCommission(r, ctx, amount), amount)
+    const fee = await cardPresentCommission(r, ctx, amount)
+    const guestAmount = guestTotal(amount, fee)
+    const applicationFee = stripeApplicationFee(fee, guestAmount)
 
     const country = partnerAccount.country && partnerAccount.country.length === 2
       ? partnerAccount.country.toUpperCase()
@@ -773,7 +797,7 @@ async function runCollectStartTapToPay(
 
     const seatCount = r.items.length
     const { paymentIntentId, clientSecret } = await createTerminalPaymentIntent({
-      amount,
+      amount: guestAmount,
       applicationFee,
       stripeAccount,
       description: site.name ? `${site.name} · ${seatCount} seat${seatCount === 1 ? '' : 's'}` : 'Sunbnb',
@@ -782,7 +806,7 @@ async function runCollectStartTapToPay(
 
     await prisma.reservation.update({
       where: { id: r.id },
-      data: { paymentRef: stripeTerminalRef(paymentIntentId), status: RESERVATION_PROCESSING },
+      data: { paymentRef: stripeTerminalRef(paymentIntentId), status: RESERVATION_PROCESSING, guestServiceFee: fee },
     })
     return {
       outcome: 'applied',
@@ -790,6 +814,8 @@ async function runCollectStartTapToPay(
       state,
       data: {
         amount,
+        guestServiceFee: fee,
+        guestTotal: guestAmount,
         tapToPay: { paymentIntentId, clientSecret, stripeAccount, locationId, currency: 'eur' },
       },
     }
@@ -845,7 +871,7 @@ async function runCollectAbandon(
   // canceled, error, or uncertain → the guest keeps the bed as unsettled cash.
   await prisma.reservation.update({
     where: { id: r.id },
-    data: { status: RESERVATION_PAID_IN_CASH, paymentRef: null },
+    data: { status: RESERVATION_PAID_IN_CASH, paymentRef: null, guestServiceFee: null },
   })
   return { outcome: 'applied', transition: row, state, data: { paymentStatus: 'cash' } }
 }
@@ -894,7 +920,7 @@ async function runCollectAbandonCard(
   const revertToCash = async (): Promise<ApplyResult> => {
     await prisma.reservation.update({
       where: { id: r.id },
-      data: { status: RESERVATION_PAID_IN_CASH, paymentRef: null },
+      data: { status: RESERVATION_PAID_IN_CASH, paymentRef: null, guestServiceFee: null },
     })
     return { outcome: 'applied', transition: row, state, data: { paymentStatus: 'cash' } }
   }
@@ -941,7 +967,7 @@ async function runCollectAbandonTapToPay(
   const revertToCash = async (): Promise<ApplyResult> => {
     await prisma.reservation.update({
       where: { id: r.id },
-      data: { status: RESERVATION_PAID_IN_CASH, paymentRef: null },
+      data: { status: RESERVATION_PAID_IN_CASH, paymentRef: null, guestServiceFee: null },
     })
     return { outcome: 'applied', transition: row, state, data: { paymentStatus: 'cash' } }
   }
@@ -1009,9 +1035,12 @@ export async function applyTransition(
     // future migration, not silently skipping the provider call.
     if (!opts.collect?.demo) return { outcome: 'unsupported', effect: 'mollieCreate', event }
     const ref = `pi_demo_${now.getTime()}`
+    // Same guest-fee snapshot as a real rail (track 035): without it the demo booking would be
+    // invoiced as a legacy payable (B2B commission) instead of PARTNER + GUEST fee invoices.
+    const gc = await guestChargeForReservation(r.id)
     await prisma.reservation.update({
       where: { id: r.id },
-      data: { paymentRef: ref, status: RESERVATION_PROCESSING },
+      data: { paymentRef: ref, status: RESERVATION_PROCESSING, guestServiceFee: gc.fee },
     })
     return { outcome: 'applied', transition: row, state, data: { paymentRef: ref } }
   }
@@ -1116,7 +1145,8 @@ export async function applyTransition(
       where: { id: r.id },
       data: {
         ...(newStatus !== undefined ? { status: newStatus } : {}),
-        ...(row.effects.includes('clearPaymentRef') ? { paymentRef: null } : {}),
+        // The fee snapshot belongs to the attempt: it goes when its ref goes (track 035).
+        ...(row.effects.includes('clearPaymentRef') ? { paymentRef: null, guestServiceFee: null } : {}),
       },
     })
   }

@@ -17,6 +17,7 @@
  */
 
 import prisma from '../index'
+import { round } from './payment-math'
 import { formatSeatId } from './seat-label'
 import { buildInvoiceFiscal } from './invoice-fiscal'
 import {
@@ -69,6 +70,7 @@ type InvoiceRow = {
   id: string
   invoiceNumber: string | null
   invoicedAt: Date
+  recipientType?: string | null
   /** Needed to resolve the ISSUER's jurisdiction — see `buildInvoiceFiscal`. */
   issuerType: string
   issuerCompanyName: string | null
@@ -95,9 +97,21 @@ function partnerInvoiceOf(
   return invoices.find((i) => i.issuerType === 'PARTNER' && !i.creditsInvoiceId) ?? null
 }
 
+/** The guest-fee invoice (B2C, track 035), or null. A credit note is not the fee. */
+function guestFeeInvoiceOf(
+  invoices: (InvoiceRow & { creditsInvoiceId?: string | null })[],
+): InvoiceRow | null {
+  return (
+    invoices.find(
+      (i) => i.issuerType === 'PLATFORM' && i.recipientType === 'GUEST' && !i.creditsInvoiceId,
+    ) ?? null
+  )
+}
+
 function toModel(
   kind: ReceiptKind,
   invoice: InvoiceRow,
+  feeInvoice: InvoiceRow | null,
   context: {
     siteName: string | null
     periodLabel?: string | null
@@ -107,6 +121,17 @@ function toModel(
     merchantPhone: string | null
   },
 ): ReceiptModel {
+  const feeLines: ReceiptModel['lines'] = (feeInvoice?.invoiceLines ?? []).map((l) => ({
+    kind: 'guest-fee' as const,
+    description: l.description,
+    charge: l.charge,
+    vatRate: l.vatRate,
+    vat: l.tax,
+    total: l.amount,
+  }))
+  const fee = feeInvoice
+    ? { amount: feeInvoice.totalAmount, invoiceNumber: feeInvoice.invoiceNumber }
+    : null
   return {
     kind,
     invoiceNumber: invoice.invoiceNumber,
@@ -122,17 +147,21 @@ function toModel(
       phone: context.merchantPhone,
     },
     vatCountryCode: extractVatCountryCode(invoice.invoiceLines),
-    lines: invoice.invoiceLines.map((l) => ({
-      description: l.description,
-      charge: l.charge,
-      vatRate: l.vatRate,
-      vat: l.tax,
-      total: l.amount,
-    })),
-    subtotalCharge: invoice.totalCharge,
-    subtotalVat: invoice.totalTax,
-    subtotalAmount: invoice.totalAmount,
-    grandTotal: invoice.totalAmount,
+    guestServiceFee: fee,
+    lines: [
+      ...invoice.invoiceLines.map((l) => ({
+        description: l.description,
+        charge: l.charge,
+        vatRate: l.vatRate,
+        vat: l.tax,
+        total: l.amount,
+      })),
+      ...feeLines,
+    ],
+    subtotalCharge: round(invoice.totalCharge + (feeInvoice?.totalCharge ?? 0)),
+    subtotalVat: round(invoice.totalTax + (feeInvoice?.totalTax ?? 0)),
+    subtotalAmount: round(invoice.totalAmount + (feeInvoice?.totalAmount ?? 0)),
+    grandTotal: round(invoice.totalAmount + (feeInvoice?.totalAmount ?? 0)),
     fiscal: buildInvoiceFiscal(invoice),
   }
 }
@@ -151,7 +180,7 @@ export async function buildReservationReceipt(id: string): Promise<ReceiptResult
   return {
     status: 'ok',
     owner: { userId: reservation.userId ?? null, anonId: reservation.anonId ?? null },
-    receipt: toModel('reservation', invoice, {
+    receipt: toModel('reservation', invoice, guestFeeInvoiceOf(reservation.invoices as never), {
       siteName: reservation.site?.name ?? null,
       periodLabel: formatStayPeriod(reservation.from, reservation.to),
       seatNumbers:
@@ -176,7 +205,7 @@ export async function buildOrderReceipt(orderId: string): Promise<ReceiptResult>
   return {
     status: 'ok',
     owner: { userId: order.userId ?? null, anonId: order.anonId ?? null },
-    receipt: toModel('order', invoice, {
+    receipt: toModel('order', invoice, guestFeeInvoiceOf(order.invoices as never), {
       siteName: order.site?.name ?? null,
       fallbackMerchantName: account?.company ?? 'Partner',
       merchantPhone: account?.phoneNumber ?? null,
@@ -205,7 +234,7 @@ export async function buildRentalReceipt(bookingId: string): Promise<ReceiptResu
   return {
     status: 'ok',
     owner: { userId: booking.userId ?? null, anonId: booking.anonId ?? null },
-    receipt: toModel('rental', invoice, {
+    receipt: toModel('rental', invoice, guestFeeInvoiceOf(invoices as never), {
       siteName: booking.site?.name ?? null,
       periodLabel: formatStayPeriod(booking.from, booking.to),
       fallbackMerchantName: account?.company ?? 'Partner',
@@ -245,7 +274,7 @@ export async function buildTabReceipt(tabId: string): Promise<ReceiptResult> {
   return {
     status: 'ok',
     owner: null,
-    receipt: toModel('tab', invoice, {
+    receipt: toModel('tab', invoice, guestFeeInvoiceOf(invoices as never), {
       // A standalone restaurant has no site; its own name is the venue.
       siteName: tab.site?.name ?? tab.restaurant?.name ?? null,
       tableLabel: table ? (table.label ?? String(table.number)) : null,

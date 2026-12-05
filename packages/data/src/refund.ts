@@ -24,6 +24,7 @@ import { stripeAdapter } from './payment-providers/stripe-adapter'
 import { vivaAdapter } from './payment-providers/viva-adapter'
 import { stripeAccountForPartner } from './payment-providers/stripe-account'
 import { reverseCapForRefundedPayment } from './commission-cap'
+import { settleGuestFeeRefund } from './guest-fee-refund'
 
 const MOLLIE_API_BASE = 'https://api.mollie.com/v2'
 
@@ -55,7 +56,12 @@ export async function issueReservationRefund(
   const outcome = await dispatchRefund(paymentRef, partnerAccountId, ctx)
   // CR-002: a refund that returned Sunbnb's commission (Stripe, Viva) gives it back to the
   // site's monthly cap. Mollie keeps its application fee, so a Mollie refund changes nothing.
-  if (outcome.status === 'ok') await reverseCapForRefundedPayment(paymentRef)
+  if (outcome.status === 'ok') {
+    await reverseCapForRefundedPayment(paymentRef)
+    // Track 035: every refund here is a FULL refund, so a guest-fee payable gets its fee credit note
+    // and, on Mollie (fee not reversible), the venue's Stripe Billing balance credit. Never throws.
+    await settleGuestFeeRefund(paymentRef, { full: true })
+  }
   return outcome
 }
 
@@ -89,7 +95,7 @@ async function dispatchRefund(
   }
 }
 
-/** Direct-charge refund on the venue's connected account; the application fee is refunded too. */
+/** Direct-charge refund on the venue's connected account; the application fee is reversed too (full refund). */
 async function refundStripePayment(
   paymentRef: string,
   partnerAccountId: string | null | undefined,

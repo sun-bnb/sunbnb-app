@@ -85,7 +85,9 @@ describe('collect.start tap-to-pay', () => {
     expect(res.outcome).toBe('applied')
     if (res.outcome === 'applied') {
       expect(res.data).toEqual({
-        amount: 10,
+        amount: 10, // the VENUE amount; the guest is charged amount + guestServiceFee
+        guestServiceFee: 0.49,
+        guestTotal: 10.49,
         tapToPay: { paymentIntentId: 'pi_tap_1', clientSecret: 'pi_tap_1_secret_x', stripeAccount: ACCT, locationId: 'tml_1', currency: 'eur' },
       })
     }
@@ -93,9 +95,11 @@ describe('collect.start tap-to-pay', () => {
     expect(after.status).toBe('processing')
     expect(after.paymentRef).toBe('stripe_pi_pi_tap_1')
     expect(after.anonId).toBeNull()
+    expect(after.guestServiceFee).toBe(0.49) // snapshot, written with the ref
+    expect(after.paymentAmount).toBe(10) // still the venue amount
     expect(m.createTerminalPaymentIntent).toHaveBeenCalledWith(expect.objectContaining({
-      amount: 10, stripeAccount: ACCT,
-      applicationFee: 0.89, // per-sale fee 0.49 + pass-through round(10*1.5% + 0.25) = 0.40
+      amount: 10.49, stripeAccount: ACCT, // card at the venue charges price + fee (D3)
+      applicationFee: 0.9, // fee 0.49 + pass-through on the CHARGED amount round(10.49*1.5% + 0.25) = 0.41
       meta: { type: 'reservation', entityId: r.id, siteId: site.id, collect: true },
     }))
   })
@@ -122,7 +126,10 @@ describe('collect.start tap-to-pay', () => {
     const settings = await createTestSettings()
     await createTestServiceFee(settings.id, { siteId: site.id, chargeType: 'percentage', percentage: 150 })
     await startTap()
-    expect(m.createTerminalPaymentIntent.mock.calls[0]![0].applicationFee).toBeLessThan(10)
+    // fee 15 on top of venue 10 -> guest total 25; the application fee stays below what is charged.
+    const call = m.createTerminalPaymentIntent.mock.calls[0]![0]
+    expect(call.amount).toBe(25)
+    expect(call.applicationFee).toBeLessThan(call.amount)
   })
 
   it('demo mode keeps the pi_demo_ short-circuit and never touches Stripe', async () => {

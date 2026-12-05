@@ -261,7 +261,8 @@ export async function getMonthlyFiscalReport(
           reverseCharge: inv.reverseCharge,
         })
       }
-    } else if (inv.issuerType === 'PLATFORM') {
+    } else if (inv.issuerType === 'PLATFORM' && inv.recipientType !== 'GUEST') {
+      // Track 035: a GUEST (B2C service fee) invoice is the guest's document, not commission billed to the venue.
       platformCommission += inv.totalAmount
       if (inv.reverseCharge) platformReverseCharge = true
 

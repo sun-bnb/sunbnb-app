@@ -28,10 +28,14 @@ export interface ProviderAccount {
 }
 
 export interface CheckoutIntent {
+  /** What the provider charges. Guest-fee payables (track 035): the GUEST total (venue amount + fee). */
   amount: number
   currency: 'EUR'
   serviceCode: 'sunbed-rental' | 'food-and-beverage' | 'equipment-rental' | null
+  /** Sunbnb's cut: the guest fee (commission for a legacy payable). The Stripe pass-through is added by the adapter. */
   applicationFee: number
+  /** Track 035: the fee snapshot to store on the payable with the paymentRef. Undefined = legacy / fee-free (deposit). */
+  guestServiceFee?: number
   description: string
   meta: PaymentMeta
   partnerAccountId: string
@@ -46,7 +50,12 @@ export interface OnlineCheckoutAdapter {
     acct: ProviderAccount,
   ): Promise<{ checkoutUrl: string; paymentRef: string }>
   fetchState(paymentRef: string, acct: ProviderAccount): Promise<PaymentState>
-  refund(paymentRef: string, acct: ProviderAccount, amount?: number): Promise<void>
+  /**
+   * Refund `amount` (the whole payment when omitted). `guestFeePayable` (track 035, D4): a partial
+   * refund must NOT return the Sunbnb fee (Stripe: `refund_application_fee: false`); a full refund
+   * returns it. Viva reverses its ISV fee itself and ignores the flag.
+   */
+  refund(paymentRef: string, acct: ProviderAccount, amount?: number, opts?: { guestFeePayable?: boolean }): Promise<void>
   cancel?(paymentRef: string, acct: ProviderAccount): Promise<'canceled' | 'paid' | 'error'>
 }
 

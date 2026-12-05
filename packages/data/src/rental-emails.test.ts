@@ -83,6 +83,7 @@ function makeBooking(overrides: Record<string, any> = {}): RentalBooking {
 describe('sendRentalConfirmationEmail', () => {
   beforeEach(() => {
     vi.clearAllMocks()
+    mockPrisma.rentalBooking.findMany.mockResolvedValue([]) // the group guest-fee lookup
   })
 
   it('sends to user.email for an authenticated booking (no anonId)', async () => {
@@ -94,6 +95,29 @@ describe('sendRentalConfirmationEmail', () => {
     expect(mockSendEmail).toHaveBeenCalledWith(
       expect.objectContaining({ to: 'customer@example.com' })
     )
+  })
+
+  it('guest-fee payable (track 035): shows the venue amount, the Sunbnb service fee and the group total', async () => {
+    mockPrisma.rentalBooking.findUnique.mockResolvedValue(makeBooking({ paymentAmount: 20 }))
+    mockPrisma.rentalBooking.findMany.mockResolvedValue([
+      { id: 'booking-1', paymentAmount: 20, guestServiceFee: 0.49 },
+      { id: 'booking-2', paymentAmount: 10, guestServiceFee: null },
+    ] as never)
+    await sendRentalConfirmationEmail('booking-1')
+    const html = mockSendEmail.mock.calls[0]![0].html as string
+    expect(html).toContain('Sunbnb service fee')
+    expect(html).toContain('€0.49')
+    expect(html).toContain('Total paid')
+    expect(html).toContain('€30.49') // group venue 30 + one fee
+  })
+
+  it('legacy payable (no snapshot): a single Amount row, no fee line', async () => {
+    mockPrisma.rentalBooking.findUnique.mockResolvedValue(makeBooking({ paymentAmount: 20 }))
+    mockPrisma.rentalBooking.findMany.mockResolvedValue([{ id: 'booking-1', paymentAmount: 20, guestServiceFee: null }] as never)
+    await sendRentalConfirmationEmail('booking-1')
+    const html = mockSendEmail.mock.calls[0]![0].html as string
+    expect(html).not.toContain('Sunbnb service fee')
+    expect(html).not.toContain('Total paid')
   })
 
   it('sends to guestEmail for an anonymous booking with guestEmail', async () => {
@@ -168,6 +192,7 @@ describe('sendRentalConfirmationEmail', () => {
 describe('sendRentalCancellationEmail', () => {
   beforeEach(() => {
     vi.clearAllMocks()
+    mockPrisma.rentalBooking.findMany.mockResolvedValue([]) // the group guest-fee lookup
   })
 
   it('sends to user.email for an authenticated booking', async () => {

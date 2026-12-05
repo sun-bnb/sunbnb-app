@@ -53,6 +53,9 @@
     "./tab-payment": "./src/tab-payment.ts",
     "./invoice-series": "./src/invoice-series.ts",
     "./payment-math": "./src/payment-math.ts",
+    "./guest-fee": "./src/guest-fee.ts",
+    "./guest-charge": "./src/guest-charge.ts",
+    "./guest-fee-refund": "./src/guest-fee-refund.ts",
     "./reservation-price": "./src/reservation-price.ts",
     "./receipt": "./src/receipt.ts",
     "./receipt-model": "./src/receipt-model.ts",
@@ -202,6 +205,15 @@
       ],
       "payment-math": [
         "./src/payment-math.ts"
+      ],
+      "guest-fee": [
+        "./src/guest-fee.ts"
+      ],
+      "guest-charge": [
+        "./src/guest-charge.ts"
+      ],
+      "guest-fee-refund": [
+        "./src/guest-fee-refund.ts"
       ],
       "reservation-price": [
         "./src/reservation-price.ts"

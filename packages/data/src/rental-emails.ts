@@ -22,6 +22,8 @@
 
 import prisma from '../index'
 import { sendEmail } from './email'
+import { guestTotal } from './guest-fee'
+import { GUEST_FEE_LINE_DESCRIPTION } from './receipt-model'
 import { siteDayKey } from './site-day'
 import { RENTAL_COMPLETE, RENTAL_PROCESSING } from './reservation-status'
 
@@ -38,7 +40,13 @@ interface RentalEmailData {
   durationType: 'hours' | 'days' | string
   from: Date
   to: Date
+  /** This booking's VENUE amount. */
   amount: number | null
+  /**
+   * Track 035: the Sunbnb service fee of the whole payment group (once per payment) and what the
+   * guest paid for the group. Null = legacy payable / no fee, so the email shows `amount` only.
+   */
+  guestFee?: { fee: number; groupTotal: number } | null
   guestName: string | null
 }
 
@@ -106,6 +114,29 @@ function emailLayout(content: string): string {
 </html>`
 }
 
+/** Single "Amount" row, or amount + "Sunbnb service fee" + "Total paid" for a guest-fee payable. */
+function rentalAmountRows(data: RentalEmailData): string {
+  const g = data.guestFee
+  if (!g || g.fee <= 0) {
+    return `<tr>
+        <td style="padding:10px 0;color:#888;">Amount</td>
+        <td style="padding:10px 0;font-weight:600;">${formatCurrency(data.amount)}</td>
+      </tr>`
+  }
+  return `<tr>
+        <td style="padding:10px 0;border-bottom:1px solid #f0f0f0;color:#888;">Amount</td>
+        <td style="padding:10px 0;border-bottom:1px solid #f0f0f0;">${formatCurrency(data.amount)}</td>
+      </tr>
+      <tr>
+        <td style="padding:10px 0;border-bottom:1px solid #f0f0f0;color:#888;">${GUEST_FEE_LINE_DESCRIPTION}</td>
+        <td style="padding:10px 0;border-bottom:1px solid #f0f0f0;">${formatCurrency(g.fee)}</td>
+      </tr>
+      <tr>
+        <td style="padding:10px 0;color:#888;">Total paid</td>
+        <td style="padding:10px 0;font-weight:600;">${formatCurrency(g.groupTotal)}</td>
+      </tr>`
+}
+
 // ─── Template: Confirmation ─────────────────────────────────────────────────
 
 function rentalConfirmationHtml(data: RentalEmailData): string {
@@ -126,10 +157,7 @@ function rentalConfirmationHtml(data: RentalEmailData): string {
         <td style="padding:10px 0;border-bottom:1px solid #f0f0f0;color:#888;">${durationLabel(data.durationType)}</td>
         <td style="padding:10px 0;border-bottom:1px solid #f0f0f0;">${formatWindow(data.from, data.to, data.durationType)}</td>
       </tr>
-      <tr>
-        <td style="padding:10px 0;color:#888;">Amount</td>
-        <td style="padding:10px 0;font-weight:600;">${formatCurrency(data.amount)}</td>
-      </tr>
+      ${rentalAmountRows(data)}
     </table>
 
     <div style="margin:28px 0 0;padding:16px;background:#f0fdf4;border-radius:8px;border-left:4px solid #22c55e;">
@@ -215,6 +243,20 @@ function rentalCancellationHtml(data: RentalEmailData): string {
  *   - anonymous with no guestEmail (QR/POS walk-in, no email captured)
  *   - auth user with no email on record (shouldn't happen but guard it)
  */
+/** The group's guest fee (lowest-id booking) and what the guest paid for the whole group, or null. */
+async function loadGroupGuestFee(paymentRef: string | null): Promise<RentalEmailData['guestFee']> {
+  if (!paymentRef) return null
+  const group = await prisma.rentalBooking.findMany({
+    where: { paymentRef },
+    select: { id: true, paymentAmount: true, guestServiceFee: true },
+  })
+  if (group.length === 0) return null
+  const anchor = [...group].sort((a, b) => (a.id < b.id ? -1 : 1))[0]!
+  if (anchor.guestServiceFee == null) return null
+  const venue = group.reduce((sum, b) => sum + (b.paymentAmount ?? 0), 0)
+  return { fee: anchor.guestServiceFee, groupTotal: guestTotal(venue, anchor.guestServiceFee) }
+}
+
 async function loadRentalEmailData(bookingId: string): Promise<RentalEmailData | null> {
   const booking = await prisma.rentalBooking.findUnique({
     where: { id: bookingId },
@@ -235,6 +277,7 @@ async function loadRentalEmailData(bookingId: string): Promise<RentalEmailData |
   if (!recipientEmail) return null
 
   return {
+    guestFee: await loadGroupGuestFee(booking.paymentRef),
     bookingId: booking.id,
     paymentRef: booking.paymentRef ?? '',
     userEmail: recipientEmail,
@@ -370,6 +413,7 @@ export async function sendRentalDueReminders(): Promise<number> {
     if (!recipientEmail) continue
 
     const data: RentalEmailData = {
+      guestFee: await loadGroupGuestFee(booking.paymentRef),
       bookingId: booking.id,
       paymentRef: booking.paymentRef ?? '',
       userEmail: recipientEmail,

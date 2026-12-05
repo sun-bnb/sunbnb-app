@@ -29,6 +29,7 @@ import { capSourceKey } from './commission-cap'
 import { isOwnAccountApplicationFeeError } from './mollie-app-fee'
 import { isTestMode } from './env'
 import { providerFromRef } from './payment-refs'
+import { guestTotal } from './guest-fee'
 import { getStripeRefStatus, stripeAccountForPartner } from './payment-providers/stripe-account'
 import { stripeAdapter } from './payment-providers/stripe-adapter'
 import { getVivaCheckoutRefStatus } from './payment-providers/viva-adapter'
@@ -157,6 +158,9 @@ export async function createReservationMolliePayment(
     sourceKey: capSourceKey('reservation', reservation.id),
   })
 
+  // Track 035: the guest pays the venue amount + the fee; the fee is the Mollie applicationFee.
+  const guestAmount = guestTotal(paymentAmount, applicationFeeAmount)
+
   const testmode = isTestMode()
 
   // Resolve the website profile (required when creating with an OAuth token).
@@ -186,7 +190,7 @@ export async function createReservationMolliePayment(
   // Create the payment on the partner's account.
   const paymentBody = {
     profileId,
-    amount: { value: paymentAmount.toFixed(2), currency: 'EUR' },
+    amount: { value: guestAmount.toFixed(2), currency: 'EUR' },
     description: `Reservation ${reservationId}`,
     redirectUrl: opts.redirectUrl,
     webhookUrl: opts.webhookUrl,
@@ -255,7 +259,7 @@ export async function createReservationMolliePayment(
 
   await prisma.reservation.update({
     where: { id: reservationId },
-    data: { paymentRef: payment.id, status: RESERVATION_PROCESSING },
+    data: { paymentRef: payment.id, status: RESERVATION_PROCESSING, guestServiceFee: applicationFeeAmount },
   })
 
   return { status: 'ok', checkoutUrl, paymentId: payment.id }
@@ -269,10 +273,15 @@ export async function createReservationMolliePayment(
 export async function markReservationCheckoutStarted(
   reservationId: string,
   paymentRef: string,
+  guestServiceFee?: number,
 ): Promise<void> {
   await prisma.reservation.update({
     where: { id: reservationId },
-    data: { paymentRef, status: RESERVATION_PROCESSING },
+    data: {
+      paymentRef,
+      status: RESERVATION_PROCESSING,
+      ...(guestServiceFee !== undefined ? { guestServiceFee } : {}),
+    },
   })
 }
 
@@ -593,7 +602,7 @@ export async function refundReservationVivaPayment(
 ): Promise<{ status: 'ok' } | { status: 'error'; error: string }> {
   const reservation = await prisma.reservation.findUnique({
     where: { id: reservationId },
-    select: { paymentRef: true, paymentAmount: true, refundedAt: true, siteId: true },
+    select: { paymentRef: true, paymentAmount: true, guestServiceFee: true, refundedAt: true, siteId: true },
   })
   const paymentRef = reservation?.paymentRef ?? null
   if (!paymentRef || !isVivaPaymentRef(paymentRef)) {
@@ -617,7 +626,8 @@ export async function refundReservationVivaPayment(
     return { status: 'error', error: 'No Viva terminal registered for this site' }
   }
 
-  const amount = reservation!.paymentAmount ?? 0
+  // Full refund of what the guest paid: venue amount + fee (track 035; NULL fee = legacy).
+  const amount = guestTotal(reservation!.paymentAmount ?? 0, reservation!.guestServiceFee ?? 0)
   try {
     await getVivaClient().refund({
       sessionId: `${sessionFromVivaRef(paymentRef)}-refund`,

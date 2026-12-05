@@ -52,11 +52,11 @@ not visible in the schema.
 - `computeVatAndBaseAmounts(gross, vatRate)` — reverse VAT: `base = round(gross / (1 + rate/100))`
 - `resolveServiceFee(siteFees, accountFees, settingsFees, serviceCode, tier?)` — three-tier cascade, first match wins
 - `calculateServiceFeeAmount(fee, referenceAmount)` — fixed (`feeAmount`) or percentage calculation
-- `serviceFeeForPayment(fee, { total })` — THE commission rule for every charge-time fee
-  (Mollie `applicationFee`, Stripe `application_fee_amount`, Viva `isvAmount`, card at the venue
-  included) AND every PLATFORM invoice, so collected === invoiced. Fixed fee: ONCE per payment
-  (the €0.49 per-sale plan fee, 2026-11-27; it was per bed before); percentage: once on the total
-  paid. Pinned by `payment.commission-parity.integration.test.ts`.
+- `serviceFeeForPayment(fee, { total })` — THE fee rule for every charge-time fee and every fee
+  invoice, so collected === invoiced. Fixed: ONCE per payment (the €0.49 plan fee); percentage: once
+  on the venue total. Since track 035 the fee is the **guest's**, charged ON TOP of the venue price
+  (`guest-fee.ts` `guestTotal`, PURE); resolve it only via `guest-charge.ts` (`guestChargeFor*`),
+  never inline. Pinned by `payment.commission-parity.integration.test.ts`
 - `computeInvoiceHash({ seriesKey, invoiceNumber, invoicedAt, totalAmount, issuerVatNumber,
   previousHash })` — versioned SHA-256 chain (`invoice-series.ts`); `seriesKey` binds a record to its issuer's chain
 
@@ -76,9 +76,9 @@ not visible in the schema.
   PARTNER cash receipt (tracks 018/015): NEGATIVE-total PARTNER invoice in its own
   `PARTNER-CN-YYYY-NNNNN` series, same hash chain, `creditsInvoiceId` link, VAT at the receipt's
   effective rate, partials capped at the receipt total. PARTNER revenue aggregations net refunds automatically
-- `calculateTabTotal(tabId)` — dine-in tab payable: sum of non-voided rounds, **menu prices only**;
-  the commission rides in parallel in `serviceFee` (Mollie applicationFee / PLATFORM invoice), never
-  added to the customer total. Single source for the Mollie/demo charge amount. Site-agnostic
+- `calculateTabTotal(tabId)` — tab payable: non-voided rounds, **menu (venue) prices** in
+  `payableTotal`; `serviceFee` = the guest fee on top, `guestTotal` = what the provider charges
+  (prefer `guestChargeForTab`). Single source for the charge amount. Site-agnostic
 - `processConfirmedTabPayment(tabId, opts?)` — idempotent group invoicing across all rounds
   (per-item VAT). Default: PARTNER + PLATFORM, tab → `paid`. `{ cash: true }`: PARTNER-only receipt,
   NO commission, no paymentRef, tab → `settled_cash`. Both paths null `openTableId` (mandatory —
@@ -90,17 +90,23 @@ paid-ness when `Order.tabId` is set. Every Order-based revenue/refund aggregatio
 counts a `tabId != null` order only when its tab is `paid` or `settled_cash` (`TAB_PAID_FILTER`).
 
 ### Invoice creation rules
-- **Agent/marketplace model**: PARTNER invoice booked GROSS; the fee is never netted out of partner
-  revenue or added to the consumer total (`.claude/rules/payments.md`)
-- Two invoices per payment: **PARTNER** (gross sale, partner = merchant of record) and **PLATFORM**
-  (B2B commission billed TO the partner; `reverseCharge` + 0 VAT cross-border EU B2B). They do NOT
-  sum to the consumer payment
-- All prices VAT-inclusive; reverse calculation for base amounts
-- `Invoice.processingFee` (VAT-exempt PSP fee) — **Stripe refs only**, on the PLATFORM invoice with a
-  `payment-processing` line (`platformPassThroughFor`). Mollie/Viva leave it empty
-- **Zero commission**: every `processConfirmed*` writes the PLATFORM invoice only when
-  `commission > 0 || passThrough > 0` — a zero-commission Stripe payment still gets a
-  processing-only PLATFORM invoice; zero-commission Mollie/Viva get none (PARTNER invoice only)
+- **Guest-paid fee (track 035)**: the guest pays venue price + Sunbnb fee. `paymentAmount` stays the
+  VENUE amount; `guestServiceFee` (Reservation/Order/TableTab; RentalBooking: lowest-id booking of
+  the group) is the fee SNAPSHOT written with the `paymentRef`. **NULL = legacy payable** (fee taken
+  out of the venue price, old branch kept). Invoicing reads the snapshot, never recomputes
+- **PARTNER invoice**: the venue's lines at venue prices, GROSS, partner = merchant of record
+- **PLATFORM invoices** (one emitter, `issuePlatformInvoices`): guest-fee payable → a **B2C** invoice
+  to the guest (`recipientType 'GUEST'`, no recipient company, no reverse charge, platform VAT via
+  `guestFeeInvoiceModel` — D1 working assumption), plus a separate **B2B** processing-only invoice to
+  the venue (Stripe pass-through, D5). Legacy payable → one B2B commission invoice to the venue
+  (`reverseCharge` + 0 VAT cross-border EU B2B). Every "commission billed to the venue" query must
+  filter `recipientType: null`
+- All prices VAT-inclusive; reverse calculation for base amounts. Cash: PARTNER only, never a fee
+- `Invoice.processingFee` (VAT-exempt PSP fee) — **Stripe refs only**, a `payment-processing` line,
+  estimated on the amount CHARGED (guest total for guest-fee payables). Mollie/Viva leave it empty
+- **Zero fee**: a PLATFORM invoice is written only for `fee > 0`; pass-through only for `> 0`
+- **Refunds**: the fee is refunded only on a FULL refund (credit note + Stripe reverses the
+  application fee; Mollie → Stripe Billing balance credit) — `guest-fee-refund.ts`
 - Invoice numbers: one series per issuer (`seriesKey`, F/R codes, year from `invoicedAt`),
   serialised by `lockInvoiceSeries` (`pg_advisory_xact_lock`) at the TOP of the invoicing
   transaction + an `InvoiceSeries` counter row; each hash includes the previous (`InvoiceChain`)

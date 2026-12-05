@@ -23,6 +23,11 @@
 export type ReceiptKind = 'reservation' | 'order' | 'rental' | 'tab'
 
 export interface ReceiptLine {
+  /**
+   * `'guest-fee'` marks the Sunbnb service fee line (track 035). Presenters that localise should
+   * translate by this marker, never by matching `description` (English, from the invoice line).
+   */
+  kind?: 'guest-fee'
   description: string | null
   /** Net, excluding VAT. */
   charge: number
@@ -91,20 +96,24 @@ export interface ReceiptModel {
    * Null when no line carries one.
    */
   vatCountryCode: string | null
+  /**
+   * The guest's Sunbnb service fee for a guest-fee payable (track 035), or null (legacy payable,
+   * cash, waived fee). It is ALSO appended to `lines` (`kind: 'guest-fee'`) and included in the
+   * subtotals and `grandTotal`, so a presenter that just iterates lines shows it with no change.
+   * The fee is a separate document: `invoiceNumber` is the GUEST invoice, not the merchant's.
+   */
+  guestServiceFee: { amount: number; invoiceNumber: string | null } | null
   lines: ReceiptLine[]
   subtotalCharge: number
   subtotalVat: number
   subtotalAmount: number
   /**
-   * What the consumer paid — always the PARTNER invoice total.
+   * What the consumer paid: the PARTNER invoice total, plus the guest service fee for a
+   * guest-fee payable (track 035; = the provider charge, `guestTotal`).
    *
-   * There is deliberately NO platform section on a consumer receipt. Under the
-   * agent model the consumer buys from the partner and pays the listed price;
-   * the platform's commission is a separate B2B invoice billed TO the partner,
-   * and the two do not sum to what the consumer paid. Showing it here would
-   * present the guest with a number they did not pay and are not party to. The
-   * old DTO carried a `platformSection` that every route set to null — the
-   * branch was unreachable, and this is why it should stay that way.
+   * There is deliberately NO B2B commission section on a consumer receipt: that is a separate
+   * invoice billed TO the partner (legacy payables only) and the guest is not party to it. The
+   * guest's OWN fee (`guestServiceFee`) is shown, because the guest paid it.
    */
   grandTotal: number
   /**
@@ -157,3 +166,6 @@ export function formatStayPeriod(from: Date, to: Date): string {
   const end = new Date(to.getTime() - halfDay).toISOString().substring(0, 10)
   return start === end ? start : `${start} – ${end}`
 }
+
+/** Description of the guest-fee line, from the GUEST invoice line; presenters translate by `kind`. */
+export const GUEST_FEE_LINE_DESCRIPTION = 'Sunbnb service fee'

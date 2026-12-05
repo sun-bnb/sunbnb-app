@@ -58,4 +58,20 @@ describe('confirmationHtml', () => {
     expect(html).toContain('€30.00')
     expect(html).not.toContain('pay at the venue')
   })
+
+  it('guest-fee payable (track 035): venue amount, Sunbnb service fee line and the total paid', () => {
+    const html = confirmationHtml({ ...base, amount: 10, guestServiceFee: 0.49 })
+    expect(html).toContain('Sunbnb service fee')
+    expect(html).toContain('€0.49')
+    expect(html).toContain('Total paid')
+    expect(html).toContain('€10.49')
+  })
+
+  it('legacy (null) and waived (0) fee payables show the single Amount row', () => {
+    for (const guestServiceFee of [null, undefined, 0]) {
+      const html = confirmationHtml({ ...base, amount: 10, guestServiceFee })
+      expect(html).not.toContain('Sunbnb service fee')
+      expect(html).not.toContain('Total paid')
+    }
+  })
 })

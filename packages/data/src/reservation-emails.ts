@@ -12,7 +12,8 @@
 
 import prisma from '../index'
 import { buildReservationReceipt } from './receipt'
-import type { ReceiptModel } from './receipt-model'
+import { GUEST_FEE_LINE_DESCRIPTION, type ReceiptModel } from './receipt-model'
+import { guestTotal } from './guest-fee'
 import { sendEmail } from './email'
 import { siteDayKey } from './site-day'
 import { reservationListPrice } from './reservation-price'
@@ -32,7 +33,10 @@ export interface ReservationEmailData {
   sunbedNumbers: number[]
   fromDate: Date
   toDate: Date
+  /** The VENUE amount (`paymentAmount`). The guest paid `amount + guestServiceFee`. */
   amount: number | null
+  /** Track 035: the Sunbnb service fee the guest paid on top; null = legacy payable / no fee. */
+  guestServiceFee?: number | null
   /**
    * What the guest owes AT THE VENUE: set only for an off-platform-billing
    * (Site.type 'unpaid') booking, which completes without any payment, so
@@ -125,10 +129,7 @@ export function confirmationHtml(data: ReservationEmailData): string {
         <td style="padding:10px 0;border-bottom:1px solid #f0f0f0;color:#888;">Sunbed(s)</td>
         <td style="padding:10px 0;border-bottom:1px solid #f0f0f0;">${bedList(data.sunbedNumbers)}</td>
       </tr>
-      <tr>
-        <td style="padding:10px 0;color:#888;">Amount</td>
-        <td style="padding:10px 0;font-weight:600;">${amountText(data)}</td>
-      </tr>
+      ${amountRows(data)}
     </table>
 ${data.amountDue ? `
     <p style="margin:16px 0 0;font-size:14px;color:#92400e;background:#fffbeb;border-radius:8px;padding:12px 16px;">
@@ -149,6 +150,32 @@ ${data.amountDue ? `
       Need to cancel? <a href="${data.viewUrl}" style="color:#999;">Open your reservation</a>.
     </p>
   `)
+}
+
+/**
+ * The amount row(s). A guest-fee payable (track 035) shows the venue amount, a "Sunbnb service fee"
+ * line and the total the guest paid; everything else keeps the single "Amount" row.
+ */
+function amountRows(data: ReservationEmailData): string {
+  const fee = data.guestServiceFee
+  if (!data.amount || fee == null || fee <= 0) {
+    return `<tr>
+        <td style="padding:10px 0;color:#888;">Amount</td>
+        <td style="padding:10px 0;font-weight:600;">${amountText(data)}</td>
+      </tr>`
+  }
+  return `<tr>
+        <td style="padding:10px 0;border-bottom:1px solid #f0f0f0;color:#888;">Amount</td>
+        <td style="padding:10px 0;border-bottom:1px solid #f0f0f0;">${formatCurrency(data.amount)}</td>
+      </tr>
+      <tr>
+        <td style="padding:10px 0;border-bottom:1px solid #f0f0f0;color:#888;">${GUEST_FEE_LINE_DESCRIPTION}</td>
+        <td style="padding:10px 0;border-bottom:1px solid #f0f0f0;">${formatCurrency(fee)}</td>
+      </tr>
+      <tr>
+        <td style="padding:10px 0;color:#888;">Total paid</td>
+        <td style="padding:10px 0;font-weight:600;">${formatCurrency(guestTotal(data.amount, fee))}</td>
+      </tr>`
 }
 
 /** Paid online → the amount; due at the venue → the amount and where; neither → Free. */
@@ -339,6 +366,7 @@ async function loadReservationEmailData(reservationId: string): Promise<Reservat
     fromDate: reservation.from,
     toDate: reservation.to,
     amount: reservation.paymentAmount,
+    guestServiceFee: reservation.guestServiceFee,
     amountDue: !reservation.paymentAmount && reservation.site?.type === 'unpaid'
       ? reservationListPrice({
           sitePrice: reservation.site.price,
@@ -498,6 +526,7 @@ export async function sendDueReminders(): Promise<number> {
       fromDate: reservation.from,
       toDate: reservation.to,
       amount: reservation.paymentAmount,
+      guestServiceFee: reservation.guestServiceFee,
       amountDue: null, // the reminder template shows no amount
       guestName: reservation.guestName,
       viewUrl: reservationViewUrl(reservation.id, reservation.anonId),

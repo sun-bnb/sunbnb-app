@@ -231,20 +231,38 @@ export async function reverseCapForRefundedPayment(
   paymentRef: string | null | undefined,
   opts: { refundKey?: string; fraction?: number } = {},
 ): Promise<number> {
-  if (!paymentRef || !refundReversesCommission(providerFromRef(paymentRef))) return 0
+  if (!paymentRef) return 0
+  const provider = providerFromRef(paymentRef)
   try {
-    const reservation = await prisma.reservation.findFirst({ where: { paymentRef }, select: { id: true } })
+    const reservation = await prisma.reservation.findFirst({
+      where: { paymentRef },
+      select: { id: true, guestServiceFee: true },
+    })
     let sourceKey: string | null = reservation ? capSourceKey('reservation', reservation.id) : null
+    let guestFee: number | null = reservation?.guestServiceFee ?? null
     if (!sourceKey) {
-      const bookings = await prisma.rentalBooking.findMany({ where: { paymentRef }, select: { id: true } })
-      if (bookings.length) sourceKey = rentalCapSourceKey(bookings.map((b) => b.id))
+      const bookings = await prisma.rentalBooking.findMany({
+        where: { paymentRef },
+        select: { id: true, guestServiceFee: true },
+      })
+      if (bookings.length) {
+        sourceKey = rentalCapSourceKey(bookings.map((b) => b.id))
+        const anchor = [...bookings].sort((a, b) => (a.id < b.id ? -1 : 1))[0]!
+        guestFee = anchor.guestServiceFee ?? null
+      }
     }
     if (!sourceKey) return 0
-    return await reverseCappedCommission({
-      sourceKey,
-      refundKey: opts.refundKey ?? 'full',
-      fraction: opts.fraction ?? 1,
-    })
+    const fraction = opts.fraction ?? 1
+    if (guestFee != null) {
+      // Guest-fee payable (track 035, D4): the fee is refunded only on a FULL refund, so a partial
+      // refund never reverses the cap. A full Mollie refund also counts: the fee is credited back to
+      // the venue (Stripe Billing balance) even though Mollie itself keeps the application fee.
+      if (fraction < 1) return 0
+      if (!refundReversesCommission(provider) && provider !== 'mollie') return 0
+    } else if (!refundReversesCommission(provider)) {
+      return 0
+    }
+    return await reverseCappedCommission({ sourceKey, refundKey: opts.refundKey ?? 'full', fraction })
   } catch (err) {
     console.error('[commission-cap] refund reversal failed', paymentRef, err)
     return 0

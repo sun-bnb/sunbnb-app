@@ -61,13 +61,20 @@ describe('stripeAdapter', () => {
   it('refund of a checkout ref resolves the payment intent first; full refund passes no amount', async () => {
     m.fetchCheckoutState.mockResolvedValue({ paymentIntentId: 'pi_9' })
     await stripeAdapter.refund('stripe_cs_cs_1', ACCT)
-    expect(m.refundPaymentIntent).toHaveBeenCalledWith('pi_9', 'acct_1', undefined)
+    expect(m.refundPaymentIntent).toHaveBeenCalledWith('pi_9', 'acct_1', undefined, { reverseApplicationFee: true })
   })
 
   it('partial refund converts EUR to cents; a terminal ref refunds its PI directly', async () => {
     await stripeAdapter.refund('stripe_pi_pi_2', ACCT, 12.5)
     expect(m.fetchCheckoutState).not.toHaveBeenCalled()
-    expect(m.refundPaymentIntent).toHaveBeenCalledWith('pi_2', 'acct_1', 1250)
+    expect(m.refundPaymentIntent).toHaveBeenCalledWith('pi_2', 'acct_1', 1250, { reverseApplicationFee: true })
+  })
+
+  it('guest-fee payable: a PARTIAL refund keeps the application fee, a FULL refund reverses it (D4)', async () => {
+    await stripeAdapter.refund('stripe_pi_pi_2', ACCT, 12.5, { guestFeePayable: true })
+    expect(m.refundPaymentIntent).toHaveBeenLastCalledWith('pi_2', 'acct_1', 1250, { reverseApplicationFee: false })
+    await stripeAdapter.refund('stripe_pi_pi_2', ACCT, undefined, { guestFeePayable: true })
+    expect(m.refundPaymentIntent).toHaveBeenLastCalledWith('pi_2', 'acct_1', undefined, { reverseApplicationFee: true })
   })
 
   it('refund of a session with no payment intent throws', async () => {

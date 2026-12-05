@@ -1,6 +1,10 @@
 /**
  * Provider-neutral online checkout (track 028, packet P1b).
  *
+ * GUEST-PAID FEE (track 035): `intent.amount` is the GUEST total (venue amount + Sunbnb fee),
+ * `intent.applicationFee` the fee, and `intent.guestServiceFee` the snapshot `recordStarted`
+ * writes with the paymentRef. The table deposit stays fee-free.
+ *
  * `resolveCheckoutIntent` loads the entity and computes amount + platform commission
  * EXACTLY the way the Mollie-specific paths do (reservation-payment.ts,
  * rental-payment.ts, and the user app's order / tab / table-deposit create-payment
@@ -21,13 +25,18 @@ import {
   loadFeeContext,
   loadTabFeeContext,
   calculateTabTotal,
-  chargeableServiceFee,
-  resolveServiceFee,
-  serviceFeeForPayment,
-  cappedCommission,
   rentalCapSourceKey,
   round,
 } from './payment'
+import {
+  cappedCommissionFor,
+  commissionFor,
+  feeCtxFromSite,
+  feeCtxFromTab,
+  markOrderCheckoutStarted,
+  markTabCheckoutStarted,
+} from './guest-charge'
+import { guestTotal } from './guest-fee'
 import {
   markReservationCheckoutStarted,
   markReservationCheckoutFailed,
@@ -103,65 +112,6 @@ const fail = (reason: CheckoutFailure['reason'], error: string): CheckoutFailure
 const COLLECTABLE_RESERVATION_STATUSES: readonly string[] = [RESERVATION_PENDING, RESERVATION_PAID_IN_CASH]
 const COLLECTABLE_RENTAL_STATUSES: readonly string[] = [RENTAL_PENDING, RESERVATION_PAID_IN_CASH]
 
-interface FeeCtxLike {
-  siteFees: Parameters<typeof resolveServiceFee>[0]
-  partnerAccount: (Parameters<typeof chargeableServiceFee>[1] & {
-    serviceFees: Parameters<typeof resolveServiceFee>[1]
-  }) | null
-  settingsFees: Parameters<typeof resolveServiceFee>[2]
-  tier: Parameters<typeof resolveServiceFee>[4]
-}
-
-/** The cascade-resolved fee after the launch-offer waiver, identical to every Mollie path. */
-function matchedFeeFor(ctx: FeeCtxLike, serviceCode: string, bookingCreatedAt: Date) {
-  return chargeableServiceFee(
-    resolveServiceFee(
-      ctx.siteFees,
-      ctx.partnerAccount?.serviceFees ?? [],
-      ctx.settingsFees,
-      serviceCode,
-      ctx.tier,
-    ),
-    ctx.partnerAccount,
-    bookingCreatedAt,
-  )
-}
-
-/** The three-tier cascade + launch-offer waiver, identical to every Mollie path (uncapped codes). */
-function commissionFor(
-  ctx: FeeCtxLike,
-  serviceCode: string,
-  amount: number,
-  bookingCreatedAt: Date,
-): number {
-  // Commission rule: serviceFeeForPayment (fixed once per payment, percentage once on the total).
-  return serviceFeeForPayment(matchedFeeFor(ctx, serviceCode, bookingCreatedAt), { total: amount })
-}
-
-/**
- * Sunbed / rental commission with the CR-002 monthly cap: decided and reserved here (Stripe
- * `application_fee_amount`, Viva online `isvAmount`), read back by `processConfirmed*` under the
- * same `sourceKey`, so collected === invoiced.
- */
-async function cappedCommissionFor(
-  ctx: FeeCtxLike,
-  siteId: string,
-  serviceCode: 'sunbed-rental' | 'equipment-rental',
-  amount: number,
-  bookingCreatedAt: Date,
-  sourceKey: string,
-): Promise<number> {
-  const fee = matchedFeeFor(ctx, serviceCode, bookingCreatedAt)
-  return cappedCommission('reserve', {
-    siteId,
-    serviceCode,
-    fee,
-    partnerAccount: ctx.partnerAccount as Parameters<typeof cappedCommission>[1]['partnerAccount'],
-    uncapped: serviceFeeForPayment(fee, { total: amount }),
-    sourceKey,
-  })
-}
-
 interface PartnerLike {
   userId: string
   stripeConnectAccountId?: string | null
@@ -186,15 +136,6 @@ function withExtra(meta: PaymentMeta, extra?: Record<string, unknown>): PaymentM
   return { ...meta, ...(extra as Partial<PaymentMeta> | undefined) }
 }
 
-function feeCtxFromSite(ctx: Awaited<ReturnType<typeof loadFeeContext>>): FeeCtxLike {
-  return {
-    siteFees: ctx.site.serviceFees,
-    partnerAccount: ctx.partnerAccount as FeeCtxLike['partnerAccount'],
-    settingsFees: ctx.settings?.serviceFees ?? [],
-    tier: ctx.partnerAccount?.subscription?.plan?.tier ?? null,
-  }
-}
-
 export async function resolveCheckoutIntent(input: CheckoutInput): Promise<ResolveResult> {
   switch (input.kind) {
     case 'reservation': {
@@ -213,17 +154,19 @@ export async function resolveCheckoutIntent(input: CheckoutInput): Promise<Resol
 
       const ctx = await loadFeeContext(reservation.siteId, 'sunbed-rental')
       if (!ctx.partnerAccount) return fail('provider_not_ready', 'Partner account not found')
+      const fee = await cappedCommissionFor(
+        feeCtxFromSite(ctx), reservation.siteId, 'sunbed-rental', amount, reservation.createdAt,
+        capSourceKey('reservation', reservation.id),
+      )
       return {
         status: 'ok',
         account: accountFor(ctx.partnerAccount),
         intent: {
-          amount,
+          amount: guestTotal(amount, fee),
           currency: 'EUR',
           serviceCode: 'sunbed-rental',
-          applicationFee: await cappedCommissionFor(
-            feeCtxFromSite(ctx), reservation.siteId, 'sunbed-rental', amount, reservation.createdAt,
-            capSourceKey('reservation', reservation.id),
-          ),
+          applicationFee: fee,
+          guestServiceFee: fee,
           description: `Reservation ${reservation.id}`,
           meta: withExtra(
             { type: 'reservation', entityId: reservation.id, siteId: reservation.siteId },
@@ -257,17 +200,19 @@ export async function resolveCheckoutIntent(input: CheckoutInput): Promise<Resol
 
       const ctx = await loadFeeContext(first.siteId, 'equipment-rental')
       if (!ctx.partnerAccount) return fail('provider_not_ready', 'Partner account not found')
+      const fee = await cappedCommissionFor(
+        feeCtxFromSite(ctx), first.siteId, 'equipment-rental', amount, first.createdAt,
+        rentalCapSourceKey(bookings.map((b) => b.id)),
+      )
       return {
         status: 'ok',
         account: accountFor(ctx.partnerAccount),
         intent: {
-          amount,
+          amount: guestTotal(amount, fee),
           currency: 'EUR',
           serviceCode: 'equipment-rental',
-          applicationFee: await cappedCommissionFor(
-            feeCtxFromSite(ctx), first.siteId, 'equipment-rental', amount, first.createdAt,
-            rentalCapSourceKey(bookings.map((b) => b.id)),
-          ),
+          applicationFee: fee,
+          guestServiceFee: fee,
           description: `Equipment rental ${first.id}`,
           meta: withExtra(
             { type: 'rental-booking', entityId: first.id, bookingIds, siteId: first.siteId },
@@ -291,14 +236,16 @@ export async function resolveCheckoutIntent(input: CheckoutInput): Promise<Resol
 
       const ctx = await loadFeeContext(order.siteId, 'food-and-beverage')
       if (!ctx.partnerAccount) return fail('provider_not_ready', 'Partner account not found')
+      const fee = commissionFor(feeCtxFromSite(ctx), 'food-and-beverage', amount, order.createdAt)
       return {
         status: 'ok',
         account: accountFor(ctx.partnerAccount),
         intent: {
-          amount,
+          amount: guestTotal(amount, fee),
           currency: 'EUR',
           serviceCode: 'food-and-beverage',
-          applicationFee: commissionFor(feeCtxFromSite(ctx), 'food-and-beverage', amount, order.createdAt),
+          applicationFee: fee,
+          guestServiceFee: fee,
           description: `Order ${order.id}`,
           meta: withExtra({ type: 'order', entityId: order.id, siteId: order.siteId }, input.metadataExtra),
           partnerAccountId: ctx.partnerAccount.userId,
@@ -328,24 +275,16 @@ export async function resolveCheckoutIntent(input: CheckoutInput): Promise<Resol
         'food-and-beverage',
       )
       if (!ctx.partnerAccount) return fail('provider_not_ready', 'Partner account not found')
+      const fee = commissionFor(feeCtxFromTab(ctx), 'food-and-beverage', amount, tab.createdAt)
       return {
         status: 'ok',
         account: accountFor(ctx.partnerAccount),
         intent: {
-          amount,
+          amount: guestTotal(amount, fee),
           currency: 'EUR',
           serviceCode: 'food-and-beverage',
-          applicationFee: commissionFor(
-            {
-              siteFees: ctx.siteFees,
-              partnerAccount: ctx.partnerAccount as FeeCtxLike['partnerAccount'],
-              settingsFees: ctx.settings?.serviceFees ?? [],
-              tier: ctx.tier,
-            },
-            'food-and-beverage',
-            amount,
-            tab.createdAt,
-          ),
+          applicationFee: fee,
+          guestServiceFee: fee,
           description: `Tab ${tab.id}`,
           meta: withExtra(
             {
@@ -427,18 +366,26 @@ export async function resolveCheckoutIntent(input: CheckoutInput): Promise<Resol
 async function recordStarted(input: CheckoutInput, intent: CheckoutIntent, paymentRef: string) {
   switch (input.kind) {
     case 'reservation':
-      return markReservationCheckoutStarted(intent.meta.entityId, paymentRef)
+      return markReservationCheckoutStarted(intent.meta.entityId, paymentRef, intent.guestServiceFee)
     case 'rental':
-      return markRentalCheckoutStarted(intent.meta.bookingIds ?? [], paymentRef)
+      return markRentalCheckoutStarted(intent.meta.bookingIds ?? [], paymentRef, intent.guestServiceFee)
     case 'order':
-      await prisma.order.update({
-        where: { id: intent.meta.entityId },
-        data: { paymentRef, status: ORDER_PROCESSING },
-      })
+      if (intent.guestServiceFee === undefined) {
+        await prisma.order.update({
+          where: { id: intent.meta.entityId },
+          data: { paymentRef, status: ORDER_PROCESSING },
+        })
+      } else {
+        await markOrderCheckoutStarted(intent.meta.entityId, paymentRef, intent.guestServiceFee)
+      }
       return
     case 'tab':
       // Status stays pending_payment, as the Mollie route does.
-      await prisma.tableTab.update({ where: { id: intent.meta.entityId }, data: { paymentRef } })
+      if (intent.guestServiceFee === undefined) {
+        await prisma.tableTab.update({ where: { id: intent.meta.entityId }, data: { paymentRef } })
+      } else {
+        await markTabCheckoutStarted(intent.meta.entityId, paymentRef, intent.guestServiceFee)
+      }
       return
     case 'table-deposit':
       await prisma.tableReservation.update({ where: { id: intent.meta.entityId }, data: { paymentRef } })
@@ -543,6 +490,6 @@ export async function claimTabForPayment(
 export async function releaseTabClaim(tabId: string): Promise<void> {
   await prisma.tableTab.updateMany({
     where: { id: tabId, status: TAB_PENDING_PAYMENT },
-    data: { status: TAB_OPEN, paymentRef: null },
+    data: { status: TAB_OPEN, paymentRef: null, guestServiceFee: null },
   })
 }

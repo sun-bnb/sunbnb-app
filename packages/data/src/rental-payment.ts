@@ -36,6 +36,7 @@ import {
 import { getValidMollieToken } from './mollie-tokens'
 import { isTestMode } from './env'
 import { providerFromRef } from './payment-refs'
+import { guestTotal } from './guest-fee'
 import { getStripeRefStatus } from './payment-providers/stripe-account'
 import { getVivaCheckoutRefStatus } from './payment-providers/viva-adapter'
 import {
@@ -184,6 +185,9 @@ export async function createRentalBookingMolliePayment(
     sourceKey: rentalCapSourceKey(bookings.map((b) => b.id)),
   })
 
+  // Track 035: the guest pays the venue amount + the fee; the fee is the Mollie applicationFee.
+  const guestAmount = guestTotal(paymentAmount, applicationFeeAmount)
+
   const testmode = isTestMode()
 
   // Resolve the website profile (required when creating with an OAuth token).
@@ -220,7 +224,7 @@ export async function createRentalBookingMolliePayment(
     headers: { Authorization: `Bearer ${token}`, 'Content-Type': 'application/json' },
     body: JSON.stringify({
       profileId,
-      amount: { value: paymentAmount.toFixed(2), currency: 'EUR' },
+      amount: { value: guestAmount.toFixed(2), currency: 'EUR' },
       description: `Equipment rental ${primaryBookingId}`,
       redirectUrl: opts.redirectUrl,
       webhookUrl: opts.webhookUrl,
@@ -272,12 +276,36 @@ export async function createRentalBookingMolliePayment(
 
   // Write the SAME paymentRef to all bookings in the group — one Mollie payment
   // covers the group; processConfirmedRentalBooking(paymentRef) finalizes all.
-  await prisma.rentalBooking.updateMany({
-    where: { id: { in: bookingIds } },
-    data: { paymentRef: payment.id, status: RENTAL_PROCESSING },
-  })
+  // The fee snapshot is written in the same transaction as the ref (invoicing reads it back).
+  await writeGroupStarted(bookingIds, payment.id, applicationFeeAmount)
 
   return { status: 'ok', checkoutUrl, paymentId: payment.id }
+}
+
+/**
+ * Write the group's ref + `processing` and, for a guest-fee payable (track 035), the fee
+ * snapshot in ONE transaction. The fee lives on the lowest-id booking only (the cap `sourceKey`
+ * anchor); the others are NULLed so a re-run after a revert never leaves a stale copy.
+ */
+async function writeGroupStarted(
+  bookingIds: string[],
+  paymentRef: string,
+  guestServiceFee: number | undefined,
+): Promise<void> {
+  const base = prisma.rentalBooking.updateMany({
+    where: { id: { in: bookingIds } },
+    data: { paymentRef, status: RENTAL_PROCESSING },
+  })
+  const [anchor] = [...bookingIds].sort()
+  if (guestServiceFee === undefined || !anchor) {
+    await base
+    return
+  }
+  await prisma.$transaction([
+    base,
+    prisma.rentalBooking.updateMany({ where: { id: { in: bookingIds } }, data: { guestServiceFee: null } }),
+    prisma.rentalBooking.update({ where: { id: anchor }, data: { guestServiceFee } }),
+  ])
 }
 
 /**
@@ -287,11 +315,9 @@ export async function createRentalBookingMolliePayment(
 export async function markRentalCheckoutStarted(
   bookingIds: string[],
   paymentRef: string,
+  guestServiceFee?: number,
 ): Promise<void> {
-  await prisma.rentalBooking.updateMany({
-    where: { id: { in: bookingIds } },
-    data: { paymentRef, status: RENTAL_PROCESSING },
-  })
+  await writeGroupStarted(bookingIds, paymentRef, guestServiceFee)
 }
 
 /** Mirrors the provider-error write in `createRentalBookingMolliePayment`. */

@@ -120,14 +120,18 @@ describe('collect.start card-present (Viva)', () => {
       cashRegisterId: string
       isvDetails: { amount: number; terminalMerchantId: string }
     }
-    expect(req.amount).toBe(Math.round(amount * 100)) // €10 → 1000 cents
+    // Track 035 (D3): card at the venue charges venue price + fee (€10 → €10.49), snapshotted.
+    expect(req.amount).toBe(Math.round(amount * 100) + 49)
+    expect(after.guestServiceFee).toBe(0.49)
+    expect(after.paymentAmount).toBe(amount) // paymentAmount stays the VENUE amount
+    if (result.outcome === 'applied') expect(result.data?.guestTotal).toBe(10.49)
     expect(req.terminalId).toBe(terminal.terminalId)
     expect(req.cashRegisterId).toBe(terminal.cashRegisterId)
     expect(req.isvDetails.terminalMerchantId).toBe('merchant_1')
     expect(req.isvDetails.amount).toBe(49) // the per-sale fee, same as online (2026-11-27)
   })
 
-  it('a fee at or above the sale amount is refused by the ISV guard and the walk-in stays cash', async () => {
+  it('a percentage fee is charged ON TOP, so the ISV fee is always below the charge (the guard cannot trip)', async () => {
     const settings = await createTestSettings()
     await createTestServiceFee(settings.id, { siteId: site.id, serviceCode: 'sunbed-rental', chargeType: 'percentage', percentage: 150 })
 
@@ -135,10 +139,24 @@ describe('collect.start card-present (Viva)', () => {
     const result = await applyTransition(reservation.id, 'collect.start', {
       collect: { method: 'card', terminalId: terminal.terminalId },
     })
-    expect(result.outcome).toBe('effect-failed')
+    expect(result.outcome).toBe('applied')
+    const req = createSaleSpy.mock.calls[0]![0] as { amount: number; isvDetails: { amount: number } }
+    expect(req.isvDetails.amount).toBe(1500) // 150% of the venue EUR 10
+    expect(req.amount).toBe(2500) // venue 10 + fee 15
+  })
+
+  it('a waived fee (0) snapshots 0 and charges the venue amount only', async () => {
+    const { reservation, amount } = await walkIn(1)
+    // a zero-fee site-level row wins the cascade
+    const settings = await createTestSettings()
+    await createTestServiceFee(settings.id, { siteId: site.id, serviceCode: 'sunbed-rental', chargeType: 'fixed', feeAmount: 0, percentage: null })
+    const result = await applyTransition(reservation.id, 'collect.start', {
+      collect: { method: 'card', terminalId: terminal.terminalId },
+    })
+    expect(result.outcome).toBe('applied')
     const after = await prisma.reservation.findUniqueOrThrow({ where: { id: reservation.id } })
-    expect(after.status).toBe('paid-in-cash')
-    expect(after.paymentRef).toBeNull()
+    expect(after.guestServiceFee).toBe(0)
+    expect((createSaleSpy.mock.calls[0]![0] as { amount: number }).amount).toBe(Math.round(amount * 100))
   })
 
   it('a site already at its monthly cap can still take a card at the venue (the cap refusal is gone)', async () => {

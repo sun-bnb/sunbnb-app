@@ -56,6 +56,15 @@ describe('meta round-trip', () => {
 describe('createCheckoutSession', () => {
   beforeEach(() => stripe.checkout.sessions.create.mockResolvedValue({ id: 'cs_1', url: 'https://c/1' }))
 
+  it('guest-fee payable: amount is the guest total, split into the venue line and a visible Sunbnb fee line', async () => {
+    // intent.amount (40.10) is the GUEST total = venue 39.61 + fee 0.49; the app fee is the fee + pass-through.
+    await createCheckoutSession(intent({ guestServiceFee: 0.49 }), { redirectUrl: 'https://app/r' }, 'acct_1', 0.99)
+    const [body] = stripe.checkout.sessions.create.mock.calls[0]!
+    expect(body.line_items.map((l: { price_data: { unit_amount: number } }) => l.price_data.unit_amount)).toEqual([3961, 49])
+    expect(body.line_items[1].price_data.product_data.name).toBe('Sunbnb service fee')
+    expect(body.payment_intent_data.application_fee_amount).toBe(99)
+  })
+
   it('builds a direct-charge session on the connected account with exact cents', async () => {
     const r = await createCheckoutSession(intent(), { redirectUrl: 'https://app/r?x=1' }, 'acct_1', 4.85)
     expect(r).toEqual({ checkoutUrl: 'https://c/1', sessionId: 'cs_1' })

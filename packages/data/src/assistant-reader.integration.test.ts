@@ -120,6 +120,14 @@ describe('assistant_reader: tenant isolation', () => {
     expect(names).toEqual([{ name: 'Beach A' }])
   })
 
+  it('assistant.invoice exposes bill_to = Invoice.recipient_type (NULL = venue/B2B, GUEST = the guest-fee invoice, track 035)', async () => {
+    const claim = claimFor(w.a.siteId)
+    await prisma.invoice.update({ where: { id: w.a.invoiceId }, data: { recipientType: 'GUEST' } })
+    expect(await asReader('SELECT id, bill_to FROM assistant.invoice', claim)).toEqual([{ id: w.a.invoiceId, bill_to: 'GUEST' }])
+    await prisma.invoice.update({ where: { id: w.a.invoiceId }, data: { recipientType: null } })
+    expect(await asReader('SELECT bill_to FROM assistant.invoice', claim)).toEqual([{ bill_to: null }])
+  })
+
   it('derived columns come out right (paid_via, lat/lng, paired, unit count, HH:MM, handle)', async () => {
     const claim = claimFor(w.a.siteId)
     expect(await asReader('SELECT paid_via, amount, seat_count FROM assistant.reservation', claim)).toEqual([{ paid_via: 'mollie', amount: 42.5, seat_count: 2 }])

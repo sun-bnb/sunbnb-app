@@ -37,7 +37,7 @@ export const stripeAdapter: OnlineCheckoutAdapter = {
     return (await fetchPaymentIntentState(id, account)).state
   },
 
-  async refund(ref, acct, amount) {
+  async refund(ref, acct, amount, opts) {
     const account = requireAccount(acct)
     const id = stripeIdFromRef(ref)
     let piId = id
@@ -46,7 +46,10 @@ export const stripeAdapter: OnlineCheckoutAdapter = {
       if (!s.paymentIntentId) throw new Error('Checkout session has no payment to refund')
       piId = s.paymentIntentId
     }
-    await refundPaymentIntent(piId, account, amount === undefined ? undefined : Math.round(amount * 100))
+    await refundPaymentIntent(piId, account, amount === undefined ? undefined : Math.round(amount * 100), {
+      // Guest-fee payable: only a FULL refund (no amount) returns the platform fee.
+      reverseApplicationFee: opts?.guestFeePayable ? amount === undefined : true,
+    })
   },
 
   async cancel(ref, acct) {

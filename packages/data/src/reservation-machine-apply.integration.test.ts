@@ -363,6 +363,7 @@ describe('collect.start / collect.abandon / pay.fail', () => {
     const after = await prisma.reservation.findUniqueOrThrow({ where: { id: reservation.id } })
     expect(after.status).toBe('paid-in-cash')
     expect(after.paymentRef).toBeNull()
+    expect(after.guestServiceFee).toBeNull() // the snapshot goes with its ref (track 035)
     expect(after.operationalStatus).toBe('walked-in')
   })
 })

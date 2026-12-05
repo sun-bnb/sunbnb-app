@@ -116,9 +116,11 @@ describe('resolveCheckoutIntent — reservation', () => {
     const r = await resolveCheckoutIntent(reservationInput)
     expect(r.status).toBe('ok')
     if (r.status !== 'ok') return
-    expect(r.intent.amount).toBe(40)
+    // Track 035: the intent charges the GUEST total (venue 40 + fee 4); the fee is the application fee and the snapshot.
+    expect(r.intent.amount).toBe(44)
     expect(r.intent.applicationFee).toBe(expectedFee('sunbed-rental', 40))
     expect(r.intent.applicationFee).toBe(4)
+    expect(r.intent.guestServiceFee).toBe(4)
     expect(r.intent.serviceCode).toBe('sunbed-rental')
     expect(r.intent.meta).toEqual({ type: 'reservation', entityId: 'res-1', siteId: 's1' })
     expect(r.account).toEqual({ partnerAccountId: 'pa-1', stripeConnectAccountId: null, stripeConnectChargesEnabled: false, vivaMerchantId: 'merchant-1', vivaSourceCode: 'src-1', vivaVerificationStatus: 'verified' })
@@ -160,8 +162,9 @@ describe('resolveCheckoutIntent — rental', () => {
     const r = await resolveCheckoutIntent(input)
     expect(r.status).toBe('ok')
     if (r.status !== 'ok') return
-    expect(r.intent.amount).toBe(30.3)
+    expect(r.intent.amount).toBe(round(30.3 + expectedFee('equipment-rental', 30.3)))
     expect(r.intent.applicationFee).toBe(expectedFee('equipment-rental', 30.3))
+    expect(r.intent.guestServiceFee).toBe(expectedFee('equipment-rental', 30.3))
     expect(r.intent.meta).toEqual({ type: 'rental-booking', entityId: 'b1', bookingIds: ['b1', 'b2'], siteId: 's1' })
   })
   it('bad_state when any booking already has a ref', async () => {
@@ -210,7 +213,7 @@ describe('resolveCheckoutIntent — tab', () => {
     m.tabFind.mockResolvedValue(t())
     m.calculateTabTotal.mockResolvedValue({ payableTotal: 55.5 })
     const r = await resolveCheckoutIntent(input)
-    expect(r.status === 'ok' && r.intent.amount).toBe(55.5)
+    expect(r.status === 'ok' && r.intent.amount).toBe(round(55.5 + expectedFee('food-and-beverage', 55.5)))
     expect(r.status === 'ok' && r.intent.applicationFee).toBe(expectedFee('food-and-beverage', 55.5))
     expect(r.status === 'ok' && r.intent.meta).toEqual({ type: 'tab', entityId: 't1', restaurantId: 'rest-1' })
     expect(m.loadTabFeeContext).toHaveBeenCalledWith({ siteId: null, restaurantId: 'rest-1' }, 'food-and-beverage')
@@ -270,10 +273,10 @@ describe('createOnlineCheckout', () => {
     m.createCheckout.mockResolvedValue({ checkoutUrl: 'https://pay/x', paymentRef: 'vso_9' })
     const r = await createOnlineCheckout(reservationInput)
     expect(r).toEqual({ status: 'ok', checkoutUrl: 'https://pay/x', paymentRef: 'vso_9' })
-    expect(m.markResStarted).toHaveBeenCalledWith('res-1', 'vso_9')
+    expect(m.markResStarted).toHaveBeenCalledWith('res-1', 'vso_9', 4)
     expect(m.markResFailed).not.toHaveBeenCalled()
     expect(m.createCheckout).toHaveBeenCalledWith(
-      expect.objectContaining({ amount: 40, applicationFee: 4 }),
+      expect.objectContaining({ amount: 44, applicationFee: 4, guestServiceFee: 4 }),
       { redirectUrl: 'https://x/r', webhookUrl: 'https://x/w' },
       expect.objectContaining({ partnerAccountId: 'pa-1' }),
     )
@@ -356,7 +359,7 @@ describe('createOnlineCheckout', () => {
     const input: CheckoutInput = { ...base, kind: 'rental', rentalBookingIds: ['b1', 'b2'] }
     m.createCheckout.mockResolvedValueOnce({ checkoutUrl: 'u', paymentRef: 'vso_r' })
     await createOnlineCheckout(input)
-    expect(m.markRentalStarted).toHaveBeenCalledWith(['b1', 'b2'], 'vso_r')
+    expect(m.markRentalStarted).toHaveBeenCalledWith(['b1', 'b2'], 'vso_r', 1.5)
     m.createCheckout.mockRejectedValueOnce(new Error('x'))
     vi.spyOn(console, 'error').mockImplementation(() => {})
     await createOnlineCheckout(input)
@@ -366,14 +369,14 @@ describe('createOnlineCheckout', () => {
     m.createCheckout.mockResolvedValue({ checkoutUrl: 'u', paymentRef: 'vso_z' })
     m.orderFind.mockResolvedValue({ id: 'o1', siteId: 's1', status: 'pending', paymentRef: null, paymentAmount: 25, createdAt: CREATED })
     await createOnlineCheckout({ ...base, kind: 'order', orderId: 'o1' })
-    expect(m.orderUpdate).toHaveBeenCalledWith({ where: { id: 'o1' }, data: { paymentRef: 'vso_z', status: 'processing' } })
+    expect(m.orderUpdate).toHaveBeenCalledWith({ where: { id: 'o1' }, data: { paymentRef: 'vso_z', status: 'processing', guestServiceFee: 2.5 } })
 
     const c = feeCtx('food-and-beverage')
     m.loadTabFeeContext.mockResolvedValue({ siteFees: [], partnerAccount: c.partnerAccount, settings: c.settings, tier: 'STARTER' })
     m.tabFind.mockResolvedValue({ id: 't1', siteId: null, restaurantId: 'r', status: 'pending_payment', paymentRef: null, createdAt: CREATED })
     m.calculateTabTotal.mockResolvedValue({ payableTotal: 10 })
     await createOnlineCheckout({ ...base, kind: 'tab', tabId: 't1' })
-    expect(m.tabUpdate).toHaveBeenCalledWith({ where: { id: 't1' }, data: { paymentRef: 'vso_z' } })
+    expect(m.tabUpdate).toHaveBeenCalledWith({ where: { id: 't1' }, data: { paymentRef: 'vso_z', guestServiceFee: 1 } })
 
     m.trFind.mockResolvedValue({
       id: 'tr1', status: 'pending_payment', depositAmount: 15, depositStatus: 'pending', paymentRef: null,
@@ -392,7 +395,7 @@ describe('createOnlineCheckout', () => {
     await createOnlineCheckout({ ...base, kind: 'tab', tabId: 't1' })
     expect(m.tabUpdateMany).toHaveBeenCalledWith({
       where: { id: 't1', status: 'pending_payment' },
-      data: { status: 'open', paymentRef: null },
+      data: { status: 'open', paymentRef: null, guestServiceFee: null },
     })
   })
 })
@@ -420,7 +423,7 @@ describe('tab claim', () => {
     await releaseTabClaim('t1')
     expect(m.tabUpdateMany).toHaveBeenCalledWith({
       where: { id: 't1', status: 'pending_payment' },
-      data: { status: 'open', paymentRef: null },
+      data: { status: 'open', paymentRef: null, guestServiceFee: null },
     })
   })
 })

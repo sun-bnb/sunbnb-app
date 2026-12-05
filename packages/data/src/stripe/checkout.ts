@@ -50,19 +50,33 @@ export async function createCheckoutSession(
   applicationFee: number,
 ): Promise<{ checkoutUrl: string; sessionId: string }> {
   const feeCents = toCents(applicationFee)
+  const guestFeeCents = toCents(intent.guestServiceFee ?? 0)
   const metadata = flattenMeta(intent.meta)
   const session = await getStripeConnectClient().checkout.sessions.create(
     {
       mode: 'payment',
+      // Track 035: `intent.amount` is the guest total; the fee is its own visible line.
       line_items: [
         {
           quantity: 1,
           price_data: {
             currency: 'eur',
-            unit_amount: toCents(intent.amount),
+            unit_amount: toCents(intent.amount) - guestFeeCents,
             product_data: { name: intent.description },
           },
         },
+        ...(guestFeeCents > 0
+          ? [
+              {
+                quantity: 1,
+                price_data: {
+                  currency: 'eur',
+                  unit_amount: guestFeeCents,
+                  product_data: { name: 'Sunbnb service fee' },
+                },
+              },
+            ]
+          : []),
       ],
       payment_intent_data: {
         ...(feeCents > 0 ? { application_fee_amount: feeCents } : {}),
@@ -145,17 +159,25 @@ export async function fetchPaymentIntentState(
   return { state, chargeId: chargeIdOf(pi), meta: unflattenMeta(pi.metadata) }
 }
 
-/** Full refund when `amountCents` is omitted. The platform's application fee is returned too. */
+/**
+ * Full refund when `amountCents` is omitted.
+ *
+ * `reverseApplicationFee` (default true = legacy pro-rata behaviour): a legacy payable's refund
+ * returns the platform fee in proportion. For a GUEST-FEE payable (track 035, D4) the fee is
+ * refunded only on a FULL refund: callers pass `false` on a partial refund, so the venue refunds
+ * item amounts from its own share and Sunbnb keeps the fee.
+ */
 export async function refundPaymentIntent(
   paymentIntentId: string,
   stripeAccount: string,
   amountCents?: number,
+  opts: { reverseApplicationFee?: boolean } = {},
 ): Promise<void> {
   await getStripeConnectClient().refunds.create(
     {
       payment_intent: paymentIntentId,
       ...(amountCents !== undefined ? { amount: amountCents } : {}),
-      refund_application_fee: true,
+      refund_application_fee: opts.reverseApplicationFee ?? true,
     },
     { stripeAccount },
   )

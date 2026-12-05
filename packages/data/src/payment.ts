@@ -28,7 +28,8 @@ import { activeLaunchPromotion, isCommissionWaived, type PromotionState } from '
 import { stampPromotionClock } from './promotion-db'
 import prisma from '../index'
 import { ServiceFee, SubscriptionTier } from '@prisma/client'
-import { getBusinessEntity, isPlatformIssuable } from './business-entity'
+import { getBusinessEntity, isPlatformIssuable, type BusinessEntity } from './business-entity'
+import { guestFeeInvoiceModel, guestTotal } from './guest-fee'
 import {
   RESERVATION_COMPLETE,
   RENTAL_COMPLETE,
@@ -338,6 +339,194 @@ function computeCommissionVat(
   }
   const { baseAmount, vatAmount } = computeVatAndBaseAmounts(feeAmount, platformVatRate)
   return { base: baseAmount, vat: vatAmount, vatRate: platformVatRate, reverseCharge: false }
+}
+
+// ─── PLATFORM invoice emitter (shared by every processConfirmed*) ───────────
+
+type InvoiceTx = Parameters<Parameters<typeof prisma.$transaction>[0]>[0]
+
+interface PlatformInvoicesInput {
+  tx: InvoiceTx
+  /** Source link(s) spread onto every PLATFORM invoice (reservationId / orderId / paymentRef / tableTabId). */
+  link: { reservationId?: string; orderId?: string; paymentRef?: string; tableTabId?: string }
+  extra?: { product?: string }
+  invoicedAt: Date
+  businessEntity: BusinessEntity
+  partnerAccount: FeeContext['partnerAccount']
+  platformVatRate: number
+  feeCountry: string
+  /**
+   * Legacy (`guestServiceFee` NULL): the commission billed to the venue. Guest-fee payable: the
+   * SNAPSHOTTED fee the guest paid (never recomputed), billed to the guest.
+   */
+  serviceFee: number
+  /** True when `guestServiceFee` is non-null (the new model). */
+  guestFee: boolean
+  /** Stripe processing pass-through, billed to the venue (VAT-exempt) in both models. */
+  passThrough: number
+  /** Legacy line description (e.g. "Reservation service fee"). */
+  legacyDescription: string
+}
+
+/**
+ * Write the PLATFORM invoice(s) of one confirmed payment, inside the caller's transaction.
+ *
+ * - Legacy payable (`guestFee` false): ONE B2B invoice to the venue carrying the commission and,
+ *   on Stripe, the processing pass-through (byte-identical to the pre-track-035 behaviour).
+ * - Guest-fee payable: the fee goes on a B2C invoice to the GUEST (`guestFeeInvoiceModel`, the
+ *   single place D1 lives); the pass-through (D5), if any, on its OWN B2B invoice to the venue
+ *   carrying only the VAT-exempt `payment-processing` line.
+ */
+async function issuePlatformInvoices(a: PlatformInvoicesInput): Promise<void> {
+  const { tx, businessEntity, partnerAccount } = a
+  const accountId = partnerAccount?.userId ?? ''
+  const issuerFields = {
+    issuerType: 'PLATFORM',
+    issuerVatNumber: businessEntity.vatId || null,
+    issuerCompanyName: businessEntity.companyName,
+    issuerCompanyAddress: businessEntity.companyAddress || null,
+  }
+  const fileForTax = async (invoiceId: string, invoiceNumber: string | null) => {
+    // File it with AEAT, in THIS transaction (after the lines, which the desglose is built from).
+    const rec = await recordInvoiceForTax(tx, invoiceId, sistemaInformatico())
+    if (rec.status === 'blocked') {
+      console.error(`[Verifactu] ${invoiceNumber} cannot be filed: ${rec.reason}`)
+    }
+  }
+
+  if (!a.guestFee) {
+    const { serviceFee, passThrough } = a
+    if (!(serviceFee > 0 || passThrough > 0)) return
+    const commission = computeCommissionVat(
+      serviceFee, a.platformVatRate,
+      partnerAccount?.country, partnerAccount?.businessId, a.feeCountry,
+    )
+    const platformTotal = passThrough > 0 ? round(serviceFee + passThrough) : serviceFee
+    const identity = await allocateInvoiceIdentity(tx, {
+      seriesKey: PLATFORM_SERIES_KEY,
+      seriesCode: SERIES_FACTURA,
+      invoicedAt: a.invoicedAt,
+      totalAmount: platformTotal,
+      issuerVatNumber: businessEntity.vatId || null,
+      prefix: PLATFORM_SERIES_PREFIX,
+    })
+    const invoice = await tx.invoice.create({
+      data: {
+        accountId,
+        ...a.link,
+        totalCharge: passThrough > 0 ? round(commission.base + passThrough) : commission.base,
+        totalTax: commission.vat,
+        totalAmount: platformTotal,
+        ...(passThrough > 0 ? { processingFee: passThrough } : {}),
+        invoicedAt: a.invoicedAt,
+        ...issuerFields,
+        ...commissionRecipientFields(partnerAccount),
+        reverseCharge: commission.reverseCharge,
+        ...identity,
+        ...a.extra,
+      },
+    })
+    if (serviceFee > 0) {
+      await tx.invoiceLine.create({
+        data: {
+          charge: commission.base,
+          tax: commission.vat,
+          amount: serviceFee,
+          vatRate: commission.vatRate,
+          invoiceId: invoice.id,
+          productCode: 'sunbnb-service-fee',
+          description: `${a.legacyDescription}${a.feeCountry ? ` (${a.feeCountry})` : ''}`,
+        },
+      })
+    }
+    if (passThrough > 0) {
+      await tx.invoiceLine.create({ data: platformProcessingLine(invoice.id, passThrough) })
+    }
+    await fileForTax(invoice.id, invoice.invoiceNumber)
+    return
+  }
+
+  // ── Guest-fee payable ──
+  if (a.serviceFee > 0) {
+    const m = guestFeeInvoiceModel(a.serviceFee, a.platformVatRate)
+    const identity = await allocateInvoiceIdentity(tx, {
+      seriesKey: PLATFORM_SERIES_KEY,
+      seriesCode: SERIES_FACTURA,
+      invoicedAt: a.invoicedAt,
+      totalAmount: m.totalAmount,
+      issuerVatNumber: businessEntity.vatId || null,
+      prefix: PLATFORM_SERIES_PREFIX,
+    })
+    const invoice = await tx.invoice.create({
+      data: {
+        accountId,
+        ...a.link,
+        totalCharge: m.totalCharge,
+        totalTax: m.totalTax,
+        totalAmount: m.totalAmount,
+        invoicedAt: a.invoicedAt,
+        ...issuerFields,
+        recipientType: m.recipientType,
+        recipientCompanyName: m.recipientCompanyName,
+        recipientVatNumber: m.recipientVatNumber,
+        recipientCompanyAddress: m.recipientCompanyAddress,
+        reverseCharge: m.reverseCharge,
+        ...identity,
+        ...a.extra,
+      },
+    })
+    await tx.invoiceLine.create({ data: { ...m.line, invoiceId: invoice.id } })
+    await fileForTax(invoice.id, invoice.invoiceNumber)
+  }
+
+  if (a.passThrough > 0) {
+    const commission = computeCommissionVat(
+      0, a.platformVatRate,
+      partnerAccount?.country, partnerAccount?.businessId, a.feeCountry,
+    )
+    const identity = await allocateInvoiceIdentity(tx, {
+      seriesKey: PLATFORM_SERIES_KEY,
+      seriesCode: SERIES_FACTURA,
+      invoicedAt: a.invoicedAt,
+      totalAmount: a.passThrough,
+      issuerVatNumber: businessEntity.vatId || null,
+      prefix: PLATFORM_SERIES_PREFIX,
+    })
+    const invoice = await tx.invoice.create({
+      data: {
+        accountId,
+        ...a.link,
+        totalCharge: a.passThrough,
+        totalTax: 0,
+        totalAmount: a.passThrough,
+        processingFee: a.passThrough,
+        invoicedAt: a.invoicedAt,
+        ...issuerFields,
+        ...commissionRecipientFields(partnerAccount),
+        reverseCharge: commission.reverseCharge,
+        ...identity,
+        ...a.extra,
+      },
+    })
+    await tx.invoiceLine.create({ data: platformProcessingLine(invoice.id, a.passThrough) })
+    await fileForTax(invoice.id, invoice.invoiceNumber)
+  }
+}
+
+/**
+ * The Stripe processing pass-through for a payable. Legacy: estimated on the venue amount (the
+ * amount charged). Guest-fee payable: on the amount actually CHARGED (venue + fee), the same
+ * figure the charge point sent as `application_fee_amount`, so collected === invoiced.
+ */
+function passThroughForPayable(
+  paymentRef: string | null | undefined,
+  venueAmount: number,
+  guestServiceFee: number | null | undefined,
+): number {
+  return platformPassThroughFor(
+    paymentRef,
+    guestServiceFee == null ? venueAmount : guestTotal(venueAmount, guestServiceFee),
+  )
 }
 
 // ─── Invoice Numbering & Hashing ────────────────────────────────────────────
@@ -898,75 +1087,22 @@ export async function processConfirmedReservation(
       )
     }
 
-    // ── 2. PLATFORM Invoice (service fee) — skipped for cash/walk-in receipts ──
+    // ── 2. PLATFORM invoice(s) — skipped for cash/walk-in receipts ──
 
-    const passThrough = platformPassThroughFor(reservation.paymentRef, totalPayment)
-    if (!skipCommission && (totalServiceFee > 0 || passThrough > 0) && businessEntity && platformIssuable) {
-      const commission = computeCommissionVat(
-        totalServiceFee, platformVatRate,
-        partnerAccount?.country, partnerAccount?.businessId, feeCountry
-      )
-
-      const platformTotal = passThrough > 0 ? round(totalServiceFee + passThrough) : totalServiceFee
-
-      const platformIdentity = await allocateInvoiceIdentity(tx, {
-        seriesKey: PLATFORM_SERIES_KEY,
-        seriesCode: SERIES_FACTURA,
+    if (!skipCommission && businessEntity && platformIssuable) {
+      await issuePlatformInvoices({
+        tx,
+        link: { reservationId },
         invoicedAt,
-        totalAmount: platformTotal,
-        issuerVatNumber: businessEntity.vatId || null,
-        prefix: PLATFORM_SERIES_PREFIX,
+        businessEntity,
+        partnerAccount,
+        platformVatRate,
+        feeCountry,
+        serviceFee: reservation.guestServiceFee ?? totalServiceFee,
+        guestFee: reservation.guestServiceFee != null,
+        passThrough: passThroughForPayable(reservation.paymentRef, totalPayment, reservation.guestServiceFee),
+        legacyDescription: 'Reservation service fee',
       })
-
-      const platformInvoice = await tx.invoice.create({
-        data: {
-          accountId: partnerAccount?.userId ?? '',
-          reservationId,
-          totalCharge: passThrough > 0 ? round(commission.base + passThrough) : commission.base,
-          totalTax: commission.vat,
-          totalAmount: platformTotal,
-          ...(passThrough > 0 ? { processingFee: passThrough } : {}),
-          invoicedAt,
-          issuerType: 'PLATFORM',
-          issuerVatNumber: businessEntity.vatId || null,
-          issuerCompanyName: businessEntity.companyName,
-          issuerCompanyAddress: businessEntity.companyAddress || null,
-          ...commissionRecipientFields(partnerAccount),
-          reverseCharge: commission.reverseCharge,
-          ...platformIdentity,
-        },
-      })
-
-
-      if (totalServiceFee > 0) {
-        await tx.invoiceLine.create({
-          data: {
-            charge: commission.base,
-            tax: commission.vat,
-            amount: totalServiceFee,
-            vatRate: commission.vatRate,
-            invoiceId: platformInvoice.id,
-            productCode: 'sunbnb-service-fee',
-            description: `Reservation service fee${feeCountry ? ` (${feeCountry})` : ''}`,
-          },
-        })
-      }
-      if (passThrough > 0) {
-        await tx.invoiceLine.create({ data: platformProcessingLine(platformInvoice.id, passThrough) })
-      }
-
-      // File it with AEAT, in THIS transaction — an in-scope invoice and its record
-      // must not be able to exist separately. This sits AFTER the lines on purpose:
-      // the record carries the VAT breakdown, which is built from them, so filing
-      // beside the invoice header would block every record for having no desglose.
-      // Out-of-scope issuers write nothing; an invoice that cannot be filed still
-      // stands, surfaced by the missing-record alert rather than by failing a payment.
-      const platformInvoiceRecord = await recordInvoiceForTax(tx, platformInvoice.id, sistemaInformatico())
-      if (platformInvoiceRecord.status === 'blocked') {
-        console.error(
-          `[Verifactu] ${platformInvoice.invoiceNumber} cannot be filed: ${platformInvoiceRecord.reason}`,
-        )
-      }
     }
 
     // Only advance the payment status for online payments. Cash walk-ins stay
@@ -1192,6 +1328,9 @@ export async function processConfirmedRentalBooking(
   }
 
   const siteId = bookings[0]!.siteId
+  // Track 035: the guest fee of the whole group sits on the lowest-id booking (NULL = legacy).
+  const groupGuestFee =
+    [...bookings].sort((a, b) => (a.id < b.id ? -1 : 1))[0]!.guestServiceFee ?? null
 
   const { site, partnerAccount, settings } = await loadFeeContext(
     siteId,
@@ -1339,75 +1478,22 @@ export async function processConfirmedRentalBooking(
       )
     }
 
-    // ── 2. PLATFORM Invoice (service fee) ──
+    // ── 2. PLATFORM invoice(s) ──
 
-    const passThrough = platformPassThroughFor(paymentRef, totalPayment)
-    if ((totalServiceFee > 0 || passThrough > 0) && platformIssuable) {
-      const commission = computeCommissionVat(
-        totalServiceFee, platformVatRate,
-        partnerAccount?.country, partnerAccount?.businessId, feeCountry
-      )
-
-      const platformTotal = passThrough > 0 ? round(totalServiceFee + passThrough) : totalServiceFee
-
-      const platformIdentity = await allocateInvoiceIdentity(tx, {
-        seriesKey: PLATFORM_SERIES_KEY,
-        seriesCode: SERIES_FACTURA,
+    if (platformIssuable) {
+      await issuePlatformInvoices({
+        tx,
+        link: { paymentRef },
         invoicedAt,
-        totalAmount: platformTotal,
-        issuerVatNumber: businessEntity.vatId || null,
-        prefix: PLATFORM_SERIES_PREFIX,
+        businessEntity,
+        partnerAccount,
+        platformVatRate,
+        feeCountry,
+        serviceFee: groupGuestFee ?? totalServiceFee,
+        guestFee: groupGuestFee != null,
+        passThrough: passThroughForPayable(paymentRef, totalPayment, groupGuestFee),
+        legacyDescription: 'Equipment rental service fee',
       })
-
-      const platformInvoice = await tx.invoice.create({
-        data: {
-          accountId: partnerAccount?.userId ?? '',
-          paymentRef,
-          totalCharge: passThrough > 0 ? round(commission.base + passThrough) : commission.base,
-          totalTax: commission.vat,
-          totalAmount: platformTotal,
-          ...(passThrough > 0 ? { processingFee: passThrough } : {}),
-          invoicedAt,
-          issuerType: 'PLATFORM',
-          issuerVatNumber: businessEntity.vatId || null,
-          issuerCompanyName: businessEntity.companyName,
-          issuerCompanyAddress: businessEntity.companyAddress || null,
-          ...commissionRecipientFields(partnerAccount),
-          reverseCharge: commission.reverseCharge,
-          ...platformIdentity,
-        },
-      })
-
-
-      if (totalServiceFee > 0) {
-        await tx.invoiceLine.create({
-          data: {
-            charge: commission.base,
-            tax: commission.vat,
-            amount: totalServiceFee,
-            vatRate: commission.vatRate,
-            invoiceId: platformInvoice.id,
-            productCode: 'sunbnb-service-fee',
-            description: `Equipment rental service fee${feeCountry ? ` (${feeCountry})` : ''}`,
-          },
-        })
-      }
-      if (passThrough > 0) {
-        await tx.invoiceLine.create({ data: platformProcessingLine(platformInvoice.id, passThrough) })
-      }
-
-      // File it with AEAT, in THIS transaction — an in-scope invoice and its record
-      // must not be able to exist separately. This sits AFTER the lines on purpose:
-      // the record carries the VAT breakdown, which is built from them, so filing
-      // beside the invoice header would block every record for having no desglose.
-      // Out-of-scope issuers write nothing; an invoice that cannot be filed still
-      // stands, surfaced by the missing-record alert rather than by failing a payment.
-      const platformInvoiceRecord = await recordInvoiceForTax(tx, platformInvoice.id, sistemaInformatico())
-      if (platformInvoiceRecord.status === 'blocked') {
-        console.error(
-          `[Verifactu] ${platformInvoice.invoiceNumber} cannot be filed: ${platformInvoiceRecord.reason}`,
-        )
-      }
     }
 
     // Mark all bookings as complete
@@ -1799,75 +1885,22 @@ export async function processConfirmedOrder(
       )
     }
 
-    // ── 2. PLATFORM Invoice (service fee) — skipped for cash/walk-in receipts ──
+    // ── 2. PLATFORM invoice(s) — skipped for cash/walk-in receipts ──
 
-    const passThrough = platformPassThroughFor(order.paymentRef, totalPartnerAmount)
-    if (!skipCommission && (serviceFeeAmount > 0 || passThrough > 0) && businessEntity && platformIssuable) {
-      const commission = computeCommissionVat(
-        serviceFeeAmount, platformVatRate,
-        partnerAccount?.country, partnerAccount?.businessId, feeCountry
-      )
-
-      const platformTotal = passThrough > 0 ? round(serviceFeeAmount + passThrough) : serviceFeeAmount
-
-      const platformIdentity = await allocateInvoiceIdentity(tx, {
-        seriesKey: PLATFORM_SERIES_KEY,
-        seriesCode: SERIES_FACTURA,
+    if (!skipCommission && businessEntity && platformIssuable) {
+      await issuePlatformInvoices({
+        tx,
+        link: { orderId },
         invoicedAt,
-        totalAmount: platformTotal,
-        issuerVatNumber: businessEntity.vatId || null,
-        prefix: PLATFORM_SERIES_PREFIX,
+        businessEntity,
+        partnerAccount,
+        platformVatRate,
+        feeCountry,
+        serviceFee: order.guestServiceFee ?? serviceFeeAmount,
+        guestFee: order.guestServiceFee != null,
+        passThrough: passThroughForPayable(order.paymentRef, totalPartnerAmount, order.guestServiceFee),
+        legacyDescription: 'Order service fee',
       })
-
-      const platformInvoice = await tx.invoice.create({
-        data: {
-          accountId: partnerAccount?.userId ?? '',
-          orderId,
-          totalCharge: passThrough > 0 ? round(commission.base + passThrough) : commission.base,
-          totalTax: commission.vat,
-          totalAmount: platformTotal,
-          ...(passThrough > 0 ? { processingFee: passThrough } : {}),
-          invoicedAt,
-          issuerType: 'PLATFORM',
-          issuerVatNumber: businessEntity.vatId || null,
-          issuerCompanyName: businessEntity.companyName,
-          issuerCompanyAddress: businessEntity.companyAddress || null,
-          ...commissionRecipientFields(partnerAccount),
-          reverseCharge: commission.reverseCharge,
-          ...platformIdentity,
-        },
-      })
-
-
-      if (serviceFeeAmount > 0) {
-        await tx.invoiceLine.create({
-          data: {
-            charge: commission.base,
-            tax: commission.vat,
-            amount: serviceFeeAmount,
-            vatRate: commission.vatRate,
-            invoiceId: platformInvoice.id,
-            productCode: 'sunbnb-service-fee',
-            description: `Order service fee${feeCountry ? ` (${feeCountry})` : ''}`,
-          },
-        })
-      }
-      if (passThrough > 0) {
-        await tx.invoiceLine.create({ data: platformProcessingLine(platformInvoice.id, passThrough) })
-      }
-
-      // File it with AEAT, in THIS transaction — an in-scope invoice and its record
-      // must not be able to exist separately. This sits AFTER the lines on purpose:
-      // the record carries the VAT breakdown, which is built from them, so filing
-      // beside the invoice header would block every record for having no desglose.
-      // Out-of-scope issuers write nothing; an invoice that cannot be filed still
-      // stands, surfaced by the missing-record alert rather than by failing a payment.
-      const platformInvoiceRecord = await recordInvoiceForTax(tx, platformInvoice.id, sistemaInformatico())
-      if (platformInvoiceRecord.status === 'blocked') {
-        console.error(
-          `[Verifactu] ${platformInvoice.invoiceNumber} cannot be filed: ${platformInvoiceRecord.reason}`,
-        )
-      }
     }
 
     // Only advance the payment status for online payments. Cash walk-in orders
@@ -2183,13 +2216,15 @@ export interface TabTotalResult {
   /** Sum of paymentAmount across all not-yet-paid orders on the tab. */
   ordersTotal: number
   /**
-   * Platform commission on the tab total — NOT added to the customer total.
-   * Computed in parallel for the Mollie applicationFee and the PLATFORM
-   * commission invoice; comes out of partner revenue (payments.md).
+   * The Sunbnb service fee on this tab (0 when waived). Track 035: charged to the GUEST on top of
+   * `payableTotal` (see `guestTotal`), snapshotted as `TableTab.guestServiceFee` with the paymentRef.
+   * Callers should prefer `guestChargeForTab` (`@repo/data/guest-charge`).
    */
   serviceFee: number
-  /** What the customer pays: exactly the sum of menu prices (= ordersTotal). */
+  /** The VENUE amount: exactly the sum of menu prices (= ordersTotal). */
   payableTotal: number
+  /** What the provider charges the guest: `payableTotal + serviceFee`. */
+  guestTotal: number
   /** IDs of the orders included in this calculation. */
   orderIds: string[]
 }
@@ -2251,7 +2286,7 @@ export async function calculateTabTotal(tabId: string): Promise<TabTotalResult> 
   // + PLATFORM invoice), never on top.
   const payableTotal = ordersTotal
 
-  return { ordersTotal, serviceFee, payableTotal, orderIds }
+  return { ordersTotal, serviceFee, payableTotal, guestTotal: guestTotal(payableTotal, serviceFee), orderIds }
 }
 
 // ─── Dine-In Tab: Idempotent Payment Processing ──────────────────────────────
@@ -2495,77 +2530,23 @@ export async function processConfirmedTabPayment(
       )
     }
 
-    // ── 2. PLATFORM Invoice (service fee) — skipped for cash settlements ──
+    // ── 2. PLATFORM invoice(s) — skipped for cash settlements ──
 
-    const passThrough = platformPassThroughFor(paymentRef, totalPartnerAmount)
-    if (!skipCommission && (serviceFeeAmount > 0 || passThrough > 0) && businessEntity && platformIssuable) {
-      const commission = computeCommissionVat(
-        serviceFeeAmount, platformVatRate,
-        partnerAccount?.country, partnerAccount?.businessId, feeCountry
-      )
-
-      const platformTotal = passThrough > 0 ? round(serviceFeeAmount + passThrough) : serviceFeeAmount
-
-      const platformIdentity = await allocateInvoiceIdentity(tx, {
-        seriesKey: PLATFORM_SERIES_KEY,
-        seriesCode: SERIES_FACTURA,
+    if (!skipCommission && businessEntity && platformIssuable) {
+      await issuePlatformInvoices({
+        tx,
+        link: { tableTabId: tabId, paymentRef: paymentRef ?? undefined },
+        extra: { product: 'restaurant' },
         invoicedAt,
-        totalAmount: platformTotal,
-        issuerVatNumber: businessEntity.vatId || null,
-        prefix: PLATFORM_SERIES_PREFIX,
+        businessEntity,
+        partnerAccount,
+        platformVatRate,
+        feeCountry,
+        serviceFee: tab.guestServiceFee ?? serviceFeeAmount,
+        guestFee: tab.guestServiceFee != null,
+        passThrough: passThroughForPayable(paymentRef, totalPartnerAmount, tab.guestServiceFee),
+        legacyDescription: 'Dine-in tab service fee',
       })
-
-      const platformInvoice = await tx.invoice.create({
-        data: {
-          accountId: partnerAccount?.userId ?? '',
-          tableTabId: tabId,
-          paymentRef: paymentRef ?? undefined,
-          totalCharge: passThrough > 0 ? round(commission.base + passThrough) : commission.base,
-          totalTax: commission.vat,
-          totalAmount: platformTotal,
-          ...(passThrough > 0 ? { processingFee: passThrough } : {}),
-          invoicedAt,
-          issuerType: 'PLATFORM',
-          issuerVatNumber: businessEntity.vatId || null,
-          issuerCompanyName: businessEntity.companyName,
-          issuerCompanyAddress: businessEntity.companyAddress || null,
-          ...commissionRecipientFields(partnerAccount),
-          reverseCharge: commission.reverseCharge,
-          ...platformIdentity,
-          product: 'restaurant',
-        },
-      })
-
-
-      if (serviceFeeAmount > 0) {
-        await tx.invoiceLine.create({
-          data: {
-            charge: commission.base,
-            tax: commission.vat,
-            amount: serviceFeeAmount,
-            vatRate: commission.vatRate,
-            invoiceId: platformInvoice.id,
-            productCode: 'sunbnb-service-fee',
-            description: `Dine-in tab service fee${feeCountry ? ` (${feeCountry})` : ''}`,
-          },
-        })
-      }
-      if (passThrough > 0) {
-        await tx.invoiceLine.create({ data: platformProcessingLine(platformInvoice.id, passThrough) })
-      }
-
-      // File it with AEAT, in THIS transaction — an in-scope invoice and its record
-      // must not be able to exist separately. This sits AFTER the lines on purpose:
-      // the record carries the VAT breakdown, which is built from them, so filing
-      // beside the invoice header would block every record for having no desglose.
-      // Out-of-scope issuers write nothing; an invoice that cannot be filed still
-      // stands, surfaced by the missing-record alert rather than by failing a payment.
-      const platformInvoiceRecord = await recordInvoiceForTax(tx, platformInvoice.id, sistemaInformatico())
-      if (platformInvoiceRecord.status === 'blocked') {
-        console.error(
-          `[Verifactu] ${platformInvoice.invoiceNumber} cannot be filed: ${platformInvoiceRecord.reason}`,
-        )
-      }
     }
 
     // ── 3. Mark all orders paid and close the tab ──

@@ -59,7 +59,7 @@ Design record: `.claude/tracks/028-multi-provider-payments.md`. Narrative: `.cla
   `stripe_dashboard: 'none'`), own-form onboarding helpers, `snapshotFromAccount`/
   `snapshotToColumns`, `createAccountSession`; `checkout`: direct-charge Checkout Sessions
   (`{ stripeAccount }`, `application_fee_amount`), state fetch, `refundPaymentIntent`
-  (`refund_application_fee`); `terminal`: `ensureTerminalLocation`, `createConnectionToken`,
+  (`refund_application_fee`, see § Guest-paid service fee); `terminal`: `ensureTerminalLocation`, `createConnectionToken`,
   `createTerminalPaymentIntent`, `cancelTerminalPaymentIntent`. Every consumer call passes
   `{ stripeAccount }` — never a platform charge (track 003). Tests mock `./client`, never `stripe`.
 - **`viva/checkout-{types,http,stub}`** — Smart Checkout (online), separate from the Cloud Terminal
@@ -77,6 +77,43 @@ Design record: `.claude/tracks/028-multi-provider-payments.md`. Narrative: `.cla
   the connected account, writes the ref, returns the client secret) / `stripeTerminalCancel`
   (reverify-once; a succeeded race finalizes, never reverts a possibly-captured tap); interpreter
   `runCollectStartTapToPay`. Viva's twin: condition `cardPresent`, effects `vivaSale`/`vivaAbort`.
+
+## Guest-paid service fee (track 035)
+
+Design record: `.claude/tracks/035-guest-service-fee.md`. The guest pays the venue price + Sunbnb's
+fee; `guestServiceFee IS NULL` = a legacy payable (old branch kept everywhere).
+
+- **`guest-fee.ts`** (PURE, client-safe) — `guestTotal(venue, fee)`, `venuePriceFromFinal`,
+  `finalPriceFromVenue` (the "enter the final price" input helper), `guestFeeInvoiceModel(fee,
+  vatRate)` (the ONE place D1 lives: B2C, platform VAT, no recipient, no reverse charge),
+  `GUEST_FEE_PRODUCT_CODE`, `INVOICE_RECIPIENT_GUEST`.
+- **`guest-charge.ts`** (server) — THE fee resolver. `guestChargeFor{Reservation,Rental,Order,Tab}`
+  → `{ venueAmount, fee, guestTotal, serviceCode }` (`mode: 'charge'` reserves cap headroom,
+  `'preview'` does not); display helpers `guestFeeForSite(siteId, code, venueAmount?)`,
+  `guestFeeForRestaurant(...)`; snapshot writers `markOrderCheckoutStarted`,
+  `markTabCheckoutStarted` (reservation/rental: `mark*CheckoutStarted(…, ref, fee)`). Also exports
+  the cascade helpers `checkout.ts` uses (`matchedFeeFor`, `commissionFor`, `cappedCommissionFor`).
+- **Charge points** — `intent.amount` = guest total, `applicationFee` = fee, `intent.guestServiceFee`
+  = snapshot (`checkout.ts`); Mollie `reservation-payment.ts`/`rental-payment.ts`; card at the venue
+  (`reservation-machine-apply.ts`: Viva `isvAmount`, Tap to Pay `application_fee_amount`), demo refs.
+  Collect results carry `guestServiceFee` + `guestTotal` (`amount` stays the venue amount). Table
+  deposit is fee-free. Stripe Checkout shows the fee as its own line item.
+- **`payment.ts` `issuePlatformInvoices`** — shared PLATFORM emitter of every `processConfirmed*`
+  (legacy: one B2B commission invoice; guest-fee: B2C fee invoice + processing-only B2B invoice).
+  `Invoice.recipientType = 'GUEST'` marks the B2C invoice and its credit note;
+  `commission-invoice.ts` and `fiscal.ts` exclude it.
+- **`guest-fee-refund.ts`** — `findGuestFeePayable`, `issueGuestFeeCreditNote` (negative PLATFORM
+  invoice, `R` series), `creditVenueForRefundedGuestFee` (Mollie cannot reverse an application fee →
+  `stripe/billing-credit.ts` `creditCustomerBalance`, key `guest-fee-refund:<ref>`, skip when the
+  venue has no `Subscription.stripeCustomerId`), `settleGuestFeeRefund(ref, {full})` (called by
+  `issueReservationRefund`; partial = no-op, D4). Stripe: `refundPaymentIntent(…, {reverseApplicationFee})`
+  via adapter `refund(ref, acct, amount?, {guestFeePayable})`; Viva reverses its ISV fee itself
+  (partial-refund behaviour unverified). `reverseCapForRefundedPayment` never reverses on a partial
+  refund of a guest-fee payable, and does on a full Mollie one.
+- **Guest documents** — `ReceiptModel.guestServiceFee` + a `kind: 'guest-fee'` line in `lines`
+  (included in subtotals and `grandTotal` = what the guest paid); localise by `kind`, not by the
+  English `description`. Confirmation emails (`reservation-emails.ts`, `rental-emails.ts`) show
+  amount / "Sunbnb service fee" / "Total paid" for guest-fee payables. Data emails are English-only.
 
 ## Reservation state machine (track 018)
 

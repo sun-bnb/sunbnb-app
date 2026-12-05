@@ -77,6 +77,8 @@ export async function listCommissionInvoices(
     where: {
       accountId,
       issuerType: 'PLATFORM',
+      // Track 035: the guest-fee invoice is B2C to the guest, never a commission invoice to the venue.
+      recipientType: null,
       invoicedAt: {
         gte: new Date(Date.UTC(year, month - 1, 1)),
         lt: new Date(Date.UTC(year, month, 1)),
@@ -117,7 +119,7 @@ export async function buildCommissionInvoice(
   accountId: string,
 ): Promise<CommissionInvoiceModel | null> {
   const invoice = await prisma.invoice.findFirst({
-    where: { id: invoiceId, accountId, issuerType: 'PLATFORM' },
+    where: { id: invoiceId, accountId, issuerType: 'PLATFORM', recipientType: null },
     select: SELECT,
   })
   if (!invoice) return null
@@ -169,6 +171,7 @@ export async function commissionInvoiceMonths(
       FROM "Invoice"
      WHERE account_id = ${accountId}
        AND issuer_type = 'PLATFORM'
+       AND recipient_type IS NULL
      GROUP BY 1, 2
      ORDER BY 1 DESC, 2 DESC
   `
