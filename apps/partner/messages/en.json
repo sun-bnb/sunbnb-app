@@ -556,7 +556,7 @@
     "taxRate": "Tax rate (%)",
     "taxRateHelper": "Applied to all sales",
     "customerPays": "Customer pays",
-    "serviceFee": "Sunbnb fee",
+    "serviceFee": "Sunbnb service fee (paid by guest)",
     "customRate": "special rate",
     "youReceive": "You receive",
     "inclVat": "incl. VAT {rate}%",
@@ -975,6 +975,7 @@
   "CollectPayment": {
     "title": "Collect payment",
     "amountDue": "Amount due",
+    "includesServiceFee": "Includes Sunbnb service fee {fee}",
     "scanToPay": "Scan to pay",
     "creating": "Preparing payment…",
     "waiting": "Waiting for payment…",
@@ -1685,18 +1686,18 @@
     },
     "money": {
       "title": "How the money works",
-      "body": "You connect your own payment account and guests pay you. Sunbnb takes a fee only on what is sold through Sunbnb.",
+      "body": "You connect your own payment account and guests pay you. Sunbnb charges you only the monthly plan.",
       "merchant": {
         "title": "You are the merchant",
         "body": "Mollie, a licensed European payment provider, pays out to your account on its own schedule. Sunbnb never holds your money."
       },
       "listed": {
-        "title": "Guests pay your price",
-        "body": "Nothing is added on top for the guest, ever. The fee is deducted from the sale, and Sunbnb invoices it to you separately."
+        "title": "Your price stays yours",
+        "body": "Guests pay your price plus a {fee} Sunbnb service fee when they pay through Sunbnb. It is never taken from your sales."
       },
       "commission": {
-        "title": "One fee per sale",
-        "body": "{price} a month, plus {fee} for each sale through Sunbnb: a booking, an order, a tab or a rental, however many sunbeds it covers. The same online and on card at the venue."
+        "title": "One small fee, paid by guests",
+        "body": "{price} a month for you. Guests pay {fee} per sale through Sunbnb: a booking, an order, a tab or a rental, however many sunbeds it covers. The same online and on card at the venue."
       },
       "cash": {
         "title": "Nothing on cash",
@@ -1706,9 +1707,10 @@
     "plans": {
       "title": "Pricing",
       "cta": "Get started",
-      "subtitle": "One plan with everything in it. A small fee per sale, nothing on cash.",
+      "subtitle": "One plan with everything in it. No Sunbnb fee on your sales, nothing on cash.",
       "perMonth": "/ month",
-      "perSale": "per sale",
+      "noFee": "No fee on your sales",
+      "feeNote": "Guests pay a {fee} service fee when they pay through Sunbnb. Never charged to you.",
       "upToVenues": "Up to {count} venues",
       "unlimited": "Unlimited venues",
       "hamacas": "Up to {count} sunbeds per venue",
@@ -2191,12 +2193,12 @@
     }
   },
   "PlanFees": {
-    "perSale": "Sunbnb fee: {fee} per sale, online, by QR or by card at the venue",
-    "feeAgreed": "Sunbnb fee: as agreed for your plan",
+    "perSale": "Guests pay a {fee} Sunbnb service fee per sale, online, by QR or by card at the venue. Never charged to you.",
+    "feeAgreed": "Sunbnb service fee: as agreed for your plan",
     "cashFree": "Cash: no fee",
     "subscribeFirst": "Subscribe to {plan} ({price} / month) to take bookings and payments.",
     "processing": "Card processing: billed at the payment provider's cost, as its own line, separate from the Sunbnb fee",
-    "noGuestFee": "Guests pay your listed price. Nothing is added for them.",
+    "noGuestFee": "Guests pay your price plus the Sunbnb service fee. You keep your full price.",
     "seePlans": "See plans",
     "notInPlan": "Not included in your plan",
     "commissionTitle": "Sunbnb fee"
@@ -2213,7 +2215,7 @@
     "manageBilling": "Manage billing",
     "opening": "Opening…",
     "infoTitle": "How the plan is billed",
-    "infoBody": "The plan is billed monthly by card through Stripe, and you can cancel at any time. The Sunbnb fee is taken on each sale through Sunbnb; card processing is its own line at the provider's cost. Guests never pay a fee.",
+    "infoBody": "The plan is billed monthly by card through Stripe, and you can cancel at any time. Guests pay a Sunbnb service fee on top of your price on each sale through Sunbnb; it is never charged to you. Card processing is its own line at the provider's cost.",
     "customPlanNote": "Your {plan} plan is set up with us. Contact us at partners@sunbnb.app to change it.",
     "subscribe": "Subscribe to {plan}, €{price} / month",
     "redirecting": "Redirecting…",
@@ -2223,5 +2225,13 @@
     "checkoutCanceled": "Checkout was cancelled. Your plan has not changed.",
     "checkoutFailed": "Could not open the checkout. Try again, or contact partners@sunbnb.app.",
     "notSubscribed": "You are not subscribed yet. You can set up your venues, but guests can't book or pay, and you can't take payments, until you subscribe."
+  },
+  "FinalPriceHelper": {
+    "show": "Enter the guest's final price",
+    "hide": "Hide",
+    "label": "Guest's final price (€)",
+    "tooLow": "The final price must be higher than the {fee} € Sunbnb service fee.",
+    "invalid": "Enter a valid price.",
+    "caveat": "Exact for one item; the fee is charged once per payment."
   }
 }

@@ -168,16 +168,16 @@ export default function SubscriptionView({
                 )}
               </div>
 
-              {/* Monthly price (the headline) and the per-sale fee */}
+              {/* Monthly price (the headline) and the no-fee line */}
               <div>
                 <span className="text-2xl font-bold text-gray-900">{card.headline}</span>
                 <span className="ml-1 text-sm text-gray-500">{card.headlineNote}</span>
               </div>
-              {card.price && (
-                <p className="mt-1">
-                  <span className="text-lg font-semibold text-gray-900">{card.price}</span>
-                  <span className="ml-1 text-sm text-gray-500">{card.priceNote}</span>
-                </p>
+              {card.feeLine && (
+                <div className="mt-1">
+                  <p className="text-lg font-semibold text-gray-900">{card.feeLine}</p>
+                  {card.feeNote && <p className="mt-1 text-xs leading-relaxed text-gray-500">{card.feeNote}</p>}
+                </div>
               )}
 
               <ul className="mt-4 flex-1 space-y-2">

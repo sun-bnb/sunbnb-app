@@ -232,11 +232,11 @@ export const ASSISTANT_VIEWS = [
   },
   {
     name: 'invoice',
-    doc: "invoices of this site's reservations and orders. PARTNER = your receipt to the guest (gross); PLATFORM = Sunbnb's commission invoice to you; they do not sum",
+    doc: "invoices of this site's reservations and orders. PARTNER = your receipt to the guest (gross); PLATFORM = Sunbnb's invoice: for older payments a commission invoice to you, for newer ones the guest-paid Sunbnb service fee invoice to the GUEST (never billed to you, not your cost); they do not sum",
     columns: [
       ID,
       c('invoice_number', 'text', ''),
-      c('issuer_type', 'text', "'PARTNER' | 'PLATFORM'"),
+      c('issuer_type', 'text', "'PARTNER' | 'PLATFORM' (a PLATFORM invoice is a cost to you only when bill_to IS NULL; bill_to = 'GUEST' is the guest's service fee invoice)"),
       c('status', 'text', ''),
       c('total_charge', 'double precision', 'net'),
       c('total_tax', 'double precision', 'VAT'),
@@ -250,6 +250,7 @@ export const ASSISTANT_VIEWS = [
       c('order_id', 'text', 'FK food_order.id'),
       c('credits_invoice_id', 'text', 'credit note: FK invoice.id it rectifies'),
       c('invoiced_at', 'timestamptz', ''),
+      c('bill_to', 'text', "'GUEST' = the guest-paid Sunbnb service fee invoice (or its credit note), never a cost to the venue; NULL = every other invoice (PARTNER receipts, commission/processing invoices to the venue)"),
     ],
   },
 ] as const satisfies readonly TableDef[]

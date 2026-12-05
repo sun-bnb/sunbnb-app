@@ -21,6 +21,7 @@ import { getParcelColor } from './chair-util'
 import QRPrintButton from './qr-print-button'
 import { useSite } from '@/app/sites/site-context'
 import PriceBreakdown from '@/components/PriceBreakdown'
+import FinalPriceHelper from '@/components/FinalPriceHelper'
 import { formatSeatId } from '@repo/data/seat-label'
 
 interface InventoryFormProps {
@@ -167,6 +168,13 @@ export default function InventoryForm({
               if (e.target.value !== '') {
                 scheduleSave({ price: parseFloat(e.target.value) })
               }
+            }}
+          />
+          <FinalPriceHelper
+            serviceFees={site.serviceFees}
+            onPrice={(p) => {
+              setPrice(p)
+              scheduleSave({ price: parseFloat(p) })
             }}
           />
           <PriceBreakdown price={price} site={site} />

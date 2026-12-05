@@ -8,10 +8,10 @@ export type PlanCard = {
   headline: string
   /** Under the headline: "/ month", or how a quote-only plan is priced. */
   headlineNote: string
-  /** The per-sale fee ("+ €0.49"); null on a quote-only plan. */
-  price: string | null
-  /** Beside the per-sale fee ("per sale"). */
-  priceNote: string | null
+  /** The fee line under the headline ("No fee on your sales"); null on a quote-only plan. */
+  feeLine: string | null
+  /** Smaller note under it: guests pay the per-sale service fee, never the venue; null on a quote-only plan. */
+  feeNote: string | null
   /** The card's lines: what the plan includes, then support. */
   features: string[]
 }
@@ -47,7 +47,7 @@ export function planCard(tier: Tier, t: T): PlanCard {
     if (plan) features.push(t('everythingIn', { plan: plan.name }))
     features.push(t('customTerms'))
     features.push(t(SUPPORT_KEY[spec.support]))
-    return { headline: t('quoteHeadline'), headlineNote: t('quoteNote'), price: null, priceNote: null, features }
+    return { headline: t('quoteHeadline'), headlineNote: t('quoteNote'), feeLine: null, feeNote: null, features }
   }
 
   features.push(spec.maxSites === null ? t('unlimited') : t('upToVenues', { count: spec.maxSites }))
@@ -61,8 +61,8 @@ export function planCard(tier: Tier, t: T): PlanCard {
   return {
     headline: euros(spec.monthlyPrice),
     headlineNote: t('perMonth'),
-    price: spec.perSaleFee !== null ? `+ ${euros(spec.perSaleFee)}` : null,
-    priceNote: spec.perSaleFee !== null ? t('perSale') : null,
+    feeLine: spec.perSaleFee !== null ? t('noFee') : null,
+    feeNote: spec.perSaleFee !== null ? t('feeNote', { fee: euros(spec.perSaleFee) }) : null,
     features,
   }
 }

@@ -3498,6 +3498,7 @@ describe('collectReservationPayment (machine-delegating)', () => {
     expect(res.status).toBe('ok')
     expect((res as any).amount).toBe(17)
     expect((res as any).checkoutUrl).toBe('https://mollie/checkout')
+    expect(res).not.toHaveProperty('guestTotal') // legacy / fee-free: no guest fee fields
 
     const [id, event, opts] = mockApply.mock.calls[0]!
     expect(id).toBe(RES_ID)
@@ -3507,6 +3508,36 @@ describe('collectReservationPayment (machine-delegating)', () => {
     expect(url).toContain('/payment/complete?reservationId=' + RES_ID)
     expect(url).toContain('anonId=anon-123')
     expect((opts as any).collect.webhookUrl).toBe(CONSUMER + '/api/webhooks/mollie')
+  })
+
+  it.each([
+    ['QR', { checkoutUrl: 'https://mollie/checkout' }, undefined],
+    ['demo', { demo: true }, undefined],
+    ['card', { card: true }, { method: 'card' as const, terminalId: 't1' }],
+  ])('%s: returns guestTotal + guestServiceFee next to the VENUE amount', async (_n, extra, opts) => {
+    authenticateAsOwner()
+    vi.mocked(prisma.reservation.findUnique).mockResolvedValue({ siteId: SITE_ID } as any)
+    mockApply.mockResolvedValueOnce({
+      outcome: 'applied', transition: {} as any, state: {} as any,
+      data: { amount: 10, guestServiceFee: 0.49, guestTotal: 10.49, ...extra },
+    } as any)
+    const res: any = await collectReservationPayment(SITE_ID, RES_ID, undefined, opts)
+    expect(res.amount).toBe(10)
+    expect(res.guestServiceFee).toBe(0.49)
+    expect(res.guestTotal).toBe(10.49)
+  })
+
+  it('tap-to-pay: returns the guest fee fields', async () => {
+    authenticateAsOwner()
+    vi.mocked(prisma.site.findUnique).mockResolvedValue({ userId: OWNER_ID, paymentProvider: 'stripe' } as any)
+    vi.mocked(prisma.partnerAccount.findUnique).mockResolvedValue({ country: 'FI' } as any)
+    vi.mocked(prisma.reservation.findUnique).mockResolvedValue({ siteId: SITE_ID } as any)
+    mockApply.mockResolvedValueOnce({
+      outcome: 'applied', transition: {} as any, state: {} as any,
+      data: { amount: 10, guestServiceFee: 0.49, guestTotal: 10.49, tapToPay: {} },
+    } as any)
+    const res: any = await collectReservationPayment(SITE_ID, RES_ID, undefined, { method: 'tap-to-pay' })
+    expect(res).toMatchObject({ amount: 10, guestServiceFee: 0.49, guestTotal: 10.49 })
   })
 
   it('D6 closed at action level: a settled walk-in is a machine reject → error', async () => {
@@ -4329,10 +4360,16 @@ describe('collectRentalPayment', () => {
       cashWalkInBooking({ id: 'rb-2', paymentAmount: 20 }),
     ] as any)
     vi.mocked(prisma.rentalBooking.updateMany).mockResolvedValueOnce({ count: 2 } as any)
+    // Fee snapshot written on the group's anchor booking at payment creation.
+    vi.mocked(prisma.rentalBooking.findMany).mockResolvedValueOnce([
+      { guestServiceFee: 0.49 }, { guestServiceFee: null },
+    ] as any)
 
     const res = await collectRentalPayment(SITE_ID, [BOOKING_ID, 'rb-2'])
     expect(res.status).toBe('ok')
-    expect((res as any).amount).toBe(30) // 10 + 20
+    expect((res as any).amount).toBe(30) // 10 + 20: the VENUE amount
+    expect((res as any).guestServiceFee).toBe(0.49)
+    expect((res as any).guestTotal).toBe(30.49) // what the guest is charged
     expect((res as any).checkoutUrl).toBeTruthy()
     expect((res as any).bookingId).toBe(BOOKING_ID)
 
@@ -4356,6 +4393,7 @@ describe('collectRentalPayment', () => {
     vi.mocked(prisma.rentalBooking.findMany).mockResolvedValueOnce([
       cashWalkInBooking({ anonId: 'existing-anon-id' }),
     ] as any)
+    vi.mocked(prisma.rentalBooking.findMany).mockResolvedValueOnce([] as any)
     // No updateMany for anonId expected (anonId already exists); but mock it in
     // case the action somehow calls it (returns empty count — safe).
     vi.mocked(prisma.rentalBooking.updateMany).mockResolvedValueOnce({ count: 0 } as any)
@@ -4469,6 +4507,7 @@ describe('getRentalCollectStatus', () => {
     expect(revertCall.where.siteId).toBe(SITE_ID)
     expect(revertCall.data.status).toBe('paid-in-cash')
     expect(revertCall.data.paymentRef).toBeNull()
+    expect(revertCall.data.guestServiceFee).toBeNull() // a reverted collect carries no fee snapshot
   })
 
   it('reports cash for a plain cash walk-in booking', async () => {
@@ -4518,6 +4557,7 @@ describe('cancelRentalCollection', () => {
     expect(revertCall.where.paymentRef).toBe('tr_shared_ref')
     expect(revertCall.data.status).toBe('paid-in-cash')
     expect(revertCall.data.paymentRef).toBeNull()
+    expect(revertCall.data.guestServiceFee).toBeNull() // a reverted collect carries no fee snapshot
   })
 
   it('finalizes instead of reverting when the payment actually went through', async () => {

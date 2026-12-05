@@ -1,5 +1,6 @@
 'use client'
 
+import FinalPriceHelper from '@/components/FinalPriceHelper'
 import React, { useState, useMemo, useCallback, useRef, useEffect } from 'react'
 import { useRouter } from 'next/navigation'
 import Link from 'next/link'
@@ -103,7 +104,10 @@ function PriceBreakdown({
   // (site/account) rate applies and actually differs from the base.
   const showCustomFee = isCustomFee(serviceFee) && baseFeeAmount !== feeAmount
 
-  const partnerGross = round(priceNum - feeAmount)
+  // The Sunbnb service fee is paid by the guest on top of the venue's price;
+  // the venue keeps its full price (never deducted from the sale).
+  const guestTotal = round(priceNum + feeAmount)
+  const partnerGross = priceNum
   const partnerBase = vatRate > 0
     ? round(partnerGross / (1 + vatRate / 100))
     : partnerGross
@@ -113,7 +117,7 @@ function PriceBreakdown({
     <div className="mt-3 rounded-lg bg-gray-50 border border-gray-200 px-3 py-2.5 text-xs">
       <div className="flex justify-between text-gray-500 mb-1">
         <span>{t('customerPays')}</span>
-        <span>{priceNum.toFixed(2)} &euro;</span>
+        <span>{guestTotal.toFixed(2)} &euro;</span>
       </div>
       {showCustomFee ? (
         <div className="flex justify-between mb-1">
@@ -125,10 +129,10 @@ function PriceBreakdown({
           </span>
           <span className="text-right leading-tight">
             <span className="block text-gray-400 line-through">
-              {feePctPrefix(baseFee)}&minus;{baseFeeAmount.toFixed(2)} &euro;
+              {feePctPrefix(baseFee)}+{baseFeeAmount.toFixed(2)} &euro;
             </span>
-            <span className="block text-red-500">
-              {feePctPrefix(serviceFee)}&minus;{feeAmount.toFixed(2)} &euro;
+            <span className="block text-gray-600">
+              {feePctPrefix(serviceFee)}+{feeAmount.toFixed(2)} &euro;
             </span>
           </span>
         </div>
@@ -140,7 +144,7 @@ function PriceBreakdown({
               ? ''
               : ` (${(serviceFee?.percentage ?? 0).toFixed(0)}%)`}
           </span>
-          <span className="text-red-500">&minus;{feeAmount.toFixed(2)} &euro;</span>
+          <span>+{feeAmount.toFixed(2)} &euro;</span>
         </div>
       ) : null}
       <div className="border-t border-gray-200 my-1.5" />
@@ -189,17 +193,18 @@ function MolliePaymentExample({
   const serviceFee = serviceFees?.find(f => f.serviceCode === 'sunbed-rental')
   const baseFee = baseServiceFees?.find(f => f.serviceCode === 'sunbed-rental')
 
-  // Service fee is applied per item (mirrors processConfirmedReservation).
-  // Mollie's processing fee applies once per payment, not per item.
-  const customerTotal = round(priceNum * MOLLIE_EXAMPLE_QTY)
-  const perItemFee = computeServiceFee(serviceFee, priceNum)
-  const serviceFeeTotal = round(perItemFee * MOLLIE_EXAMPLE_QTY)
-  const baseServiceFeeTotal = round(computeServiceFee(baseFee, priceNum) * MOLLIE_EXAMPLE_QTY)
+  // The Sunbnb service fee is paid by the guest on top of the venue's price, once
+  // per payment (a fixed fee is not multiplied by the number of sunbeds).
+  // Mollie's processing fee also applies once per payment, on what the guest pays.
+  const venueTotal = round(priceNum * MOLLIE_EXAMPLE_QTY)
+  const serviceFeeTotal = computeServiceFee(serviceFee, venueTotal)
+  const baseServiceFeeTotal = computeServiceFee(baseFee, venueTotal)
+  const customerTotal = round(venueTotal + serviceFeeTotal)
   const showCustomFee = isCustomFee(serviceFee) && baseServiceFeeTotal !== serviceFeeTotal
   const mollieFee = round(
     (MOLLIE_EXAMPLE_PCT / 100) * customerTotal + MOLLIE_EXAMPLE_FIXED
   )
-  const partnerGross = round(customerTotal - serviceFeeTotal - mollieFee)
+  const partnerGross = round(venueTotal - mollieFee)
   const partnerBase = vatRate > 0
     ? round(partnerGross / (1 + vatRate / 100))
     : partnerGross
@@ -223,14 +228,14 @@ function MolliePaymentExample({
             </span>
           </span>
           <span className="text-right leading-tight">
-            <span className="block text-gray-400 line-through">&minus;{baseServiceFeeTotal.toFixed(2)} &euro;</span>
-            <span className="block text-red-500">&minus;{serviceFeeTotal.toFixed(2)} &euro;</span>
+            <span className="block text-gray-400 line-through">+{baseServiceFeeTotal.toFixed(2)} &euro;</span>
+            <span className="block text-gray-600">+{serviceFeeTotal.toFixed(2)} &euro;</span>
           </span>
         </div>
       ) : serviceFeeTotal > 0 ? (
         <div className="flex justify-between text-gray-500 mb-1">
           <span>{t('serviceFee')}</span>
-          <span className="text-red-500">&minus;{serviceFeeTotal.toFixed(2)} &euro;</span>
+          <span>+{serviceFeeTotal.toFixed(2)} &euro;</span>
         </div>
       ) : null}
       <div className="flex justify-between text-gray-500 mb-1">
@@ -763,6 +768,13 @@ export default function GeneralView() {
               helperText={t('taxRateHelper')}
             />
           </div>
+          <FinalPriceHelper
+            serviceFees={site.serviceFees}
+            onPrice={(p) => {
+              setPrice(p)
+              scheduleSave({ price: p })
+            }}
+          />
           <PriceBreakdown price={price} vat={vat} serviceFees={site.serviceFees} baseServiceFees={(site as any).baseServiceFees} tier={tier} />
           <PlanFeeNotes tier={tier} />
           {effectiveProvider === 'mollie' && <MolliePaymentExample price={price} vat={vat} serviceFees={site.serviceFees} baseServiceFees={(site as any).baseServiceFees} />}

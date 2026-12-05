@@ -12,6 +12,8 @@ import {
   createRentalBookingsWithGuard,
 } from '@repo/data/reservations'
 import { issueReservationRefund } from '@repo/data/refund'
+import { guestTotal } from '@repo/data/guest-fee'
+import { guestFeeFields } from '@/lib/guest-fee-fields'
 import {
   reverifyAndFinalizeReservation,
 } from '@repo/data/reservation-payment'
@@ -2048,10 +2050,13 @@ export async function collectReservationPayment(
     }
     revalidatePath(`/sites/${siteId}/manage`)
     const tapData = tapResult.data ?? {}
-    if (tapData.demo) return { status: 'ok', amount: tapData.amount as number, demo: true }
+    if (tapData.demo) {
+      return { status: 'ok', amount: tapData.amount as number, ...guestFeeFields(tapData), demo: true }
+    }
     return {
       status: 'ok',
       amount: tapData.amount as number,
+      ...guestFeeFields(tapData),
       tapToPay: tapData.tapToPay as TapToPayIntent,
     }
   }
@@ -2094,9 +2099,10 @@ export async function collectReservationPayment(
 
   revalidatePath(`/sites/${siteId}/manage`)
   const data = result.data ?? {}
-  if (data.demo) return { status: 'ok', amount: data.amount as number, demo: true }
-  if (data.card) return { status: 'ok', amount: data.amount as number, card: true }
-  return { status: 'ok', amount: data.amount as number, checkoutUrl: data.checkoutUrl as string }
+  const fee = guestFeeFields(data)
+  if (data.demo) return { status: 'ok', amount: data.amount as number, ...fee, demo: true }
+  if (data.card) return { status: 'ok', amount: data.amount as number, ...fee, card: true }
+  return { status: 'ok', amount: data.amount as number, ...fee, checkoutUrl: data.checkoutUrl as string }
 }
 
 /**
@@ -2402,13 +2408,20 @@ export async function collectRentalPayment(
     // stranded as a terminal state and can be re-collected or cashed out.
     await prisma.rentalBooking.updateMany({
       where: { id: { in: bookingIds } },
-      data: { status: RESERVATION_PAID_IN_CASH, paymentRef: null },
+      data: { status: RESERVATION_PAID_IN_CASH, paymentRef: null, guestServiceFee: null },
     })
     return { status: 'error', errors: [result.error ?? 'Payment could not be created'] }
   }
 
   revalidatePath(`/sites/${siteId}/manage`)
-  return { status: 'ok', amount, checkoutUrl: result.checkoutUrl, bookingId: primaryId }
+  // The fee snapshotted on the group's anchor booking at payment creation (track 035).
+  const snap = await prisma.rentalBooking.findMany({
+    where: { id: { in: bookingIds } },
+    select: { guestServiceFee: true },
+  })
+  const fee = snap.reduce((sum, b) => sum + (b.guestServiceFee ?? 0), 0)
+  const rentalFee = fee > 0 ? { guestServiceFee: fee, guestTotal: guestTotal(amount, fee) } : {}
+  return { status: 'ok', amount, ...rentalFee, checkoutUrl: result.checkoutUrl, bookingId: primaryId }
 }
 
 /**
@@ -2450,7 +2463,7 @@ export async function getRentalCollectStatus(
       // paymentRef) to cash so no rental is abandoned as a failed terminal state.
       await prisma.rentalBooking.updateMany({
         where: { siteId, paymentRef: booking.paymentRef },
-        data: { status: RESERVATION_PAID_IN_CASH, paymentRef: null },
+        data: { status: RESERVATION_PAID_IN_CASH, paymentRef: null, guestServiceFee: null },
       })
       revalidatePath(`/sites/${siteId}/manage`)
       return { status: 'ok', paymentStatus: 'failed' as const }
@@ -2504,12 +2517,12 @@ export async function cancelRentalCollection(
   if (ref) {
     await prisma.rentalBooking.updateMany({
       where: { siteId, paymentRef: ref },
-      data: { status: RESERVATION_PAID_IN_CASH, paymentRef: null },
+      data: { status: RESERVATION_PAID_IN_CASH, paymentRef: null, guestServiceFee: null },
     })
   } else {
     await prisma.rentalBooking.update({
       where: { id: bookingId },
-      data: { status: RESERVATION_PAID_IN_CASH, paymentRef: null },
+      data: { status: RESERVATION_PAID_IN_CASH, paymentRef: null, guestServiceFee: null },
     })
   }
   revalidatePath(`/sites/${siteId}/manage`)

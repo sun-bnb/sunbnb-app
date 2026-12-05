@@ -19,8 +19,10 @@ export default function PriceBreakdown({ price, site }: { price: string; site: S
       : round(((serviceFee.percentage ?? 0) / 100) * priceNum)
     : 0
 
-  // Fee deducted from partner share; partner handles own VAT
-  const partnerGross = round(priceNum - feeAmount)
+  // The service fee is paid by the guest on top of the venue's price; the venue
+  // keeps its full price. Partner handles own VAT.
+  const guestTotal = round(priceNum + feeAmount)
+  const partnerGross = priceNum
   const partnerBase = vatRate > 0
     ? round(partnerGross / (1 + vatRate / 100))
     : partnerGross
@@ -30,17 +32,17 @@ export default function PriceBreakdown({ price, site }: { price: string; site: S
     <div className="mt-2 rounded-lg bg-gray-50 border border-gray-200 px-3 py-2.5 text-xs">
       <div className="flex justify-between gap-3 text-gray-500 mb-1">
         <span>Customer pays</span>
-        <span>{priceNum.toFixed(2)} &euro;</span>
+        <span>{guestTotal.toFixed(2)} &euro;</span>
       </div>
       {feeAmount > 0 && (
         <div className="flex justify-between gap-3 text-gray-500 mb-1">
           <span>
-            Service fee
+            Sunbnb service fee
             {serviceFee?.chargeType === 'fixed'
               ? ''
               : ` (${(serviceFee?.percentage ?? 0).toFixed(0)}%)`}
           </span>
-          <span className="text-red-500">&minus;{feeAmount.toFixed(2)} &euro;</span>
+          <span>+{feeAmount.toFixed(2)} &euro;</span>
         </div>
       )}
       <div className="border-t border-gray-200 my-1.5" />

@@ -556,7 +556,7 @@
     "taxRate": "Veroprosentti (%)",
     "taxRateHelper": "Sovelletaan kaikkiin myynteihin",
     "customerPays": "Asiakas maksaa",
-    "serviceFee": "Sunbnbin maksu",
+    "serviceFee": "Sunbnbin palvelumaksu (vieras maksaa)",
     "customRate": "erikoishinta",
     "youReceive": "Saat",
     "inclVat": "sis. ALV {rate}%",
@@ -975,6 +975,7 @@
   "CollectPayment": {
     "title": "Peri maksu",
     "amountDue": "Maksettava summa",
+    "includesServiceFee": "Sisältää Sunbnbin palvelumaksun {fee}",
     "scanToPay": "Skannaa maksaaksesi",
     "creating": "Valmistellaan maksua…",
     "waiting": "Odotetaan maksua…",
@@ -1685,18 +1686,18 @@
     },
     "money": {
       "title": "Näin rahaliikenne toimii",
-      "body": "Yhdistät oman maksutilisi, ja vieraat maksavat sinulle. Sunbnb perii maksun vain siitä, mikä myydään Sunbnbin kautta.",
+      "body": "Yhdistät oman maksutilisi, ja vieraat maksavat sinulle. Sunbnb veloittaa sinulta vain kuukausitilauksen.",
       "merchant": {
         "title": "Sinä olet kauppias",
         "body": "Mollie, luvanvarainen eurooppalainen maksupalvelu, tilittää rahat tilillesi omassa aikataulussaan. Sunbnb ei koskaan pidä hallussaan rahojasi."
       },
       "listed": {
-        "title": "Asiakas maksaa sinun hintasi",
-        "body": "Vieraalle ei koskaan lisätä mitään. Maksu vähennetään myynnistä, ja Sunbnb laskuttaa sen sinulta erikseen."
+        "title": "Hintasi pysyy sinun",
+        "body": "Vieraat maksavat hintasi sekä {fee} Sunbnbin palvelumaksun, kun he maksavat Sunbnbin kautta. Sitä ei koskaan oteta myynneistäsi."
       },
       "commission": {
-        "title": "Yksi maksu myynnistä",
-        "body": "{price} kuukaudessa ja {fee} jokaisesta Sunbnbin kautta tehdystä myynnistä: varauksesta, tilauksesta, laskusta tai vuokrauksesta, kattoi se kuinka monta aurinkotuolia tahansa. Sama verkossa ja korttimaksussa paikan päällä."
+        "title": "Yksi pieni maksu, jonka vieras maksaa",
+        "body": "{price} kuukaudessa sinulle. Vieraat maksavat {fee} jokaisesta Sunbnbin kautta tehdystä myynnistä: varauksesta, tilauksesta, laskusta tai vuokrauksesta, kattoi se kuinka monta aurinkotuolia tahansa. Sama verkossa ja korttimaksussa paikan päällä."
       },
       "cash": {
         "title": "Käteisestä ei mitään",
@@ -1706,9 +1707,10 @@
     "plans": {
       "title": "Hinnoittelu",
       "cta": "Aloita",
-      "subtitle": "Yksi tilaus, jossa on kaikki. Pieni maksu myynnistä, käteisestä ei mitään.",
+      "subtitle": "Yksi tilaus, jossa on kaikki. Ei Sunbnbin maksua myynneistäsi, käteisestä ei mitään.",
       "perMonth": "/ kk",
-      "perSale": "per myynti",
+      "noFee": "Ei maksua myynneistäsi",
+      "feeNote": "Vieraat maksavat {fee} palvelumaksun, kun he maksavat Sunbnbin kautta. Sinulta sitä ei koskaan peritä.",
       "upToVenues": "Enintään {count} kohdetta",
       "unlimited": "Rajaton määrä kohteita",
       "hamacas": "Enintään {count} aurinkotuolia kohdetta kohti",
@@ -2191,12 +2193,12 @@
     }
   },
   "PlanFees": {
-    "perSale": "Sunbnbin maksu: {fee} per myynti, verkossa, QR-koodilla tai kortilla paikan päällä",
-    "feeAgreed": "Sunbnbin maksu: tilauksesi sopimuksen mukaan",
+    "perSale": "Vieraat maksavat {fee} Sunbnbin palvelumaksun jokaisesta myynnistä, verkossa, QR-koodilla tai kortilla paikan päällä. Sinulta sitä ei koskaan peritä.",
+    "feeAgreed": "Sunbnbin palvelumaksu: tilauksesi sopimuksen mukaan",
     "cashFree": "Käteinen: ei maksua",
     "subscribeFirst": "Tilaa {plan} ({price} / kk) ottaaksesi vastaan varauksia ja maksuja.",
     "processing": "Korttimaksujen käsittely: laskutetaan maksupalvelun omakustannushintaan omana rivinään, erillään Sunbnbin maksusta",
-    "noGuestFee": "Vieraat maksavat listahintasi. Heille ei lisätä mitään.",
+    "noGuestFee": "Vieraat maksavat hintasi sekä Sunbnbin palvelumaksun. Saat pitää koko hintasi.",
     "seePlans": "Katso tilaukset",
     "notInPlan": "Ei sisälly tilaukseesi",
     "commissionTitle": "Sunbnbin maksu"
@@ -2213,7 +2215,7 @@
     "manageBilling": "Hallitse laskutusta",
     "opening": "Avataan…",
     "infoTitle": "Miten tilaus laskutetaan",
-    "infoBody": "Tilaus veloitetaan kuukausittain kortilta Stripen kautta, ja voit perua sen milloin tahansa. Sunbnbin maksu peritään jokaisesta Sunbnbin kautta tehdystä myynnistä; korttimaksujen käsittely on oma rivinsä maksupalvelun omakustannushintaan. Vieraat eivät koskaan maksa lisämaksua.",
+    "infoBody": "Tilaus veloitetaan kuukausittain kortilta Stripen kautta, ja voit perua sen milloin tahansa. Vieraat maksavat Sunbnbin palvelumaksun hintasi päälle jokaisesta Sunbnbin kautta tehdystä myynnistä, eikä sitä peritä sinulta. Korttimaksujen käsittely on oma rivinsä maksupalvelun omakustannushintaan.",
     "customPlanNote": "{plan}-tilauksesi on sovittu kanssamme. Ota yhteyttä osoitteeseen partners@sunbnb.app muuttaaksesi sitä.",
     "subscribe": "Tilaa {plan}, {price} € / kk",
     "redirecting": "Ohjataan…",
@@ -2223,5 +2225,13 @@
     "checkoutCanceled": "Maksu peruttiin. Pakettisi ei muuttunut.",
     "checkoutFailed": "Maksusivua ei voitu avata. Yritä uudelleen tai ota yhteyttä: partners@sunbnb.app.",
     "notSubscribed": "Sinulla ei ole vielä tilausta. Voit valmistella kohteesi, mutta vieraat eivät voi varata tai maksaa, etkä voi ottaa maksuja vastaan, ennen kuin tilaat."
+  },
+  "FinalPriceHelper": {
+    "show": "Syötä asiakkaan loppuhinta",
+    "hide": "Piilota",
+    "label": "Asiakkaan loppuhinta (€)",
+    "tooLow": "Loppuhinnan on oltava suurempi kuin Sunbnbin {fee} € palvelumaksu.",
+    "invalid": "Syötä kelvollinen hinta.",
+    "caveat": "Tarkka yhdelle tuotteelle; maksu veloitetaan kerran maksua kohden."
   }
 }

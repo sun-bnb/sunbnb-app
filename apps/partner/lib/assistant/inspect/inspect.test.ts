@@ -424,11 +424,11 @@ describe('money', () => {
     expect(r.services.find((s: any) => s.service === 'sunbed-rental')).toMatchObject({ source: 'account override', fee: '5% of the total', chargedNow: '5% of the total' })
     expect(r.services.find((s: any) => s.service === 'food-and-beverage')).toMatchObject({ source: 'platform fee for the PRO plan', fee: '3% of the total' })
     expect(r.example).toMatchObject({
-      guestPays: 20,
+      guestPays: 21,
       partnerInvoice: { gross: 20, net: 16.53, vat: 3.47 },
-      commission: { gross: 1, rule: 'percentage of the total, once' },
+      guestServiceFee: { gross: 1, rule: 'percentage of the total, once' },
       takenAsApplicationFee: 1,
-      partnerKeeps: 19,
+      partnerKeeps: 20,
     })
   })
 
@@ -443,7 +443,7 @@ describe('money', () => {
     vi.mocked(getSiteFeeContext).mockResolvedValue(feeCtx({ accountFees: [{ ...fee('sunbed-rental', 0), chargeType: 'fixed', feeAmount: 0.49, percentage: null }] }) as never)
     const r = await inspect('money')
     expect(r.services[0].fee).toBe('0.49 EUR per sale (once per payment)')
-    expect(r.example.commission).toMatchObject({ gross: 0.49, rule: 'fixed fee once per payment, however many beds' })
+    expect(r.example.guestServiceFee).toMatchObject({ gross: 0.49, rule: 'fixed fee once per payment, however many beds' })
   })
 
   it('the launch offer waives the charged commission', async () => {
@@ -452,7 +452,8 @@ describe('money', () => {
     const r = await inspect('money')
     expect(r.services[0].chargedNow).toBe('waived (launch offer)')
     expect(r.launchOffer).toMatch(/waived/)
-    expect(r.example.commission.gross).toBe(0)
+    expect(r.example.guestServiceFee.gross).toBe(0)
+    expect(r.example.guestPays).toBe(20)
     expect(r.example.partnerKeeps).toBe(20)
   })
 
@@ -460,14 +461,17 @@ describe('money', () => {
     vi.mocked(getSiteFeeContext).mockResolvedValue(feeCtx({ provider: 'stripe' }) as never)
     const r = await inspect('money')
     // 20 EUR: 3% tier commission 0.60 + (1.5% of 20 + 0.25) = 0.55 pass-through.
-    expect(r.example).toMatchObject({ cardProcessingPassThrough: 0.55, takenAsApplicationFee: 1.15, partnerKeeps: 18.85 })
+    expect(r.example).toMatchObject({ cardProcessingPassThrough: 0.55, takenAsApplicationFee: 1.15, guestPays: 20.6, partnerKeeps: 19.45 })
   })
 
-  it('cross-border B2B commission is reverse-charged (0 VAT)', async () => {
+  it('describes the guest-paid fee: never deducted from, nor invoiced to, the venue', async () => {
     vi.mocked(getSiteFeeContext).mockResolvedValue(feeCtx({ partnerCountry: 'FI', businessId: 'FI123' }) as never)
     const r = await inspect('money')
-    expect(r.vat.commissionReverseCharge).toMatch(/0 VAT/)
-    expect(r.example.commission.vat).toBe(0)
+    expect(r.model).toMatch(/PLUS the Sunbnb service fee/)
+    expect(r.model).toMatch(/never deducted from the venue/)
+    expect(r.model).toMatch(/legacy payments/)
+    expect(r.model).not.toMatch(/guest pays the listed price only/i)
+    expect(r.vat.serviceFee).toMatch(/no commission invoice/)
   })
 
   it('never returns the account row (tokens, bank account) the fee context carries', async () => {

@@ -128,7 +128,7 @@ export default function LandingPage({ businessEntity }: { businessEntity: Busine
   // advertise a fee the cascade doesn't charge. Only the wording is translated.
   const tp = useTranslations('Landing.plans')
 
-  // Interpolated into money.commission.body.
+  // Interpolated into money.listed.body and money.commission.body.
   const planTerms = {
     price: euros(PRICING_TIERS[FEATURED_TIER].monthlyPrice),
     fee: euros(PRICING_TIERS[FEATURED_TIER].perSaleFee ?? 0),
@@ -237,16 +237,16 @@ export default function LandingPage({ businessEntity }: { businessEntity: Busine
               className={`flex flex-col rounded-xl border bg-white p-6 md:p-5 lg:p-6 xl:p-8 ${p.featured ? 'border-2 border-gray-900' : 'border-gray-200'}`}
             >
               <p className="font-semibold">{p.name}</p>
-              {/* The monthly price is the headline; the per-sale fee sits under it. */}
+              {/* The monthly price is the headline; the no-fee line and the guest service-fee note sit under it. */}
               <p className="mt-5">
                 <span className="text-4xl font-bold tracking-tight">{p.headline}</span>
               </p>
               <p className="text-sm text-gray-500">{p.headlineNote}</p>
-              {p.price && (
-                <p className="mt-4 border-t border-gray-100 pt-4">
-                  <span className="text-xl font-semibold">{p.price}</span>
-                  <span className="ml-1 text-sm text-gray-500">{p.priceNote}</span>
-                </p>
+              {p.feeLine && (
+                <div className="mt-4 border-t border-gray-100 pt-4">
+                  <p className="text-lg font-semibold">{p.feeLine}</p>
+                  {p.feeNote && <p className="mt-1 text-xs leading-relaxed text-gray-500">{p.feeNote}</p>}
+                </div>
               )}
               <ul className="mt-4 flex-1 space-y-2">
                 {p.features.map((f) => (

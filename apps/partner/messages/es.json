@@ -556,7 +556,7 @@
     "taxRate": "Tipo impositivo (%)",
     "taxRateHelper": "Aplicado a todas las ventas",
     "customerPays": "El cliente paga",
-    "serviceFee": "Tarifa de Sunbnb",
+    "serviceFee": "Tarifa de servicio de Sunbnb (la paga el cliente)",
     "customRate": "tarifa especial",
     "youReceive": "Recibes",
     "inclVat": "incl. IVA {rate}%",
@@ -975,6 +975,7 @@
   "CollectPayment": {
     "title": "Cobrar pago",
     "amountDue": "Importe a pagar",
+    "includesServiceFee": "Incluye comisión de servicio de Sunbnb {fee}",
     "scanToPay": "Escanea para pagar",
     "creating": "Preparando el pago…",
     "waiting": "Esperando el pago…",
@@ -1685,18 +1686,18 @@
     },
     "money": {
       "title": "Cómo funciona el dinero",
-      "body": "Conectas tu propia cuenta de pagos y los clientes te pagan a ti. Sunbnb solo cobra una tarifa por lo que se vende a través de Sunbnb.",
+      "body": "Conectas tu propia cuenta de pagos y los clientes te pagan a ti. Sunbnb solo te cobra el plan mensual.",
       "merchant": {
         "title": "Tú eres el comercio",
         "body": "Mollie, un proveedor de pagos europeo autorizado, abona en tu cuenta según su propio calendario. Sunbnb nunca retiene tu dinero."
       },
       "listed": {
-        "title": "El cliente paga tu precio",
-        "body": "Nunca se le añade nada al cliente. La tarifa se descuenta de la venta y Sunbnb te la factura aparte."
+        "title": "Tu precio sigue siendo tuyo",
+        "body": "Los clientes pagan tu precio más una tarifa de servicio de Sunbnb de {fee} cuando pagan a través de Sunbnb. Nunca se descuenta de tus ventas."
       },
       "commission": {
-        "title": "Una tarifa por venta",
-        "body": "{price} al mes, más {fee} por cada venta a través de Sunbnb: una reserva, un pedido, una cuenta o un alquiler, cubra las hamacas que cubra. Lo mismo online que con tarjeta en el local."
+        "title": "Una pequeña tarifa, pagada por el cliente",
+        "body": "{price} al mes para ti. Los clientes pagan {fee} por cada venta a través de Sunbnb: una reserva, un pedido, una cuenta o un alquiler, cubra las hamacas que cubra. Lo mismo online que con tarjeta en el local."
       },
       "cash": {
         "title": "Nada en efectivo",
@@ -1706,9 +1707,10 @@
     "plans": {
       "title": "Precios",
       "cta": "Empezar",
-      "subtitle": "Un solo plan con todo incluido. Una pequeña tarifa por venta y nada en efectivo.",
+      "subtitle": "Un solo plan con todo incluido. Sin tarifa de Sunbnb sobre tus ventas y nada en efectivo.",
       "perMonth": "/ mes",
-      "perSale": "por venta",
+      "noFee": "Sin tarifa sobre tus ventas",
+      "feeNote": "Los clientes pagan una tarifa de servicio de {fee} cuando pagan a través de Sunbnb. Nunca se te cobra a ti.",
       "upToVenues": "Hasta {count} locales",
       "unlimited": "Locales ilimitados",
       "hamacas": "Hasta {count} hamacas por local",
@@ -2191,12 +2193,12 @@
     }
   },
   "PlanFees": {
-    "perSale": "Tarifa de Sunbnb: {fee} por venta, online, por QR o con tarjeta en el local",
-    "feeAgreed": "Tarifa de Sunbnb: según lo acordado para tu plan",
+    "perSale": "Los clientes pagan una tarifa de servicio de Sunbnb de {fee} por venta, online, por QR o con tarjeta en el local. Nunca se te cobra a ti.",
+    "feeAgreed": "Tarifa de servicio de Sunbnb: según lo acordado para tu plan",
     "cashFree": "Efectivo: sin tarifa",
     "subscribeFirst": "Suscríbete a {plan} ({price} / mes) para recibir reservas y cobros.",
     "processing": "Procesamiento de tarjeta: se factura al coste del proveedor de pago, en una línea aparte y separada de la tarifa de Sunbnb",
-    "noGuestFee": "Los clientes pagan tu precio de lista. No se les añade nada.",
+    "noGuestFee": "Los clientes pagan tu precio más la tarifa de servicio de Sunbnb. Tú te quedas con tu precio completo.",
     "seePlans": "Ver planes",
     "notInPlan": "No incluido en tu plan",
     "commissionTitle": "Tarifa de Sunbnb"
@@ -2213,7 +2215,7 @@
     "manageBilling": "Gestionar facturación",
     "opening": "Abriendo…",
     "infoTitle": "Cómo se factura el plan",
-    "infoBody": "El plan se cobra mensualmente con tarjeta a través de Stripe y puedes cancelarlo en cualquier momento. La tarifa de Sunbnb se aplica a cada venta a través de Sunbnb; el procesamiento de tarjeta es una línea aparte al coste del proveedor. Los clientes nunca pagan una tarifa.",
+    "infoBody": "El plan se cobra mensualmente con tarjeta a través de Stripe y puedes cancelarlo en cualquier momento. Los clientes pagan una tarifa de servicio de Sunbnb sobre tu precio en cada venta a través de Sunbnb; nunca se te cobra a ti. El procesamiento de tarjeta es una línea aparte al coste del proveedor.",
     "customPlanNote": "Tu plan {plan} está configurado con nosotros. Escríbenos a partners@sunbnb.app para cambiarlo.",
     "subscribe": "Suscribirse a {plan}, {price} € / mes",
     "redirecting": "Redirigiendo…",
@@ -2223,5 +2225,13 @@
     "checkoutCanceled": "Se canceló el pago. Tu plan no ha cambiado.",
     "checkoutFailed": "No se pudo abrir el pago. Inténtalo de nuevo o escríbenos a partners@sunbnb.app.",
     "notSubscribed": "Todavía no tienes suscripción. Puedes preparar tus locales, pero los clientes no pueden reservar ni pagar, y tú no puedes cobrar, hasta que te suscribas."
+  },
+  "FinalPriceHelper": {
+    "show": "Introducir el precio final del cliente",
+    "hide": "Ocultar",
+    "label": "Precio final del cliente (€)",
+    "tooLow": "El precio final debe ser superior a la comisión de servicio de Sunbnb de {fee} €.",
+    "invalid": "Introduce un precio válido.",
+    "caveat": "Exacto para un artículo; la comisión se cobra una vez por pago."
   }
 }

@@ -40,6 +40,9 @@ export type CollectActions = {
   create: (_choice: { method: 'qr' | 'card'; terminalId?: string }) => Promise<{
     status: string
     amount?: number
+    /** What the guest is charged (venue amount + Sunbnb service fee); absent for legacy / fee-free. */
+    guestTotal?: number
+    guestServiceFee?: number
     demo?: boolean
     card?: boolean
     checkoutUrl?: string
@@ -83,6 +86,7 @@ export default function CollectPaymentModal({
   const t = useTranslations('CollectPayment')
   const [phase, setPhase] = useState<Phase>(terminals.length > 0 ? 'choosing' : 'creating')
   const [amount, setAmount] = useState<number | null>(null)
+  const [serviceFee, setServiceFee] = useState<number | null>(null)
   const [qrDataUrl, setQrDataUrl] = useState<string | null>(null)
   const [isDemo, setIsDemo] = useState(false)
   const [isCard, setIsCard] = useState(false)
@@ -109,7 +113,10 @@ export default function CollectPaymentModal({
       setPhase('error')
       return
     }
-    setAmount(res.amount ?? null)
+    // Card / QR charge the guest the venue price + fee: show the guest total, with the fee broken out.
+    const hasFee = res.guestTotal != null && (res.guestServiceFee ?? 0) > 0
+    setAmount(hasFee ? res.guestTotal! : (res.amount ?? null))
+    setServiceFee(hasFee ? res.guestServiceFee! : null)
     if (res.demo) {
       setIsDemo(true)
       setPhase('awaiting')
@@ -227,6 +234,11 @@ export default function CollectPaymentModal({
             <div>
               <div className="text-sm font-bold uppercase tracking-wide text-gray-400 dark:text-gray-500">{t('amountDue')}</div>
               <div className="text-4xl font-black tabular-nums">{amountLabel}</div>
+              {serviceFee != null && (
+                <div className="mt-1 text-sm text-gray-500 dark:text-gray-400">
+                  {t('includesServiceFee', { fee: `€${serviceFee.toFixed(2)}` })}
+                </div>
+              )}
             </div>
           )}
 
