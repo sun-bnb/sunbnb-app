@@ -231,6 +231,13 @@ export const ATTEMPT_FAILED = 'failed' as const
 export const ATTEMPT_ABANDONED = 'abandoned' as const
 export const ATTEMPT_SUPERSEDED = 'superseded' as const
 export const ATTEMPT_ORPHAN_REFUNDED = 'orphan_refunded' as const
+/**
+ * Money arrived (provider says paid) for a payable that can no longer be honoured; the full refund
+ * is owed / being retried (`refundError` says why the last try failed). Not final: it becomes
+ * `orphan_refunded` once the provider accepted the refund. `updatedAt` doubles as the refund
+ * lease (see `payment-confirm.ts`).
+ */
+export const ATTEMPT_ORPHAN_PAID = 'orphan_paid' as const
 
 /** All valid `PaymentAttempt.status` values (plain String column, not an enum). */
 export const ATTEMPT_STATUSES = [
@@ -241,6 +248,7 @@ export const ATTEMPT_STATUSES = [
   ATTEMPT_ABANDONED,
   ATTEMPT_SUPERSEDED,
   ATTEMPT_ORPHAN_REFUNDED,
+  ATTEMPT_ORPHAN_PAID,
 ] as const
 
 export type AttemptStatus = (typeof ATTEMPT_STATUSES)[number]

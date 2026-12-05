@@ -1218,14 +1218,22 @@ export async function applyTransition(
     const op = opForOcc(row.post.kind ?? state.kind, row.post.occ)
     await dayRowTransition(r, op, stampsFor(row.post.occ, now), newStatus)
   } else if (newStatus !== undefined || row.effects.includes('clearPaymentRef')) {
-    await prisma.reservation.update({
-      where: { id: r.id },
-      data: {
-        ...(newStatus !== undefined ? { status: newStatus } : {}),
-        // The fee snapshot belongs to the attempt: it goes when its ref goes (track 035).
-        ...(row.effects.includes('clearPaymentRef') ? { paymentRef: null, guestServiceFee: null } : {}),
-      },
-    })
+    const data = {
+      ...(newStatus !== undefined ? { status: newStatus } : {}),
+      // The fee snapshot belongs to the attempt: it goes when its ref goes (track 035).
+      ...(row.effects.includes('clearPaymentRef') ? { paymentRef: null, guestServiceFee: null } : {}),
+    }
+    if (event === 'pay.fail') {
+      // Track 036 G19: compare-and-set on the status and ref this decision was made from, so a
+      // concurrent confirmation (processing -> complete) is never overwritten by a failure.
+      const written = await prisma.reservation.updateMany({
+        where: { id: r.id, status: r.status, paymentRef: r.paymentRef },
+        data,
+      })
+      if (written.count === 0) return { outcome: 'rejected', state, event, reason: 'concurrent change' }
+    } else {
+      await prisma.reservation.update({ where: { id: r.id }, data })
+    }
   }
 
   if (row.effects.includes('creditNoteIssue')) {

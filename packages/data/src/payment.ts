@@ -33,7 +33,13 @@ import { getBusinessEntity, isPlatformIssuable, type BusinessEntity } from './bu
 import { guestFeeInvoiceModel, guestTotal } from './guest-fee'
 import {
   RESERVATION_COMPLETE,
+  RESERVATION_PENDING,
+  RESERVATION_PROCESSING,
   RENTAL_COMPLETE,
+  RENTAL_PENDING,
+  RENTAL_PROCESSING,
+  TAB_OPEN,
+  TAB_PENDING_PAYMENT,
   ORDER_COMPLETE,
   ORDER_PENDING,
   ORDER_PROCESSING,
@@ -99,6 +105,22 @@ async function markAttemptPaidBestEffort(ref: string | null | undefined): Promis
     console.error('[payment] could not mark the payment attempt paid:', err)
   }
 }
+
+/**
+ * Track 036 G19: the statuses a payable may be in when a paid event confirms it. The status
+ * write inside each `processConfirmed*` transaction is a compare-and-set against these, so a
+ * concurrent cancel / payment_failed / discard is never overwritten. `pending` is only there
+ * for the demo rail (it stamps the ref and confirms in one call).
+ */
+export const CONFIRMABLE_FROM = {
+  reservation: [RESERVATION_PENDING, RESERVATION_PROCESSING],
+  order: [ORDER_PENDING, ORDER_PROCESSING],
+  rental: [RENTAL_PENDING, RENTAL_PROCESSING],
+  tab: [TAB_OPEN, TAB_PENDING_PAYMENT],
+} as const
+
+/** Thrown inside a `processConfirmed*` transaction to roll back when the payable left the payment flow. */
+class ConfirmLostError extends Error {}
 
 // ─── Service Fee Resolution ─────────────────────────────────────────────────
 
@@ -918,7 +940,7 @@ export interface ProcessReservationOpts {
 export async function processConfirmedReservation(
   reservationId: string,
   opts?: ProcessReservationOpts
-): Promise<void> {
+): Promise<boolean> {
   const skipCommission = opts?.skipCommission ?? false
   const skipEmail = opts?.skipEmail ?? false
   const invoicedAtOverride = opts?.invoicedAt
@@ -932,11 +954,12 @@ export async function processConfirmedReservation(
     throw new Error(`Reservation not found: ${reservationId}`)
   }
 
-  if (!skipCommission) await markAttemptPaidBestEffort(reservation.paymentRef)
-
-  // Idempotency guard: already processed
+  // Idempotency guard: already processed. A completed payable means its attempt IS paid (heals
+  // an attempt a crash left open). The attempt is marked paid only once the payable really
+  // confirmed (never up front: a payable that left the flow must not mark its attempt paid).
   if (reservation.status === RESERVATION_COMPLETE || reservation.invoices.length > 0) {
-    return
+    if (!skipCommission && reservation.status === RESERVATION_COMPLETE) await markAttemptPaidBestEffort(reservation.paymentRef)
+    return false
   }
 
   const { site, partnerAccount, settings } = await loadFeeContext(
@@ -1030,7 +1053,18 @@ export async function processConfirmedReservation(
       where: { id: reservationId },
       include: { invoices: true },
     })
-    if (current?.status === RESERVATION_COMPLETE || (current?.invoices?.length ?? 0) > 0) return
+    if (current?.status === RESERVATION_COMPLETE || (current?.invoices?.length ?? 0) > 0) return false
+
+    // Track 036 G19: compare-and-set the status FIRST (it takes the row lock), so a concurrent
+    // cancel / payment_failed cannot be overwritten by this confirmation. 0 rows = the payable
+    // left the payment flow: write nothing (no invoices, no email).
+    if (!skipCommission) {
+      const claimed = await tx.reservation.updateMany({
+        where: { id: reservationId, status: { in: [...CONFIRMABLE_FROM.reservation] } },
+        data: { status: RESERVATION_COMPLETE },
+      })
+      if (claimed.count === 0) return false
+    }
 
     const invoicedAt = invoicedAtOverride ?? new Date()
     // Invoice number year comes from invoicedAt so that backfilled receipts
@@ -1124,19 +1158,14 @@ export async function processConfirmedReservation(
       })
     }
 
-    // Only advance the payment status for online payments. Cash walk-ins stay
-    // at 'paid-in-cash' — the receipt is a separate accounting artifact.
-    if (!skipCommission) {
-      await tx.reservation.update({
-        where: { id: reservationId },
-        data: { status: RESERVATION_COMPLETE },
-      })
-    }
+    // Online payments advanced the status above (CAS). Cash walk-ins stay at 'paid-in-cash' —
+    // the receipt is a separate accounting artifact.
     return true
   })
 
   // Send confirmation email (non-blocking, non-throwing). Suppressed for cash
   // receipts / backfills via skipEmail — see ProcessReservationOpts.skipEmail.
+  if (confirmed && !skipCommission) await markAttemptPaidBestEffort(reservation.paymentRef)
   if (!skipEmail && confirmed) {
     try {
       const { sendConfirmationEmail } = await import('./reservation-emails')
@@ -1145,6 +1174,7 @@ export async function processConfirmedReservation(
       // best-effort: a confirmation-email failure must not block invoice creation
     }
   }
+  return confirmed === true
 }
 
 // ─── Cash Credit Note (rectificative receipt) ───────────────────────────────
@@ -1332,7 +1362,7 @@ export async function issueCashCreditNote(
  */
 export async function processConfirmedRentalBooking(
   paymentRef: string
-): Promise<void> {
+): Promise<boolean> {
   const bookings = await prisma.rentalBooking.findMany({
     where: { paymentRef },
     include: { rentalItem: true },
@@ -1342,11 +1372,11 @@ export async function processConfirmedRentalBooking(
     throw new Error(`No rental bookings found for paymentRef: ${paymentRef}`)
   }
 
-  await markAttemptPaidBestEffort(paymentRef)
-
-  // Idempotency guard: if all bookings are already complete, skip
+  // Idempotency guard: if all bookings are already complete, skip (their attempt IS paid —
+  // this heals one a crash left open; otherwise it is marked paid only after the confirmation).
   if (bookings.every(b => b.status === RENTAL_COMPLETE)) {
-    return
+    await markAttemptPaidBestEffort(paymentRef)
+    return false
   }
 
   const siteId = bookings[0]!.siteId
@@ -1427,7 +1457,18 @@ export async function processConfirmedRentalBooking(
     const current = await tx.rentalBooking.findMany({
       where: { paymentRef },
     })
-    if (current.every(b => b.status === RENTAL_COMPLETE)) return
+    if (current.every(b => b.status === RENTAL_COMPLETE)) return false
+
+    // Track 036 G19: CAS every booking of the group out of its payment-flow status first; if any
+    // booking left the flow (cancelled / failed meanwhile) write nothing (the rollback restores
+    // the ones already claimed).
+    const claimed = await tx.rentalBooking.updateMany({
+      where: { paymentRef, status: { in: [...CONFIRMABLE_FROM.rental] } },
+      data: { status: RENTAL_COMPLETE },
+    })
+    if (claimed.count !== current.filter((b) => b.status !== RENTAL_COMPLETE).length) {
+      throw new ConfirmLostError()
+    }
 
     const invoicedAt = new Date()
 
@@ -1519,14 +1560,14 @@ export async function processConfirmedRentalBooking(
       })
     }
 
-    // Mark all bookings as complete
-    await tx.rentalBooking.updateMany({
-      where: { paymentRef },
-      data: { status: RENTAL_COMPLETE },
-    })
+    // (all bookings were advanced to complete by the CAS above)
     return true
+  }).catch((err) => {
+    if (err instanceof ConfirmLostError) return false
+    throw err
   })
-  if (!confirmed) return
+  if (!confirmed) return false
+  await markAttemptPaidBestEffort(paymentRef)
 
   // Send confirmation email to the first booking's recipient (non-blocking, non-throwing).
   // The first booking is a representative for the paymentRef group — site, item, and
@@ -1539,6 +1580,7 @@ export async function processConfirmedRentalBooking(
   } catch {
     // best-effort: a confirmation-email failure must not block invoice creation
   }
+  return true
 }
 
 // ─── Cash Rental Booking Receipt ────────────────────────────────────────────
@@ -1726,7 +1768,7 @@ export interface ProcessOrderOpts {
 export async function processConfirmedOrder(
   orderId: string,
   opts?: ProcessOrderOpts
-): Promise<void> {
+): Promise<boolean> {
   const skipCommission = opts?.skipCommission ?? false
   const invoicedAtOverride = opts?.invoicedAt
 
@@ -1739,18 +1781,15 @@ export async function processConfirmedOrder(
     throw new Error(`Order not found: ${orderId}`)
   }
 
-  if (!skipCommission) await markAttemptPaidBestEffort(order.paymentRef)
-
-  // Idempotency guard: already processed.
+  // Idempotency guard: already processed (a processed online order means its attempt IS paid;
+  // otherwise it is marked paid only after the confirmation below).
   // The status check (ORDER_COMPLETE) is only meaningful for the online path —
   // cash orders may already be at status 'complete' (operators mark them
   // delivered before the receipt is generated), so for the cash path we rely
   // solely on invoice existence.
-  if (order.invoices.length > 0) {
-    return
-  }
-  if (!skipCommission && order.status === ORDER_COMPLETE) {
-    return
+  if (order.invoices.length > 0 || (!skipCommission && order.status === ORDER_COMPLETE)) {
+    if (!skipCommission) await markAttemptPaidBestEffort(order.paymentRef)
+    return false
   }
 
   // Dine-tab orders (restaurant-anchored, siteId possibly null) are invoiced
@@ -1832,7 +1871,7 @@ export async function processConfirmedOrder(
   const platformVatRate = feeSettings?.vat ?? businessEntity?.vatRate ?? 0
   const feeCountry = feeSettings?.country ?? ''
 
-  await prisma.$transaction(async (tx) => {
+  const confirmed = await prisma.$transaction(async (tx) => {
     // Serialise this issuer first, so the re-check below actually sees a
     // concurrent caller's work instead of racing it. See lockInvoiceSeries.
     await lockInvoiceSeries(tx, partnerAccount?.userId ?? '')
@@ -1843,8 +1882,17 @@ export async function processConfirmedOrder(
       where: { id: orderId },
       include: { invoices: true },
     })
-    if ((current?.invoices?.length ?? 0) > 0) return
-    if (!skipCommission && current?.status === ORDER_COMPLETE) return
+    if ((current?.invoices?.length ?? 0) > 0) return false
+    if (!skipCommission && current?.status === ORDER_COMPLETE) return false
+
+    // Track 036 G19: CAS the status first (see processConfirmedReservation).
+    if (!skipCommission) {
+      const claimed = await tx.order.updateMany({
+        where: { id: orderId, status: { in: [...CONFIRMABLE_FROM.order] } },
+        data: { status: ORDER_COMPLETE },
+      })
+      if (claimed.count === 0) return false
+    }
 
     const invoicedAt = invoicedAtOverride ?? new Date()
     // Invoice number year comes from invoicedAt so that backfilled receipts
@@ -1930,15 +1978,12 @@ export async function processConfirmedOrder(
       })
     }
 
-    // Only advance the payment status for online payments. Cash walk-in orders
-    // stay at their current state — the receipt is a separate accounting artifact.
-    if (!skipCommission) {
-      await tx.order.update({
-        where: { id: orderId },
-        data: { status: ORDER_COMPLETE },
-      })
-    }
+    // Online payments advanced the status above (CAS). Cash walk-in orders stay at their
+    // current state — the receipt is a separate accounting artifact.
+    return true
   })
+  if (confirmed && !skipCommission) await markAttemptPaidBestEffort(order.paymentRef)
+  return confirmed === true
 }
 
 // ─── Idempotent Table-Reservation Deposit Processing ────────────────────────
@@ -2372,7 +2417,7 @@ export interface ProcessTabPaymentOpts {
 export async function processConfirmedTabPayment(
   tabId: string,
   opts?: ProcessTabPaymentOpts,
-): Promise<void> {
+): Promise<boolean> {
   const skipCommission = opts?.cash ?? false
 
   const tab = await prisma.tableTab.findUnique({
@@ -2390,11 +2435,12 @@ export async function processConfirmedTabPayment(
 
   if (!tab) throw new Error(`TableTab not found: ${tabId}`)
 
-  if (!skipCommission) await markAttemptPaidBestEffort(tab.paymentRef)
-
-  // Idempotency guard: already processed (both terminal outcomes are final)
-  if (tab.invoices.length > 0) return
-  if (tab.status === TAB_PAID || tab.status === TAB_SETTLED_CASH) return
+  // Idempotency guard: already processed (both terminal outcomes are final). A PAID tab means its
+  // attempt IS paid; otherwise the attempt is marked paid only after the confirmation below.
+  if (tab.invoices.length > 0 || tab.status === TAB_PAID || tab.status === TAB_SETTLED_CASH) {
+    if (!skipCommission && tab.status === TAB_PAID) await markAttemptPaidBestEffort(tab.paymentRef)
+    return false
+  }
 
   const orders = tab.orders
 
@@ -2480,7 +2526,7 @@ export async function processConfirmedTabPayment(
 
   const paymentRef = tab.paymentRef
 
-  await prisma.$transaction(async (tx) => {
+  const confirmed = await prisma.$transaction(async (tx) => {
     // Serialise this issuer first, so the re-check below actually sees a
     // concurrent caller's work instead of racing it. See lockInvoiceSeries.
     await lockInvoiceSeries(tx, partnerAccount?.userId ?? '')
@@ -2492,8 +2538,16 @@ export async function processConfirmedTabPayment(
       where: { id: tabId },
       include: { invoices: true },
     })
-    if ((current?.invoices?.length ?? 0) > 0) return
-    if (current?.status === TAB_PAID || current?.status === TAB_SETTLED_CASH) return
+    if ((current?.invoices?.length ?? 0) > 0) return false
+    if (current?.status === TAB_PAID || current?.status === TAB_SETTLED_CASH) return false
+
+    // Track 036 G19: CAS the tab out of its in-flight status first, so a concurrent failure
+    // (tab reopened) or discard cannot be overwritten. Cash settles from open OR pending_payment.
+    const claimedTab = await tx.tableTab.updateMany({
+      where: { id: tabId, status: { in: [...CONFIRMABLE_FROM.tab] } },
+      data: { status: skipCommission ? TAB_SETTLED_CASH : TAB_PAID },
+    })
+    if (claimedTab.count === 0) return false
 
     const invoicedAt = new Date()
 
@@ -2612,5 +2666,8 @@ export async function processConfirmedTabPayment(
         openTableId: null,
       },
     })
+    return true
   })
+  if (confirmed && !skipCommission) await markAttemptPaidBestEffort(tab.paymentRef)
+  return confirmed === true
 }

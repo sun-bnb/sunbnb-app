@@ -40,6 +40,9 @@
     "./mollie-tokens": "./src/mollie-tokens.ts",
     "./refund": "./src/refund.ts",
     "./payment-attempt": "./src/payment-attempt.ts",
+    "./payment-confirm": "./src/payment-confirm.ts",
+    "./payment-abandon": "./src/payment-abandon.ts",
+    "./payment-provider-state": "./src/payment-provider-state.ts",
     "./reservation-payment": "./src/reservation-payment.ts",
     "./rental-payment": "./src/rental-payment.ts",
     "./analytics": "./src/analytics.ts",
@@ -173,6 +176,15 @@
       ],
       "payment-attempt": [
         "./src/payment-attempt.ts"
+      ],
+      "payment-confirm": [
+        "./src/payment-confirm.ts"
+      ],
+      "payment-abandon": [
+        "./src/payment-abandon.ts"
+      ],
+      "payment-provider-state": [
+        "./src/payment-provider-state.ts"
       ],
       "reservation-payment": [
         "./src/reservation-payment.ts"

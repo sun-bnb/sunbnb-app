@@ -52,6 +52,7 @@ export {
   ATTEMPT_CREATING,
   ATTEMPT_FAILED,
   ATTEMPT_OPEN,
+  ATTEMPT_ORPHAN_PAID,
   ATTEMPT_ORPHAN_REFUNDED,
   ATTEMPT_PAID,
   ATTEMPT_STATUSES,
@@ -87,6 +88,57 @@ export function activeKeyFor(kind: AttemptKind, entityId: string): string {
 /** The attempt entity id of a rental group: its lowest booking id (order-independent). */
 export function rentalGroupAnchor(bookingIds: string[]): string {
   return [...bookingIds].sort()[0]!
+}
+
+/**
+ * Best-effort guest email of a payable (the refund / orphan email goes there when the payable is
+ * gone). Never throws; null when unknown. Rental groups read the first booking that has one.
+ */
+export async function resolveGuestEmail(
+  kind: AttemptKind,
+  entityId: string,
+  entityIds?: string[],
+  tx?: AttemptDb,
+): Promise<string | null> {
+  const db = tx ?? prisma
+  try {
+    switch (kind) {
+      case 'reservation': {
+        const r = await db.reservation.findUnique({
+          where: { id: entityId },
+          select: { guestEmail: true, user: { select: { email: true } } },
+        })
+        return r?.guestEmail ?? r?.user?.email ?? null
+      }
+      case 'order': {
+        const o = await db.order.findUnique({ where: { id: entityId }, select: { user: { select: { email: true } } } })
+        return o?.user?.email ?? null
+      }
+      case 'rental-booking': {
+        const rows = await db.rentalBooking.findMany({
+          where: { id: { in: entityIds && entityIds.length > 0 ? entityIds : [entityId] } },
+          select: { guestEmail: true, user: { select: { email: true } } },
+        })
+        for (const b of rows) {
+          const e = b.guestEmail ?? b.user?.email
+          if (e) return e
+        }
+        return null
+      }
+      case 'table-deposit': {
+        const t = await db.tableReservation.findUnique({ where: { id: entityId }, select: { guestEmail: true } })
+        return t?.guestEmail ?? null
+      }
+      case 'tab': {
+        const t = await db.tableTab.findUnique({ where: { id: entityId }, select: { userId: true } })
+        if (!t?.userId) return null
+        const u = await db.user.findUnique({ where: { id: t.userId }, select: { email: true } })
+        return u?.email ?? null
+      }
+    }
+  } catch {
+    return null
+  }
 }
 
 export interface ClaimInput {
@@ -237,6 +289,8 @@ export async function claimAttempt(input: ClaimInput, tx?: AttemptDb): Promise<C
   const now = input.now ?? new Date()
   const entityIds = input.entityIds && input.entityIds.length > 0 ? [...input.entityIds].sort() : [input.entityId]
   const activeKey = activeKeyFor(input.kind, input.entityId)
+  // Remember who to tell if this payment ever has to be refunded after the payable is gone.
+  const guestEmail = input.guestEmail ?? (await resolveGuestEmail(input.kind, input.entityId, entityIds, db))
 
   for (let round = 0; round < 4; round++) {
     // The active holder for this payable — or, for a rental group, any active attempt that
@@ -275,7 +329,7 @@ export async function claimAttempt(input: ClaimInput, tx?: AttemptDb): Promise<C
           partnerAccountId: input.partnerAccountId ?? null,
           amount: input.amount,
           guestServiceFee: input.guestServiceFee ?? null,
-          guestEmail: input.guestEmail ?? null,
+          guestEmail,
           collect: input.collect ?? false,
           status: ATTEMPT_CREATING,
           activeKey,

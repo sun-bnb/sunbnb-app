@@ -552,3 +552,38 @@ export async function sendDueReminders(): Promise<number> {
 
   return sent
 }
+
+// ─── Orphan payment refund (track 036 M4) ───────────────────────────────────
+
+/** Subject of the "we refunded your payment" mail — distinct from every confirmation subject (the e2e outbox keys on it). */
+export const ORPHAN_REFUND_SUBJECT = 'We could not confirm your booking - your payment was refunded'
+
+/** Exported for tests and previews; send through `sendOrphanRefundEmail`. */
+export function orphanRefundHtml(amount: number): string {
+  const eur = `€${amount.toFixed(2)}`
+  return emailLayout(`
+    <h2 style="margin:0 0 12px;font-size:20px;">We could not confirm your booking</h2>
+    <p style="margin:0 0 12px;line-height:1.5;">
+      Your payment arrived after the booking could no longer be held, so we could not confirm it.
+      Your payment of <strong>${eur}</strong> has been refunded in full, including any service fee.
+    </p>
+    <p style="margin:0;line-height:1.5;color:#666;">
+      The refund goes back to the card you paid with; it can take a few days to show up.
+      You are welcome to book again.
+    </p>`)
+}
+
+/**
+ * Tell a guest their late payment was refunded in full because the booking could not be
+ * confirmed. Non-throwing (the refund already happened); returns whether a mail was sent.
+ */
+export async function sendOrphanRefundEmail(to: string | null | undefined, amount: number): Promise<boolean> {
+  if (!to) return false
+  try {
+    await sendEmail({ to, subject: ORPHAN_REFUND_SUBJECT, html: orphanRefundHtml(amount) })
+    return true
+  } catch (err) {
+    console.error('[sendOrphanRefundEmail] failed:', err)
+    return false
+  }
+}

@@ -34,11 +34,27 @@ import {
   resetCounter,
 } from './test/fixtures'
 import { applyTransition } from './reservation-machine-apply'
+import { confirmPaidByRef } from './payment-confirm'
+import { createTestTableReservation } from './test/fixtures'
 import { claimTabForPayment, createOnlineCheckout } from './checkout'
 import { siteDayBounds } from './site-day'
 import { checkoutStubState, stubState, vivaRefFromSession, getVivaClient } from './viva'
 
-vi.mock('./email', () => ({ sendEmail: vi.fn().mockResolvedValue({ id: 'mock-email' }) }))
+const f19 = vi.hoisted(() => ({ refund: vi.fn(), sent: [] as string[] }))
+vi.mock('./email', () => ({
+  sendEmail: vi.fn(async (m: { subject: string }) => {
+    f19.sent.push(m.subject)
+    return { id: 'mock-email' }
+  }),
+}))
+// The refund dispatcher and the provider reader are seams (no real provider is called).
+vi.mock('./refund', () => ({ issueReservationRefund: f19.refund }))
+vi.mock('./payment-provider-state', () => ({
+  fetchProviderPayment: vi.fn().mockResolvedValue({ state: 'paid', amount: null }),
+  closeProviderCheckout: vi.fn().mockResolvedValue('canceled'),
+}))
+const refundMock = f19.refund
+const emailsSent = f19.sent
 
 // The terminal stub is wrapped (not replaced), as in viva-collect.integration.test.ts: every call
 // runs the real stub against the shared session store; `sale` records what was sent and WHEN the
@@ -71,6 +87,8 @@ beforeEach(async () => {
   resetCounter()
   sale.accepted = false
   sale.requests.length = 0
+  f19.refund.mockReset().mockResolvedValue({ status: 'ok', provider: 'viva' })
+  f19.sent.length = 0
   stubState.reset()
   checkoutStubState.reset()
 })
@@ -270,18 +288,67 @@ describe('F8 (G5, fixes M1 + M5) — online checkout: ref write fails after the 
 
 // ─── F19 — provider amount ≠ what we expect ──────────────────────────────────
 
-describe('F19 (G16, fix M4) — a confirm must compare the provider amount with venue amount + fee', () => {
-  // Nothing takes a provider amount today: `onPaymentState(meta, ref, 'paid')`
-  // (apps/user/app/api/_lib/payment-events.ts) and `processConfirmed*` confirm on the STATE
-  // alone; the amount the provider reports (`VivaTransactionState.amountCents`, Mollie
-  // `payment.amount`, Stripe `amount_total`) is fetched and dropped. The contract for M4's
-  // `confirmPaid(ref, providerAmount)`:
-  it.todo(
-    'confirmPaid(ref, providerAmount): amount === paymentAmount + guestServiceFee (cents) → confirms exactly as processConfirmed* does',
-  )
-  it.todo(
-    'confirmPaid(ref, providerAmount): a different amount → NOT confirmed (status, invoices, email untouched), full refund issued, attempt → orphan_refunded',
-  )
-  it.todo('confirmPaid: a table deposit compares against depositAmount alone (no fee on a deposit)')
-  it.todo('confirmPaid: a legacy payable (guestServiceFee NULL) compares against paymentAmount alone')
+describe('F19 (G16, fix M4) — a confirm compares the provider amount with venue amount + fee', () => {
+  // `confirmPaidByRef(ref, { providerAmount })` (packages/data/src/payment-confirm.ts) is the one
+  // guarded confirm. The amount is what the provider reports in EUROS; the expected amount is
+  // venue amount + the guest-fee snapshot (deposit: the deposit alone; legacy NULL fee: venue alone).
+  async function reservation(over: Record<string, unknown>) {
+    const user = await createTestUser()
+    const partner = await createTestPartnerAccount(user.id, { vivaMerchantId: 'merchant_1', vivaVerificationStatus: 'verified' })
+    const plan = await prisma.subscriptionPlan.findFirst({ where: { tier: 'PRO' } }) // `tier` is unique: reuse across calls
+    if (plan) await prisma.subscription.create({ data: { partnerAccountId: partner.userId, planId: plan.id, status: 'ACTIVE' } })
+    else await createTestSubscription(partner.userId, 'PRO')
+    const site = await createTestSite(user.id, { type: 'paid', price: 10, vat: 21 })
+    const settings = (await prisma.settings.findFirst()) ?? (await createTestSettings())
+    await createTestServiceFee(settings.id, { siteId: site.id, serviceCode: 'sunbed-rental', chargeType: 'fixed', feeAmount: 0.49, percentage: null })
+    const item = await createTestInventoryItem(user.id, site.id, { number: 1, price: 10 })
+    return { user, partner, site, res: await createTestReservation(user.id, site.id, [item.id], { status: 'processing', paymentAmount: 10, ...over }) }
+  }
+  const invoices = (id: string) => prisma.invoice.count({ where: { reservationId: id } })
+
+  it('amount === paymentAmount + guestServiceFee (cents) → confirms exactly as processConfirmed* does', async () => {
+    const { res } = await reservation({ paymentRef: 'tr_f19_ok', guestServiceFee: 0.49 })
+    expect((await confirmPaidByRef('tr_f19_ok', { providerAmount: 10.49 })).outcome).toBe('confirmed')
+    const after = await prisma.reservation.findUniqueOrThrow({ where: { id: res.id } })
+    expect(after.status).toBe('complete')
+    expect(await invoices(res.id)).toBeGreaterThanOrEqual(2) // PARTNER + the GUEST fee invoice
+    expect(refundMock).not.toHaveBeenCalled()
+  })
+
+  it('a different amount → NOT confirmed (status, invoices, confirmation email untouched), full refund issued, attempt → orphan_refunded', async () => {
+    const { res } = await reservation({ paymentRef: 'tr_f19_bad', guestServiceFee: 0.49 })
+    const out = await confirmPaidByRef('tr_f19_bad', { providerAmount: 10 }) // the venue price without the fee
+    expect(out.outcome).toBe('orphan_refunded')
+    expect(await invoices(res.id)).toBe(0)
+    expect((await prisma.reservation.findUniqueOrThrow({ where: { id: res.id } })).status).not.toBe('complete')
+    expect(refundMock).toHaveBeenCalledTimes(1)
+    expect(refundMock.mock.calls[0]![0]).toBe('tr_f19_bad')
+    expect(await prisma.paymentAttempt.findUniqueOrThrow({ where: { ref: 'tr_f19_bad' } })).toMatchObject({ status: 'orphan_refunded' })
+    expect(emailsSent.filter((s) => /refunded/i.test(s))).toHaveLength(1)
+    expect(emailsSent.filter((s) => /confirm/i.test(s) && !/could not/i.test(s))).toHaveLength(0)
+  })
+
+  it('a table deposit compares against depositAmount alone (no fee on a deposit)', async () => {
+    const user = await createTestUser()
+    const partner = await createTestPartnerAccount(user.id, { vivaMerchantId: 'merchant_1' })
+    const restaurant = await createTestRestaurant(partner.userId, {})
+    const mk = (ref: string) =>
+      createTestTableReservation(restaurant.id, { status: 'pending_payment', depositStatus: 'pending', depositAmount: 20, paymentRef: ref })
+    const ok = await mk('tr_f19_dep_ok')
+    expect((await confirmPaidByRef('tr_f19_dep_ok', { providerAmount: 20 })).outcome).toBe('confirmed')
+    expect((await prisma.tableReservation.findUniqueOrThrow({ where: { id: ok.id } })).depositStatus).toBe('held')
+
+    const bad = await mk('tr_f19_dep_bad')
+    expect((await confirmPaidByRef('tr_f19_dep_bad', { providerAmount: 20.49 })).outcome).toBe('orphan_refunded')
+    expect((await prisma.tableReservation.findUniqueOrThrow({ where: { id: bad.id } })).depositStatus).toBe('pending')
+  })
+
+  it('a legacy payable (guestServiceFee NULL) compares against paymentAmount alone', async () => {
+    const { res } = await reservation({ paymentRef: 'tr_f19_legacy', guestServiceFee: null })
+    expect((await confirmPaidByRef('tr_f19_legacy', { providerAmount: 10 })).outcome).toBe('confirmed')
+    expect((await prisma.reservation.findUniqueOrThrow({ where: { id: res.id } })).status).toBe('complete')
+    const { res: res2 } = await reservation({ paymentRef: 'tr_f19_legacy2', guestServiceFee: null })
+    expect((await confirmPaidByRef('tr_f19_legacy2', { providerAmount: 10.49 })).outcome).toBe('orphan_refunded')
+    expect(await invoices(res2.id)).toBe(0)
+  })
 })

@@ -151,6 +151,53 @@ attempt remembers superseded/failed ones so a late event for an old ref can be m
   Statuses are `ATTEMPT_*` in `reservation-status.ts`. The refund columns (`refundedAt`,
   `feeSettledAt`, `refundError`) exist for M4/M8; nothing writes them yet.
 
+## Guarded confirm / fail / abandon / sweep (track 036 M2, M4, M5, M8)
+
+All SERVER-ONLY. Every "provider says paid / failed / refunded" event goes through
+`@repo/data/payment-confirm`; callers never call `processConfirmed*` or flip a status themselves.
+
+- `confirmPaidByRef(ref, { providerAmount? })` → `{ outcome, kind?, entityId?, bookingIds?, siteId?, restaurantId?, reason? }`,
+  `outcome`: `confirmed` (this call confirmed) | `already` (replay / lost a race to a concurrent confirm)
+  | `orphan_refunded` | `orphan_refund_failed` | `orphan_refunding` (another worker holds the refund
+  lease) | `unknown_ref`. Confirms only a payable that exists, whose CURRENT `paymentRef` is the ref,
+  in its expected prior status (reservation / order / every rental booking `processing`, tab
+  `pending_payment`, deposit `pending` on a `pending_payment` reservation) and whose amount matches
+  (`providerAmount` in EUROS vs venue amount + guest-fee snapshot; deposit: the deposit; legacy NULL
+  fee: the venue amount; omitted/null = unchecked). Anything else is an ORPHAN: refunded in full via
+  `issueReservationRefund`, attempt `orphan_refunded` + `refundedAt`, guest emailed once
+  (`sendOrphanRefundEmail`, subject `ORPHAN_REFUND_SUBJECT`, to the payable's guest or
+  `attempt.guestEmail`), a payable still in flight on the ref is failed. Never revives, never invoices.
+  A deposit confirm is done here (CAS `pending_payment/pending` → `confirmed/held`); the DEPOSIT
+  CONFIRMATION EMAIL stays with the caller, sent only when `outcome === 'confirmed'`.
+- Orphan refund state machine: attempt `orphan_paid` = money in, refund owed (`refundError` = last
+  failure). `updatedAt` is the lease (`ORPHAN_REFUND_LEASE_MS`): concurrent paid events produce ONE
+  provider refund; a failed refund resets `updatedAt` so the next caller / sweep retries at once.
+  "Already refunded at the provider" (`fetchProviderPayment` → `refunded`) counts as success.
+  `retryOrphanRefunds({ siteId?, take?, minAgeMs? })` → `{ attempted, refunded, failed }`.
+- `failPaymentByRef(ref)` → `{ outcome: 'failed' | 'stale' | 'ignored' | 'unknown_ref', kind?, entityId? }`.
+  Acts only when `ref` is the payable's current ref and it is in flight on it; otherwise closes just
+  that attempt (`stale`). Reservation → machine `pay.fail { ref }` (now a status+ref compare-and-set);
+  order → `payment_failed`; rental → `payment_failed`, or `paid-in-cash` with ref + fee cleared when
+  the attempt has `collect`; tab → `open`, ref + fee cleared; deposit → ref cleared, hold stays
+  `pending_payment/pending` (retry works, `cleanupStalePendingDeposits` still reaps it). Always closes
+  the attempt (`failed`), which frees the claim for an immediate retry.
+- `settleRefundedByRef(ref)` → `{ settled }`: provider-initiated refund → `settleGuestFeeRefund(ref,
+  { full: true })` (idempotent) + stamps `refundedAt` / `feeSettledAt`.
+- `findPaymentEntityByRef(ref)` → `PaymentMeta | null` (tab, reservation, order, rental, deposit order).
+- Sweep: `listStaleAttempts({ olderThanMs, siteId?, take })` (open/creating, oldest first) and
+  `reconcileAttempt(attempt)` → `{ action, result? }` (provider state → confirm / fail / settle /
+  release a dead `creating` claim; never throws).
+- `@repo/data/payment-abandon`: `abandonCheckout(kind, entityIds)` → `Record<id, { verdict:
+  'deletable' | 'paid' | 'unknown', paidRef? }>`; `abandonDepositCheckout(ids)`. `paid` = confirm it,
+  do not delete; `unknown` = provider error / checkout being created, skip this run; `deletable` =
+  provider checkout closed (or unclosable: attempt `abandoned`, ref KEPT so a late payment is refunded).
+- `@repo/data/payment-provider-state`: `fetchProviderPayment(ref, partnerAccountId)` → `{ state, amount }`
+  (throws on error; amount null where not cheap — card-present, a not-yet-paid Viva order);
+  `closeProviderCheckout(ref, partnerAccountId)` → `canceled | paid | unsupported | error`.
+- `processConfirmed{Reservation,Order,RentalBooking,TabPayment}` now return `Promise<boolean>`
+  (true = THIS call performed the confirmation) and their status write is a compare-and-set on
+  `CONFIRMABLE_FROM` (G19); an attempt is marked `paid` only after a real confirmation.
+
 ## Reservation state machine (track 018)
 
 Narrative + invariants: `.claude/wiki/subsystems/reservation-state-machine.md`. Contract:
