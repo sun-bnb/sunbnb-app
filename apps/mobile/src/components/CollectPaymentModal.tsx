@@ -72,6 +72,8 @@ export default function CollectPaymentModal({
   const [onPhone, setOnPhone] = useState(false)
   const [cardRead, setCardRead] = useState(false)
   const [amount, setAmount] = useState<number | null>(null)
+  /** Track 035: the Sunbnb service fee the guest pays on top (card/QR only; never on cash). */
+  const [serviceFee, setServiceFee] = useState<number | null>(null)
   const [checkoutUrl, setCheckoutUrl] = useState<string | null>(null)
   const [isDemo, setIsDemo] = useState(false)
   const [errorMsg, setErrorMsg] = useState<string | null>(null)
@@ -93,7 +95,10 @@ export default function CollectPaymentModal({
           setPhase('error')
           return
         }
-        if (typeof res.amount === 'number') setAmount(res.amount)
+        // Card/QR charge the guest the venue amount + the Sunbnb service fee (track 035).
+        if (typeof res.guestTotal === 'number') setAmount(res.guestTotal)
+        else if (typeof res.amount === 'number') setAmount(res.amount)
+        if (typeof res.guestServiceFee === 'number' && res.guestServiceFee > 0) setServiceFee(res.guestServiceFee)
         if (res.demo) setIsDemo(true)
         else if (res.checkoutUrl) setCheckoutUrl(res.checkoutUrl)
         if (choice.method === 'tap-to-pay' && res.tapToPay && !res.demo) {
@@ -263,6 +268,9 @@ export default function CollectPaymentModal({
             <View style={styles.amountBlock}>
               <Text style={styles.amountCaption}>AMOUNT DUE</Text>
               <Text style={styles.amount}>{amount !== null ? `€${amount.toFixed(2)}` : '—'}</Text>
+              {serviceFee !== null ? (
+                <Text style={styles.feeNote}>Includes €{serviceFee.toFixed(2)} Sunbnb service fee</Text>
+              ) : null}
             </View>
           )}
 
@@ -437,6 +445,7 @@ const styles = StyleSheet.create({
   amountBlock: { alignItems: 'center', gap: 2 },
   amountCaption: { fontSize: 11, fontWeight: '600', letterSpacing: 1, color: colors.faint },
   amount: { fontSize: 42, fontWeight: '900', color: colors.heading, fontVariant: ['tabular-nums'] },
+  feeNote: { fontSize: 12, color: colors.faint },
   caption: { fontSize: 13, color: colors.muted },
   chooser: { gap: 10 },
   chooserRow: { flexDirection: 'row', gap: 10 },

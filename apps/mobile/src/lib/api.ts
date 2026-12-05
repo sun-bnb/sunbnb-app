@@ -103,7 +103,12 @@ export interface TapToPayIntent {
 
 /** collectReservationPayment's ok payload across all rails. */
 export type CollectStartResult = ActionResult & {
+  /** The venue's amount (what cash would take). */
   amount?: number
+  /** Track 035: what the guest is charged by card/QR — the venue amount + the Sunbnb service fee. */
+  guestTotal?: number | null
+  /** Track 035: the Sunbnb service fee inside `guestTotal`. */
+  guestServiceFee?: number | null
   demo?: boolean
   checkoutUrl?: string
   card?: boolean
