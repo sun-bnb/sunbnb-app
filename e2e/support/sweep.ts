@@ -72,6 +72,16 @@ export async function sweep(): Promise<SweepCounts> {
   // restaurant's cascade reaches its tables (`Order.tabId` is SET NULL; the orders, menu items,
   // tables, hours and table reservations then cascade from the restaurant). `Site.restaurantId`
   // and `Restaurant.siteId` are plain columns, so sites and restaurants delete independently.
+  // Payment attempts (track 036 ledger) have no FK to their payable, so nothing cascades to them.
+  await prisma.paymentAttempt.deleteMany({
+    where: {
+      OR: [
+        { siteId: { startsWith: E2E_ID_PREFIX } },
+        { restaurantId: { startsWith: E2E_ID_PREFIX } },
+        { entityId: { startsWith: E2E_ID_PREFIX } },
+      ],
+    },
+  })
   await prisma.tableTab.deleteMany({ where: { restaurantId: { startsWith: E2E_ID_PREFIX } } })
   const restaurants = await prisma.restaurant.deleteMany({ where: { id: { startsWith: E2E_ID_PREFIX } } })
   // Employees hang off the PERSISTENT partner account (cascade from PartnerAccount only), so the
