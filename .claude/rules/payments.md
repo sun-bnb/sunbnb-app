@@ -22,4 +22,9 @@
 - Stripe processing pass-through rides in `application_fee_amount` and is a VAT-exempt
   `payment-processing` line + `Invoice.processingFee` on a B2B PLATFORM invoice to the venue
   (`payment-providers/fee-policy.ts`, never an inline estimate).
+- Every provider payment is a `PaymentAttempt` ([[track:036]]): claim (`claimAttempt`) BEFORE the
+  provider call, ref on the attempt before the payable. Paid / failed events go through
+  `confirmPaidByRef` / `failPaymentByRef` only; never call `processConfirmed*` from a route, never
+  revive a payable. Money that can't be honoured is refunded in full.
+- Never delete a payable with an open checkout without `abandonCheckout` (paid → confirm).
 - The reconciliation endpoint (`/api/reconcile`) is the safety net for stuck payments — it must be protected by `RECONCILIATION_SECRET` (or `CRON_SECRET` for the Vercel cron); 503 when neither is set.

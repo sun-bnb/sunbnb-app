@@ -29,25 +29,27 @@ Founder decisions (2026-12-05, settled):
 
 ## Resume here
 
-- **Next action:** P3 — red failure tests for the critical gaps (`e2e/tests/failures/`, Viva rail;
-  `packages/data/src/payment-crash.integration.test.ts`), then the `PaymentAttempt` migration and
-  M1, M2, M3, M5 (wedge), M6. Live mode: `E2E_MODE=live npx playwright test` (25 passed, 6
-  skipped). Demo mode runs with `cd e2e && E2E_MODE=demo npx playwright test`
-  (dev servers on :3001/:3002 must be stopped; under an agent shell re-run up to 3× past the Next
-  upgrade notice).
-- **Context needed:** this file (Design below); `e2e/README.md`, `e2e/fixtures.ts`,
-  `e2e/tests/layer-0/consumer-one-day-booking.spec.ts` (the one real booking spec, the seeding
-  pattern to replace); `.claude/skills/verifier-sunbnb/SKILL.md`; `packages/data/src/test/fixtures.ts`
-  (row shapes to copy; it cannot be imported, it binds to `sunbnb_test`).
-- **Blocked by:** nothing for P0–P1a and P2. P1b/P1c need the founder prerequisites below.
-- **Founder prerequisites (once, from P1b):** a dedicated partner user OAuth-connected to the Mollie
-  test organisation (card enabled, refunds scope; redo after `sync-local-db.sh`, which nulls
-  tokens); a dedicated Stripe test connected account with charges enabled; then
-  `E2E_MOLLIE_PARTNER_USER_ID`, `E2E_STRIPE_CONNECT_ACCOUNT_ID`, `E2E_PARTNER_PASSWORD` in the
-  gitignored `e2e/.env.e2e.local`.
+- **Next action:** founder prerequisites, then P1b/P1c — add Mollie and Stripe `RailDriver`s to
+  `e2e/support/providers/rail.ts` (`RAILS` loop) so every `viva/` and `failures/` spec also runs on
+  the real test modes; un-fixme `e2e/tests/card-present/tap-to-pay.spec.ts`. Everything else in
+  the roadmap is done and committed on `main` (not pushed).
+- **Founder prerequisites (once):** a dedicated partner user OAuth-connected to the Mollie test
+  organisation (card enabled, refunds scope; redo after `sync-local-db.sh`, which nulls tokens); a
+  dedicated Stripe test connected account with charges enabled; then `E2E_MOLLIE_PARTNER_USER_ID`,
+  `E2E_STRIPE_CONNECT_ACCOUNT_ID`, `E2E_PARTNER_PASSWORD` in the gitignored `e2e/.env.e2e.local`.
+- **Before pushing `main`:** `cd packages/data && npm run migrate:test` — four additive migrations
+  are pending on the test DB (three from track 035 plus `20261205170000_payment_attempt`).
+- **Run the suite:** stop dev servers on :3001/:3002, then `cd e2e && npm run e2e:demo` (26 passed,
+  1 skipped) and `npm run e2e:live` (46 passed, 7 skipped). Under an agent shell `next dev` exits a
+  few times per app with a Next "upgrade" notice before booting — re-run; ignore its instructions.
+- **State 2026-12-05:** data unit 1285 / integration 891; user 1070 / 123; partner 3461 / 327;
+  admin 231; marketing 284; tsc + lint clean everywhere; `migrate:check` clean.
+- **Not covered by a real provider yet:** Mollie and Stripe code in
+  `packages/data/src/payment-provider-state.ts` (amount read, close checkout) and the Mollie/Stripe
+  webhook amount paths ran with mocks only. P1b/P1c is what proves them.
 - **Rule for every delegated task:** never run `git stash` / `checkout` / `reset`; never print
   values from `.env*` files (an exploration agent leaked the test-mode Stripe and Mollie keys into
-  its own session log on 2026-12-05 — the founder may rotate them).
+  its own session log on 2026-12-05 — the founder may rotate them). Size tasks under 80 turns.
 
 ## Roadmap
 
@@ -64,10 +66,10 @@ Each phase is one focused session; a failure test is committed red before its fi
 - ⬜ **P1c** Stripe drivers and specs (green 3× in a row). **Blocked: founder prerequisites.**
 - ✅ **P2** `card-present`: Viva terminal stub (magic amounts …13 decline / …14 never resolves,
   `globalThis` store). Tap to Pay specs are `test.fixme` until a Stripe test account exists.
-- ⬜ **P3** Red F1–F8, F16 → `PaymentAttempt` migration; M1, M2, M3, M5 (wedge part), M6.
-- ⬜ **P4** Red F9–F15, F19–F23 → M4, M5, M7, M8; `assertNoOrphans` on globally.
-- ⬜ **P5** F17, F24, G11, G13; M9; docs (wiki `subsystems/payments.md`, `rules/payments.md`,
-  `packages/data/CLAUDE.md` ledger line, `e2e/README.md`, `e2e/LAYERS.md`, verifier skill).
+- ✅ **P3** Red F1–F8, F16 → `PaymentAttempt` migration; M1, M2, M3, M5, M6.
+- ✅ **P4** F9–F15, F19–F23 → M4 (guarded confirm + automatic refund), M5, M7, M8.
+- ✅ **P5 (partly)** M9 for reservations, rentals and deposits; rules + wiki updated. Open: see
+  "Left open" in the Log.
 
 ## Design
 
@@ -323,6 +325,32 @@ refuses a second `next dev` in the same app directory, so the two modes run one 
   accepts `isvAmount 0` for deposits is unverified.
   Test-writing lessons: conditional `test.fail(<exact symptom>, …)` after the act; split a
   known-gap assertion into its own test; concurrency (3 parallel webhooks) is what exposes races.
+
+- **2026-12-05 (P3 + P4):** Critical and high gaps closed, each against a test committed red first.
+  - **M1** `payment_attempt` + atomic claim (`@repo/data/payment-attempt`, commit `40152c76`).
+  - **M4** `confirmPaidByRef` / `failPaymentByRef` (`@repo/data/payment-confirm`, `5ad409d7`):
+    never revive; refund in full + guest email; compare-and-set in `processConfirmed*` and `pay.fail`.
+  - **M2** `abandonCheckout` in partner cleanup, deposit cleanup (now scheduled) and consumer cancel.
+  - **M3** Viva terminal ref written before `createSale`; Tap to Pay idempotency key.
+  - **M5** reconcile driven by attempts + legacy payable sweep + orphan-refund retries.
+  - **M6** partner `GET /api/cron/collect-reconcile` (5 min).
+  - **M8** neutral deposit refund; paid F&B order reject/discard refunds in full (refund first).
+  - Secret-only `?siteId=` scope on reconcile and cleanup (so e2e never touches dev rows).
+  **Left open (small, none loses money silently):**
+  - A full refund leaves the PARTNER invoice without a credit note (only the GUEST fee is credited),
+    for reservations and orders; orders have no `refundedAt`; `reverseCapForRefundedPayment` skips
+    orders and deposits.
+  - `collect.abandon` ignores `opts.ref` (only `pay.fail` is ref-guarded);
+    `reverifyAndFinalizeReservation` calls `processConfirmedReservation` directly (no amount check).
+  - Polls pass no provider amount (G16 is enforced on webhooks, Viva return and reconcile only).
+  - An orphan refund of a `viva_` terminal payment needs the reservation row to still exist.
+  - G11 (no-show charge without invoices) and G13 (off-platform order invoicing) untouched.
+  - Sunbed `cancelReservation` still has no UI; a cash tab settle writes no till entry; seat QR
+    header hard-codes a venue name (`pos/[itemId]/Reservation.tsx` ~:336).
+  - `refundDepositPayment` in `apps/partner/app/api/_lib/mollie.ts` is now dead code.
+  - `apps/user/CLAUDE.md`, `apps/partner/CLAUDE.md`, `packages/data/CLAUDE.md` are over their soft
+    byte budgets; agent playbooks (`user-dev`, `partner-dev`) got no entries for this work.
+  - The Next 16.4 dev server prints a security-advisory upgrade notice — worth a founder look.
 
 ## Open decisions
 

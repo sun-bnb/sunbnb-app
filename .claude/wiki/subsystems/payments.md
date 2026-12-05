@@ -33,6 +33,33 @@ ledger), and the invoicing core (`processConfirmed*`) is provider-neutral. Webho
 reconciliation remain three layers of confirmation. Stripe additionally powers **partner
 subscriptions** (platform-as-merchant — a separate concern).
 
+## Payment attempts and the guarded confirm (track 036)
+
+- **Ledger.** `payment_attempt` (no FK to payables) records every provider payment: provider, ref,
+  kind, entity ids, amount, fee snapshot, guest email, status (`creating | open | paid | failed |
+  abandoned | superseded | orphan_paid | orphan_refunded`). The claim is the nullable unique
+  `active_key` (`kind:entityId`), NULLed on close. The payable's `paymentRef` stays the pointer to
+  its current attempt; the ref prefix stays the provider discriminator. Demo refs have no attempt.
+- **Create.** `claimAttempt` before the provider call; the loser of a race gets the winner's
+  checkout (or 409 `in_progress`). The attempt gets the ref before the payable. The Viva terminal
+  ref is written before `createSale`. A dead claim (stale `creating`, payable reverted) never
+  blocks a retry.
+- **Events.** Webhooks, the Viva return route, polls and reconcile call `onPaymentState` →
+  `confirmPaidByRef(ref, { providerAmount })` / `failPaymentByRef(ref)`
+  (`@repo/data/payment-confirm`). Confirm only when the payable exists, still holds this ref, is in
+  an expected prior status and the amount matches. Otherwise the payment is refunded in full,
+  the attempt becomes `orphan_refunded` and the guest is emailed; a failed refund stays
+  `orphan_paid` for `retryOrphanRefunds`. A failure for a non-current ref only closes that attempt.
+- **Cleanup.** `abandonCheckout` gives a verdict per payable (`deletable | paid | unknown`):
+  it asks the provider, closes the checkout where the provider allows, and keeps the attempt's
+  ref so a late payment is refunded. Used by the partner reservation cleanup, the deposit cleanup
+  and consumer cancel.
+- **Sweeps.** `/api/reconcile` (user, 15 min): stale attempts, then payables without attempts, then
+  orphan-refund retries. `/api/cron/collect-reconcile` (partner, 5 min): card-present refs, because
+  terminal state lives in the partner process. Both take a secret-only `?siteId=`.
+- **Tests.** `e2e/tests/failures/` (live mode, Viva stub) and
+  `packages/data/src/{payment-attempt,payment-confirm,payment-crash}.integration.test.ts`.
+
 ## Guest service fee ([[track:035-guest-service-fee]], 2026-12-05)
 
 The Sunbnb fee (€0.49 once per payment on the plan; resolved by the fee cascade → launch-offer
@@ -214,7 +241,7 @@ Rule: **the body only names a payment — always re-fetch state from the provide
 | Stripe Connect accounts | partner `/api/stripe-connect/webhook` | `stripe-signature` (`STRIPE_CONNECT_ACCOUNT_WEBHOOK_SECRET`); `account.updated` / `capability.updated` → snapshot columns → `syncEffectiveProviderSafe` |
 | Viva Smart Checkout | user `/api/webhooks/viva` | **UNSIGNED** — GET handshake returns `VIVA_WEBHOOK_VERIFICATION_KEY`; POST re-fetches the transaction, requires its orderCode to match (events 1796/1797/1798) |
 
-All confirm paths call `processConfirmed*` from `@repo/data/payment` — idempotent, so double-firing
+All confirm paths go through `onPaymentState` → `confirmPaidByRef` (`@repo/data/payment-confirm`), which calls `processConfirmed*` (still the invoice writers) only after its guards — idempotent, so double-firing
 is safe. (The partner subscription webhook is separate — see Stripe specifics.)
 
 ## Reconciliation
