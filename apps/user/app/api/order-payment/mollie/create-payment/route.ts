@@ -10,22 +10,18 @@
  * Flow:
  * 1. Validate & authenticate request
  * 2. Look up partner's Mollie credentials
- * 3. Compute application fee via three-tier cascade
+ * 3. Resolve the guest charge (venue amount + service fee) via guestChargeForOrder
  * 4. Create payment on partner's account with applicationFee
  * 5. Store paymentRef, return checkoutUrl for redirect
  */
 
 import prisma from '@repo/data/PrismaCient'
 import { checkChargeAllowed } from '@repo/data/plan-gate'
-import {
-  loadFeeContext,
-  chargeableServiceFee, resolveServiceFee,
-  calculateServiceFeeAmount,
-  round,
-} from '@repo/data/payment'
+import { loadFeeContext } from '@repo/data/payment'
+import { guestChargeForOrder, markOrderCheckoutStarted } from '@repo/data/guest-charge'
 import { isTestMode } from '@repo/data/env'
 import { createMolliePaymentWithFeeFallback } from '@repo/data/mollie-app-fee'
-import { ORDER_PROCESSING, ORDER_PAYMENT_FAILED } from '@repo/data/reservation-status'
+import { ORDER_PAYMENT_FAILED } from '@repo/data/reservation-status'
 import { NextRequest } from 'next/server'
 import { getRequestIdentity, verifyOwnership } from '@/app/api/_lib/auth'
 import { getMollieClientForPartner, getValidMollieToken } from '@/app/api/_lib/mollie'
@@ -89,8 +85,7 @@ export async function POST(request: NextRequest) {
     return Response.json({ error: gate.message }, { status: 403 })
   }
 
-  // Fees are included in the product price — customer pays exactly productAmount.
-  // Service fee + processing fee are deducted from the merchant's share at settlement.
+  // paymentAmount is the VENUE amount; the guest service fee is added on top below.
   const productAmount = order.paymentAmount ?? 0
   if (productAmount <= 0) {
     return Response.json({ error: 'Invalid payment amount' }, { status: 400 })
@@ -102,7 +97,7 @@ export async function POST(request: NextRequest) {
   if (!order.siteId) {
     return Response.json({ error: 'Order not found' }, { status: 404 })
   }
-  const { site, partnerAccount, settings } = await loadFeeContext(
+  const { partnerAccount } = await loadFeeContext(
     order.siteId,
     'food-and-beverage'
   )
@@ -126,25 +121,13 @@ export async function POST(request: NextRequest) {
     )
   }
 
-  // ── Compute application fee (our platform commission) ────────────────────
-  const tier = partnerAccount.subscription?.plan?.tier ?? null
-  // Launch offer (track 027 D9): no applicationFee for bookings the promotion covers — decided
-  // from the booking's createdAt, exactly as the PLATFORM invoice will be at confirmation.
-  const matchedFee = chargeableServiceFee(
-    resolveServiceFee(
-      site.serviceFees,
-      partnerAccount.serviceFees,
-      settings?.serviceFees ?? [],
-      'food-and-beverage',
-      tier
-    ),
-    partnerAccount,
-    order.createdAt
-  )
-  const applicationFeeAmount = round(calculateServiceFeeAmount(matchedFee, productAmount))
+  // ── Guest charge (track 035): venue price + Sunbnb service fee ───────────
+  // The server resolves the fee; the guest pays guestTotal, the fee is the applicationFee.
+  const charge = await guestChargeForOrder(orderId)
+  const applicationFeeAmount = charge.fee
 
   // Mollie expects amounts as strings with 2 decimal places (e.g. "10.00")
-  const amountValue = productAmount.toFixed(2)
+  const amountValue = charge.guestTotal.toFixed(2)
   const feeValue = applicationFeeAmount.toFixed(2)
 
   // Build webhook URL using WHATWG URL API (avoids DEP0169 url.parse warning)
@@ -242,13 +225,7 @@ export async function POST(request: NextRequest) {
   }
 
   // Store paymentRef server-side (atomic — no client round-trip needed)
-  await prisma.order.update({
-    where: { id: orderId },
-    data: {
-      paymentRef: payment.id,
-      status: ORDER_PROCESSING,
-    },
-  })
+  await markOrderCheckoutStarted(orderId, payment.id, charge.fee)
 
   // Mollie returns a checkout URL where the customer completes the payment
   const checkoutUrl = payment.getCheckoutUrl()

@@ -78,7 +78,10 @@
     "Choose your equipment": "Añade equipamiento de la lista",
     "Add": "Añadir",
     "Remove": "Quitar",
-    "Close": "Cerrar"
+    "Close": "Cerrar",
+    "Subtotal": "Subtotal",
+    "Sunbnb service fee": "Tarifa de servicio de Sunbnb",
+    "priceWithFee": "{price} + {fee} de tarifa de servicio"
   },
   "Account": {
     "First name": "Nombre",
@@ -140,7 +143,8 @@
     "PAY AT THE VENUE": "PAGO EN EL LOCAL",
     "Nothing has been charged — you pay at the venue when you arrive": "No se ha cobrado nada: pagas en el local al llegar.",
     "Confirmation emailed to {email}": "Te hemos enviado la confirmación a {email}",
-    "Sunbed reservation": "Reserva de hamaca"
+    "Sunbed reservation": "Reserva de hamaca",
+    "Sunbnb service fee included": "incl. {fee} de tarifa de servicio de Sunbnb"
   },
   "Payment": {
     "Payment confirms acceptance of": "El pago implica aceptación de",
@@ -153,7 +157,10 @@
     "An unexpected error occurred": "Se ha producido un error inesperado",
     "Demo mode — click Pay now to simulate payment": "Modo demo — haz clic en Pagar ahora para simular el pago",
     "Demo mode — no card is charged": "Modo demo: no se cobra ninguna tarjeta",
-    "Pay {amount}": "Pagar {amount}"
+    "Pay {amount}": "Pagar {amount}",
+    "Subtotal": "Subtotal",
+    "Sunbnb service fee": "Tarifa de servicio de Sunbnb",
+    "Total": "Total"
   },
   "ForgotPassword": {
     "Forgot your password": "¿Olvidaste tu contraseña?",
@@ -204,7 +211,8 @@
     "Platform Fee": "Tarifa de plataforma",
     "Total Paid": "Total pagado",
     "Preparing PDF": "Preparando PDF...",
-    "Download receipt": "Descargar factura"
+    "Download receipt": "Descargar factura",
+    "Sunbnb service fee": "Tarifa de servicio de Sunbnb"
   },
   "Pass": {
     "Seating Pass": "Pase de acceso",
@@ -309,7 +317,7 @@
     "tabEmpty": "Aún no hay pedidos — empieza a pedir desde el menú de arriba.",
     "round": "Ronda {n}",
     "ordersTotal": "Total artículos",
-    "serviceFee": "Cargo por servicio",
+    "serviceFee": "Tarifa de servicio de Sunbnb",
     "payableTotal": "Total",
     "reviewOrder": "Revisar pedido",
     "reviewOrderTitle": "Revisa tu pedido",
@@ -337,7 +345,8 @@
     "startNewOrder": "Hacer un nuevo pedido",
     "tabClosedTitle": "Esta cuenta está cerrada",
     "tabClosedSubtitle": "Esta cuenta ya ha sido liquidada o cancelada.",
-    "viewReceipt": "Ver recibo"
+    "viewReceipt": "Ver recibo",
+    "subtotal": "Subtotal"
   },
   "TableBooking": {
     "pageTitle": "Reservar mesa en {name}",
@@ -416,6 +425,7 @@
     "Payment failed": "Pago fallido",
     "Rejected": "Rechazado",
     "Canceled": "Cancelado",
-    "Refunded": "Reembolsado"
+    "Refunded": "Reembolsado",
+    "Sunbnb service fee": "Tarifa de servicio de Sunbnb"
   }
 }

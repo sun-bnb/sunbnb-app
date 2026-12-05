@@ -60,9 +60,12 @@ function isCancellable(booking: Booking): boolean {
 export default function RentalBookingDetail({
   booking,
   anonId,
+  paid,
 }: {
   booking: Booking
   anonId?: string
+  /** What the guest paid for this booking's payment group (venue amounts + Sunbnb fee), track 035. */
+  paid?: { venue: number; fee: number; paid: number }
 }) {
   const t = useTranslations('Reservations')
   const tr = useTranslations('Reservation')
@@ -190,7 +193,13 @@ export default function RentalBookingDetail({
           {/* Amount */}
           {booking.totalPrice > 0 && (
             <div className="text-sm text-neutral-500">
-              €{booking.totalPrice.toFixed(2)}
+              {/* Track 035: online, what the guest paid = the venue price + the Sunbnb service fee. */}
+              €{(paid && paid.fee > 0 ? paid.paid : booking.totalPrice).toFixed(2)}
+              {paid && paid.fee > 0 && (
+                <div className="text-xs text-neutral-400">
+                  {tr('Sunbnb service fee included', { fee: `€${paid.fee.toFixed(2)}`, venue: `€${paid.venue.toFixed(2)}` })}
+                </div>
+              )}
             </div>
           )}
 

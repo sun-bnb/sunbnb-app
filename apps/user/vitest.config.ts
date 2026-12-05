@@ -42,6 +42,9 @@ export default defineConfig({
       '@repo/data/reservations': path.resolve(__dirname, '__mocks__/@repo/data/reservations'),
       '@repo/data/reservation-payment': path.resolve(__dirname, '__mocks__/@repo/data/reservation-payment'),
       '@repo/data/plan-gate': path.resolve(__dirname, '__mocks__/@repo/data/plan-gate'),
+      '@repo/data/guest-charge': path.resolve(__dirname, '__mocks__/@repo/data/guest-charge'),
+      '@repo/data/guest-fee-refund': path.resolve(__dirname, '__mocks__/@repo/data/guest-fee-refund'),
+      '@repo/data/rental-payment': path.resolve(__dirname, '__mocks__/@repo/data/rental-payment'),
     },
   },
 })

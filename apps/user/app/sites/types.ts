@@ -97,12 +97,16 @@ export interface Reservation {
   to: Date
   paymentRef?: string | null
   paymentAmount?: number | null
+  /** The Sunbnb service fee the guest paid on top of `paymentAmount` (null = legacy payable). */
+  guestServiceFee?: number | null
   guestName?: string | null
 }
 
 export interface Invoice {
   id: string
   issuerType?: string
+  /** 'GUEST' on the Sunbnb service-fee invoice the guest paid (track 035); null otherwise. */
+  recipientType?: string | null
   totalCharge: number
   totalTax: number
   totalAmount: number

@@ -21,6 +21,7 @@ import {
 import { auth } from '@/app/auth'
 import prisma from '@repo/data/PrismaCient'
 import { applyTransition } from '@repo/data/reservation-machine-apply'
+import { markOrderCheckoutStarted, markTabCheckoutStarted } from '@repo/data/guest-charge'
 import {
   processConfirmedReservation,
   processConfirmedOrder,
@@ -196,6 +197,8 @@ describe('initiateDemoOrderPayment', () => {
     expect(res.status).toBe('ok')
     expect(res.paymentRef).toMatch(/^pi_demo_/)
     expect(mockProcessOrder).toHaveBeenCalledWith('order-1')
+    // Track 035: the guest fee snapshot is written in the same write as the demo ref.
+    expect(markOrderCheckoutStarted).toHaveBeenCalledWith('order-1', res.paymentRef, 0.49)
   })
 
   it('allows anonymous user with matching anonId', async () => {
@@ -281,6 +284,11 @@ describe('initiateDemoRentalPayment', () => {
         status: 'processing',
         paymentRef: expect.stringMatching(/^pi_demo_/),
       }),
+    })
+    // Track 035: the fee snapshot lives on the group's lowest-id booking ONLY.
+    expect(prisma.rentalBooking.update).toHaveBeenCalledWith({
+      where: { id: 'rb-1' },
+      data: { guestServiceFee: 0.49 },
     })
     expect(mockProcessRentalBooking).toHaveBeenCalled()
   })
@@ -457,7 +465,7 @@ describe('initiateDemoTabPayment', () => {
     expect(prisma.tableTab.updateMany).toHaveBeenCalledWith(
       expect.objectContaining({
         where: { id: VALID_TAB_ID, status: 'pending_payment' },
-        data: { status: 'open', paymentRef: null },
+        data: { status: 'open', paymentRef: null, guestServiceFee: null },
       }),
     )
   })
@@ -476,15 +484,24 @@ describe('initiateDemoTabPayment', () => {
     )
 
     // paymentRef was stored on the tab
-    expect(prisma.tableTab.update).toHaveBeenCalledWith(
-      expect.objectContaining({
-        where: { id: VALID_TAB_ID },
-        data: { paymentRef: expect.stringMatching(/^pi_demo_/) },
-      }),
-    )
+    // Track 035: the guest fee snapshot is written together with the ref.
+    expect(markTabCheckoutStarted).toHaveBeenCalledWith(VALID_TAB_ID, expect.stringMatching(/^pi_demo_/), 0.49)
 
     // processConfirmedTabPayment was called
     expect(mockProcessTabPayment).toHaveBeenCalledWith(VALID_TAB_ID)
+  })
+
+  it('reverts the claim with ref AND fee snapshot cleared when the guest charge cannot be resolved', async () => {
+    const { guestChargeForTab } = await import('@repo/data/guest-charge')
+    vi.mocked(guestChargeForTab).mockRejectedValueOnce(new Error('boom'))
+    const res = await initiateDemoTabPayment(VALID_TAB_ID)
+    expect(res.status).toBe('error')
+    expect(prisma.tableTab.updateMany).toHaveBeenLastCalledWith({
+      where: { id: VALID_TAB_ID, status: 'pending_payment' },
+      data: { status: 'open', paymentRef: null, guestServiceFee: null },
+    })
+    expect(markTabCheckoutStarted).not.toHaveBeenCalled()
+    expect(mockProcessTabPayment).not.toHaveBeenCalled()
   })
 
   it('still returns ok when processConfirmedTabPayment throws (poll route will retry)', async () => {

@@ -71,7 +71,7 @@ describe('onPaymentState — failed', () => {
     await onPaymentState({ ...meta('rental-booking'), collect: true }, 'tr_1', 'failed')
     expect(prisma.rentalBooking.updateMany).toHaveBeenCalledWith({
       where: { id: { in: ['e1'] } },
-      data: { status: 'paid-in-cash', paymentRef: null },
+      data: { status: 'paid-in-cash', paymentRef: null, guestServiceFee: null },
     })
   })
   it('table-deposit has no failure effect', async () => {
@@ -83,7 +83,7 @@ describe('onPaymentState — failed', () => {
     await onPaymentState(meta('tab'), 'tr_1', 'failed')
     expect(prisma.tableTab.updateMany).toHaveBeenCalledWith({
       where: { id: 'e1', status: 'pending_payment' },
-      data: { status: 'open', paymentRef: null },
+      data: { status: 'open', paymentRef: null, guestServiceFee: null },
     })
   })
 })

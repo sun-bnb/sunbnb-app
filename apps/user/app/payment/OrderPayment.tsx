@@ -25,6 +25,7 @@ import { initiateDemoOrderPayment } from './actions'
 import { usesLegacyMollieEndpoint, neutralCheckoutBody } from './checkout-endpoint'
 import { Order } from '@/app/types/types'
 import { trackBeginCheckout } from '../analytics/track'
+import { useGuestFeeQuote } from '@/components/booking/use-guest-fee'
 
 /** GA4 begin_checkout for an F&B order, at the amount the pay button shows. */
 function trackOrderCheckout(order: Order) {
@@ -61,10 +62,28 @@ function PaymentPanel({
   onPay: () => void
 }) {
   const t = useTranslations('Payment')
+  // Track 035: the Sunbnb service fee is shown BEFORE the pay step (subtotal + fee = total).
+  const quote = useGuestFeeQuote(order.siteId ?? undefined, 'food-and-beverage', order.totalPrice)
   return (
     <div className="pb-5">
       {preview}
       <div className="px-5">
+        {quote && quote.fee > 0 && (
+          <div className="mb-3 space-y-1 text-sm text-brand-ink">
+            <div className="flex justify-between text-brand-ink/70">
+              <span>{t('Subtotal')}</span>
+              <span className="tabular-nums">€{quote.venueAmount.toFixed(2)}</span>
+            </div>
+            <div className="flex justify-between text-brand-ink/70">
+              <span>{t('Sunbnb service fee')}</span>
+              <span className="tabular-nums">€{quote.fee.toFixed(2)}</span>
+            </div>
+            <div className="flex justify-between font-semibold">
+              <span>{t('Total')}</span>
+              <span className="tabular-nums">€{quote.guestTotal.toFixed(2)}</span>
+            </div>
+          </div>
+        )}
         {demo ? (
           <p className="rounded-xl border border-amber-200 bg-amber-50 px-4 py-3 text-xs leading-snug text-amber-800">
             {t('Demo mode — no card is charged')}
@@ -87,7 +106,7 @@ function PaymentPanel({
           className="mt-4 flex h-12 w-full items-center justify-center gap-2 rounded-xl bg-brand-ink text-sm font-semibold text-cream
                      transition-colors hover:bg-brand-ink-hover active:bg-brand-ink-hover disabled:opacity-40"
         >
-          {busy ? <Spinner /> : <span className="tabular-nums">{t('Pay {amount}', { amount: `€${order.totalPrice.toFixed(2)}` })}</span>}
+          {busy ? <Spinner /> : <span className="tabular-nums">{t('Pay {amount}', { amount: `€${(quote?.guestTotal ?? order.totalPrice).toFixed(2)}` })}</span>}
         </button>
         <p className="mt-2.5 text-center text-[11px] text-brand-ink/60">
           {t('Payment confirms acceptance of')}{' '}

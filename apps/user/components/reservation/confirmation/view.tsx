@@ -8,6 +8,7 @@ import LaunchIcon from '@mui/icons-material/Launch'
 import MailOutlineIcon from '@mui/icons-material/MailOutlined'
 import CircularProgress from '@mui/material/CircularProgress'
 import { useTranslations } from 'next-intl'
+import { guestPaid } from '@/app/payment/guest-paid'
 import { Fraunces } from 'next/font/google'
 import { useSession } from 'next-auth/react'
 import { Reservation } from '@/app/sites/types'
@@ -118,7 +119,8 @@ export default function ReservationConfirmationView({
   const seats = reservation.items?.map(item => formatSeatId(item)).join(', ')
   const showReceipt = status === RESERVATION_COMPLETE && !isUnpaid
 
-  const paidAmount = reservation.paymentAmount ?? 0
+  // Track 035: what the guest paid = the venue amount + the Sunbnb service fee (legacy NULL: unchanged).
+  const { venue: venueAmount, fee: serviceFee, paid: paidAmount } = guestPaid(reservation.paymentAmount, reservation.guestServiceFee)
 
   return (
     <div id="payment-status" className="min-h-full flex items-start sm:items-center justify-center px-5 pt-4 pb-10">
@@ -167,6 +169,11 @@ export default function ReservationConfirmationView({
             <div className="text-right">
               <dt className={LABEL}>{status === RESERVATION_COMPLETE ? t('PAID ONLINE') : t('Amount')}</dt>
               <dd className="mt-1 text-sm font-semibold text-brand-ink tabular-nums">€{paidAmount.toFixed(2)}</dd>
+              {serviceFee > 0 && (
+                <dd className="mt-0.5 text-[11px] text-brand-ink/70 tabular-nums">
+                  {t('Sunbnb service fee included', { fee: `€${serviceFee.toFixed(2)}`, venue: `€${venueAmount.toFixed(2)}` })}
+                </dd>
+              )}
             </div>
           ) : amountDue ? (
             <div className="text-right">

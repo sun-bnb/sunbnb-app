@@ -22,37 +22,15 @@ vi.mock('@/app/api/_lib/payment-ids', () => ({
   isValidEntityId: () => true,
 }))
 
-vi.mock('@repo/data/payment', () => ({
-  loadFeeContext: vi.fn(),
-  resolveServiceFee: vi.fn().mockReturnValue(null),
-  chargeableServiceFee: vi.fn((fee: unknown) => fee),
-  calculateServiceFeeAmount: vi.fn().mockReturnValue(0),
-  serviceFeeForPayment: vi.fn().mockReturnValue(0),
-  cappedCommission: vi.fn(async (_phase: string, i: { uncapped: number }) => i.uncapped),
-  rentalCapSourceKey: vi.fn((ids: string[]) => `rental:${[...ids].sort()[0]}`),
-  round: (v: number) => Math.round(v * 100) / 100,
-}))
-
-vi.mock('@repo/data/env', () => ({
-  isTestMode: vi.fn().mockReturnValue(false),
-}))
-
-vi.mock('@/app/api/_lib/mollie', () => ({
-  getMollieClientForPartner: vi.fn(),
-  getValidMollieToken: vi.fn(),
-}))
+import { createRentalBookingMolliePayment } from '@repo/data/rental-payment'
+const mockCreateRental = vi.mocked(createRentalBookingMolliePayment)
 
 import { POST } from './route'
 import { auth } from '@/app/auth'
 import prisma from '@repo/data/PrismaCient'
-import { loadFeeContext } from '@repo/data/payment'
-import { getMollieClientForPartner, getValidMollieToken } from '@/app/api/_lib/mollie'
 
 const mockAuth = vi.mocked(auth)
 const mockFindMany = vi.mocked(prisma.rentalBooking.findMany)
-const mockLoadFeeContext = vi.mocked(loadFeeContext)
-const mockGetMollieClient = vi.mocked(getMollieClientForPartner)
-const mockGetValidToken = vi.mocked(getValidMollieToken)
 
 // A valid UUID v4 to use as anonId throughout tests
 const ANON_ID = '550e8400-e29b-41d4-a716-446655440000'
@@ -148,29 +126,6 @@ describe('POST /api/payment/mollie/create-rental-payment — ownership check', (
   it('accepts anon caller with the correct anonId', async () => {
     mockFindMany.mockResolvedValue([makeAnonBooking(ANON_ID)] as any)
 
-    // loadFeeContext + Mollie chain — stub enough to reach the checkout step
-    mockLoadFeeContext.mockResolvedValue({
-      site: { id: 'site-1', serviceFees: [] },
-      partnerAccount: {
-        userId: OWNER_USER_ID,
-        mollieAccessToken: 'tok',
-        mollieProfileId: 'pfl_test',
-        subscription: null,
-        serviceFees: [],
-      },
-      settings: null,
-    } as any)
-    mockGetValidToken.mockResolvedValue('valid-token')
-    const mockMollie = {
-      payments: {
-        create: vi.fn().mockResolvedValue({
-          id: 'tr_test',
-          getCheckoutUrl: () => 'https://checkout.mollie.com/test',
-        }),
-      },
-    }
-    mockGetMollieClient.mockReturnValue(mockMollie as any)
-    vi.mocked(prisma.rentalBooking.updateMany).mockResolvedValue({ count: 1 } as any)
 
     const req = makeRequest(makeBody({ anonId: ANON_ID }))
     const res = await POST(req)
@@ -178,35 +133,27 @@ describe('POST /api/payment/mollie/create-rental-payment — ownership check', (
     // Should proceed past ownership and reach Mollie — 200 with checkoutUrl
     expect(res.status).toBe(200)
     const body = await res.json()
-    expect(body.checkoutUrl).toBe('https://checkout.mollie.com/test')
+    expect(body.checkoutUrl).toBe('https://checkout.mollie.test/pay/tr_test')
+    // Track 035: charging guestTotal + applicationFee + the fee snapshot is delegated to the shared
+    // helper (guestChargeForRental); the route never computes money itself.
+    expect(mockCreateRental).toHaveBeenCalledWith(
+      ['rb-1'],
+      expect.objectContaining({ redirectUrl: 'https://local.sunbnb.app:3002/payment/complete/rental' }),
+    )
+  })
+
+  it('maps a helper failure reason to its HTTP status (no Mollie account -> 400)', async () => {
+    mockAuth.mockResolvedValue({ user: { id: 'user-1' } } as any)
+    mockFindMany.mockResolvedValue([makeUserBooking('user-1')] as any)
+    mockCreateRental.mockResolvedValueOnce({ status: 'error', error: 'no mollie', reason: 'no_mollie' })
+    const res = await POST(makeRequest(makeBody()))
+    expect(res.status).toBe(400)
   })
 
   it('accepts authenticated user who owns the booking', async () => {
     mockAuth.mockResolvedValue({ user: { id: 'user-1' } } as any)
     mockFindMany.mockResolvedValue([makeUserBooking('user-1')] as any)
 
-    mockLoadFeeContext.mockResolvedValue({
-      site: { id: 'site-1', serviceFees: [] },
-      partnerAccount: {
-        userId: 'user-1',
-        mollieAccessToken: 'tok',
-        mollieProfileId: 'pfl_test',
-        subscription: null,
-        serviceFees: [],
-      },
-      settings: null,
-    } as any)
-    mockGetValidToken.mockResolvedValue('valid-token')
-    const mockMollie = {
-      payments: {
-        create: vi.fn().mockResolvedValue({
-          id: 'tr_test',
-          getCheckoutUrl: () => 'https://checkout.mollie.com/test',
-        }),
-      },
-    }
-    mockGetMollieClient.mockReturnValue(mockMollie as any)
-    vi.mocked(prisma.rentalBooking.updateMany).mockResolvedValue({ count: 1 } as any)
 
     const req = makeRequest(makeBody())
     const res = await POST(req)

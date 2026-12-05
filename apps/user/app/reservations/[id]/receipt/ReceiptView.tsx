@@ -45,7 +45,8 @@ function SectionBlock({ section, label }: { section: ReceiptModel; label?: strin
           </thead>
           <tbody>
             {section.lines.map((line, index) => {
-              let description = line.description || ''
+              // The Sunbnb service fee line (track 035) is translated by its `kind`, never by text.
+              let description = line.kind === 'guest-fee' ? t('Sunbnb service fee') : line.description || ''
               if (description.length > 40) {
                 description = description.substring(0, 40) + '...'
               }
@@ -159,6 +160,13 @@ function ReceiptDoc({ receipt }: { receipt: ReceiptModel }) {
       {/* The seller of record. There is deliberately no platform section —
           see ReceiptPage. */}
       <SectionBlock section={receipt} label={t('Service Provider')} />
+
+      {/* The guest's own Sunbnb fee invoice (B2C, issued by Sunbnb), separate from the venue's. */}
+      {receipt.guestServiceFee?.invoiceNumber && (
+        <div className="mx-5 mb-2 text-[10px] text-gray-400">
+          {t('Sunbnb service fee')} · {t('Invoice')} {receipt.guestServiceFee.invoiceNumber}
+        </div>
+      )}
 
       {/* Grand total */}
       <div className="mx-5 border-t-2 border-gray-400 pt-3 pb-4">

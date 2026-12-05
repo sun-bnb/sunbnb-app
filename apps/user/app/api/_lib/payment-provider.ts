@@ -68,7 +68,14 @@ async function getStripePaymentStatus(ref: string): Promise<string> {
   return state === 'refunded' ? 'paid' : state
 }
 
-async function refundStripe(ref: string): Promise<void> {
+interface PartialRefundOpts {
+  /** Venue-side item amount (EUR) for a PARTIAL refund; undefined = a full refund (venue + fee). */
+  amount?: number
+  /** The payable carries a snapshotted guest service fee (D4: a partial refund never returns it). */
+  guestFeePayable?: boolean
+}
+
+async function refundStripe(ref: string, opts: PartialRefundOpts = {}): Promise<void> {
   const account = await resolveStripeAccount(ref)
   const stripe = await import('@repo/data/stripe')
   const id = stripeIdFromRef(ref)
@@ -77,7 +84,14 @@ async function refundStripe(ref: string): Promise<void> {
     paymentIntentId = (await stripe.fetchCheckoutState(id, account)).paymentIntentId
   }
   if (!paymentIntentId) throw new Error(`No payment intent to refund for ref ${ref}`)
-  await stripe.refundPaymentIntent(paymentIntentId, account)
+  if (opts.amount === undefined) {
+    // Full refund: returns venue amount + guest fee (the application fee is reversed with it).
+    await stripe.refundPaymentIntent(paymentIntentId, account)
+  } else {
+    await stripe.refundPaymentIntent(paymentIntentId, account, Math.round(opts.amount * 100), {
+      reverseApplicationFee: !opts.guestFeePayable,
+    })
+  }
 }
 
 /**
@@ -114,10 +128,14 @@ async function getVivaPaymentStatus(ref: string): Promise<string> {
   return state === 'refunded' ? 'paid' : state
 }
 
-async function refundViva(ref: string): Promise<void> {
+async function refundViva(ref: string, opts: PartialRefundOpts = {}): Promise<void> {
   const account = await resolveVivaAccount(ref)
   const { getOnlineAdapter } = await import('@repo/data/payment-providers')
-  await getOnlineAdapter('viva').refund(ref, account)
+  if (opts.amount === undefined) {
+    await getOnlineAdapter('viva').refund(ref, account)
+  } else {
+    await getOnlineAdapter('viva').refund(ref, account, opts.amount, { guestFeePayable: opts.guestFeePayable })
+  }
 }
 
 /**
@@ -159,19 +177,33 @@ export function isPaymentFailed(providerStatus: string): boolean {
 /**
  * Issue a refund through the correct provider. `ctx.reservationId` is required
  * for card-present (viva_) refunds, which are resolved per reservation.
+ *
+ * Track 035 (guest-paid service fee): with no `ctx.amount` this is a FULL refund, which returns
+ * everything the guest paid (venue amount + fee) and then settles the fee's books
+ * (`settleGuestFeeRefund`: credit note + Mollie venue credit; never throws). With `ctx.amount`
+ * (a venue-side item amount) it is a PARTIAL refund: item amount only, the fee is never returned
+ * (founder decision D4) and the adapter is told whether the payable carried a guest fee.
  */
 export async function issueRefund(
   paymentRef: string,
-  ctx?: { reservationId?: string },
+  ctx?: { reservationId?: string; amount?: number },
 ): Promise<void> {
   const provider = detectProvider(paymentRef)
+  const full = ctx?.amount === undefined
+  let opts: PartialRefundOpts = {}
+  if (!full) {
+    const { findGuestFeePayable } = await import('@repo/data/guest-fee-refund')
+    const payable = await findGuestFeePayable(paymentRef)
+    opts = { amount: ctx!.amount, guestFeePayable: payable != null }
+  }
   switch (provider) {
     case 'mollie': {
       const { getMolliePaymentForRefund } = await import('./mollie')
       const { client, payment } = await getMolliePaymentForRefund(paymentRef)
+      // Full: payment.amount IS the guest total (venue + fee). Partial: the item amount only.
       await client.paymentRefunds.create({
         paymentId: paymentRef,
-        amount: payment.amount,
+        amount: full ? payment.amount : { value: opts.amount!.toFixed(2), currency: payment.amount.currency },
       })
       break
     }
@@ -191,10 +223,10 @@ export async function issueRefund(
     }
     case 'stripe':
     case 'stripe-terminal':
-      await refundStripe(paymentRef)
+      await refundStripe(paymentRef, opts)
       break
     case 'viva':
-      await refundViva(paymentRef)
+      await refundViva(paymentRef, opts)
       break
     default:
       throw new Error(`Unknown payment provider for ref: ${paymentRef}`)
@@ -203,4 +235,9 @@ export async function issueRefund(
   // keeps its application fee, so its refunds count unchanged. Never throws (the money moved).
   const { reverseCapForRefundedPayment } = await import('@repo/data/commission-cap')
   await reverseCapForRefundedPayment(paymentRef)
+  // Track 035: a FULL refund returned the guest fee too: credit note + Mollie venue credit.
+  if (full) {
+    const { settleGuestFeeRefund } = await import('@repo/data/guest-fee-refund')
+    await settleGuestFeeRefund(paymentRef, { full: true })
+  }
 }

@@ -106,6 +106,9 @@ export default function Orders({ orders, reservationId }: { orders: OrderData[],
     // The PLATFORM invoice is a B2B commission billed to the partner — not shown here.
     const partnerInvoice = selected.invoices?.find(i => i.issuerType === 'PARTNER')
     const displayInvoice = partnerInvoice ?? selected.invoices?.[0]
+    // Track 035: the guest's own B2C Sunbnb service-fee invoice (PLATFORM -> GUEST) is part of what they paid.
+    const guestFeeInvoice = selected.invoices?.find(i => i.issuerType === 'PLATFORM' && i.recipientType === 'GUEST')
+    const guestFee = guestFeeInvoice?.totalAmount ?? 0
 
     // A guest reads what they ordered and what it cost — prices are VAT-inclusive,
     // so the VAT is stated once under the total rather than as a column per line.
@@ -115,10 +118,11 @@ export default function Orders({ orders, reservationId }: { orders: OrderData[],
       quantity: oi.quantity,
       gross: oi.totalPrice,
     }))
-    const total = hasInvoice && displayInvoice ? displayInvoice.totalAmount : lines.reduce((a, l) => a + l.gross, 0)
-    const vat = hasInvoice && displayInvoice
+    const venueTotal = hasInvoice && displayInvoice ? displayInvoice.totalAmount : lines.reduce((a, l) => a + l.gross, 0)
+    const total = venueTotal + guestFee
+    const vat = (hasInvoice && displayInvoice
       ? displayInvoice.totalTax
-      : selected.orderItems.reduce((a, oi) => a + (oi.totalPrice - oi.price), 0)
+      : selected.orderItems.reduce((a, oi) => a + (oi.totalPrice - oi.price), 0)) + (guestFeeInvoice?.totalTax ?? 0)
 
     return (
       <div className="px-5 pt-2 pb-6">
@@ -152,6 +156,12 @@ export default function Orders({ orders, reservationId }: { orders: OrderData[],
               </li>
             ))}
           </ul>
+          {guestFee > 0 && (
+            <div className="flex items-baseline justify-between border-t border-brand-ink/10 px-4 py-2.5 text-sm text-brand-ink/70">
+              <span>{t('Sunbnb service fee')}</span>
+              <span className="tabular-nums">{fmt(guestFee)}</span>
+            </div>
+          )}
           <div className="flex items-baseline justify-between border-t border-brand-ink/10 px-4 py-3">
             <span className="text-sm font-semibold text-brand-ink">{t('Total')}</span>
             <span className="text-right">

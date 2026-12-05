@@ -35,6 +35,9 @@ import SunbedSelection from '@/components/reservation/SunbedSelection'
 import EquipmentSelection from '@/components/reservation/EquipmentSelection'
 import { trackBeginCheckout, trackPurchase, trackReservationCreated } from '@/app/analytics/track'
 import { saveReservationForMultipleItems, saveRentalBooking } from './actions'
+import { quoteSunbedBooking, type GuestFeeQuote } from './guest-fee-quote'
+import { useGuestFeeQuote } from '@/components/booking/use-guest-fee'
+import PriceBreakdown from '@/components/booking/PriceBreakdown'
 import { deleteReservation } from '@/app/reservations/[id]/actions'
 import PaymentView from '@/app/payment/Payment'
 import { usesLegacyMollieEndpoint, neutralCheckoutBody } from '@/app/payment/checkout-endpoint'
@@ -198,6 +201,36 @@ function useSubmitSunbedReservation(site: SiteProps) {
 }
 
 /**
+ * The price of the selected sunbeds for the chosen days, with the Sunbnb service fee, resolved
+ * server-side (`quoteSunbedBooking`) so the guest sees the total BEFORE the pay step. Null for a
+ * pay-at-the-venue site, no selection, or while loading.
+ */
+function useSunbedQuote(site: SiteProps): GuestFeeQuote | null {
+  const sitesState = useSelector((state: RootState) => state.sites)
+  const items: any[] = sitesState.selectedItems ?? []
+  const range = sitesState.dateRange
+  const from = range?.[0] ? dayjs(range[0]).format('YYYY-MM-DD') : null
+  const to = range?.[1] ? dayjs(range[1]).format('YYYY-MM-DD') : null
+  const ids = items.map((i) => i.id).sort().join(',')
+  const [quote, setQuote] = useState<GuestFeeQuote | null>(null)
+  const mode = sitesState.reservationMode || 'days'
+  useEffect(() => {
+    let live = true
+    if (!site.id || site.type !== 'paid' || mode !== 'days' || !ids || !from || !to) {
+      setQuote(null)
+      return
+    }
+    quoteSunbedBooking({ siteId: site.id, itemIds: ids.split(','), from, to }).then((q) => {
+      if (live) setQuote(q)
+    })
+    return () => {
+      live = false
+    }
+  }, [site.id, site.type, mode, ids, from, to])
+  return quote
+}
+
+/**
  * The booking sheet's pinned footer on the sunbeds tab: what is selected, and
  * Reserve. A signed-in guest books in one tap; anyone else continues to the
  * confirm step (email or sign in) — the email field used to live here and
@@ -214,12 +247,20 @@ function SunbedFooter({ site, onGuestContinue }: { site: SiteProps; onGuestConti
   const items: any[] = selectedItems ?? []
   const saving = reservationState === 'saving'
   const seats = items.map((item) => formatSeatId(item)).join(', ')
+  const quote = useSunbedQuote(site)
 
   return (
     <div className="flex items-center gap-3">
       <div className="min-w-0 flex-1 text-left">
         <div className="text-sm font-semibold text-brand-ink">{t('sunbedsSelected', { count: items.length })}</div>
         <div className="truncate text-xs text-brand-ink/60">{items.length ? seats : t('Choose your sunbeds')}</div>
+        {items.length > 0 && quote && (
+          <div className="truncate text-xs font-medium tabular-nums text-brand-ink">
+            {quote.fee > 0
+              ? t('priceWithFee', { price: `€${quote.venueAmount.toFixed(2)}`, fee: `€${quote.fee.toFixed(2)}` })
+              : `€${quote.guestTotal.toFixed(2)}`}
+          </div>
+        )}
       </div>
       <button
         type="button"
@@ -347,13 +388,14 @@ function SunbedGuestConfirm({ site, onBack }: { site: SiteProps; onBack: () => v
   const submit = useSubmitSunbedReservation(site)
   const items: any[] = selectedItems ?? []
   const dateRange: [string, string] = sitesState.dateRange || singleDayRange(dayjs().format('YYYY-MM-DD'))
+  const quote = useSunbedQuote(site)
 
   return (
     <GuestConfirm
       site={site}
       onBack={onBack}
       busy={reservationState === 'saving'}
-      confirmLabel={t('Reserve')}
+      confirmLabel={quote ? `${t('Reserve')} · €${quote.guestTotal.toFixed(2)}` : t('Reserve')}
       summary={
         <dl className="space-y-1.5 text-sm">
           <div className="flex justify-between gap-3">
@@ -364,6 +406,15 @@ function SunbedGuestConfirm({ site, onBack }: { site: SiteProps; onBack: () => v
             <dt className="text-brand-ink/60">{t('Sunbeds')}</dt>
             <dd className="text-right font-medium text-brand-ink">{items.map((i) => formatSeatId(i)).join(', ')}</dd>
           </div>
+          {quote && (
+            <PriceBreakdown
+              className="border-t border-brand-ink/10 pt-2"
+              subtotal={quote.venueAmount}
+              fee={quote.fee}
+              total={quote.guestTotal}
+              labels={{ subtotal: t('Subtotal'), serviceFee: t('Sunbnb service fee'), total: t('Total') }}
+            />
+          )}
         </dl>
       }
       onConfirm={(email) => submit(email ? { anonId: ensureAnonId(), email } : {})}
@@ -700,6 +751,9 @@ function EquipmentBookingSection({ site, wide }: { site: SiteProps; wide?: boole
   }, 0)
 
   const isPaidSite = (site.rentalPaymentType ?? site.type) === 'paid'
+  // Track 035: a paid site's guest pays the cart + the Sunbnb service fee, shown before the pay step.
+  const cartQuote = useGuestFeeQuote(isPaidSite ? site.id : undefined, 'equipment-rental', totalPrice)
+  const confirmationQuote = useGuestFeeQuote(isPaidSite ? site.id : undefined, 'equipment-rental', confirmationTotal)
 
   const [bookingError, setBookingError] = useState<string | null>(null)
 
@@ -895,10 +949,13 @@ function EquipmentBookingSection({ site, wide }: { site: SiteProps; wide?: boole
                   : formatStay(locale, dates.from, dates.to)}
               </div>
             )}
-            <div className="mt-2 flex items-center justify-between border-t border-brand-ink/10 pt-2 font-semibold text-brand-ink">
-              <span>{t('Total')}</span>
-              <span className="tabular-nums">€{confirmationTotal.toFixed(2)}</span>
-            </div>
+            <PriceBreakdown
+              className="mt-2 border-t border-brand-ink/10 pt-2"
+              subtotal={confirmationTotal}
+              fee={confirmationQuote?.fee ?? 0}
+              total={confirmationQuote?.guestTotal ?? confirmationTotal}
+              labels={{ subtotal: t('Subtotal'), serviceFee: t('Sunbnb service fee'), total: t('Total') }}
+            />
           </div>
         }
         notice={
@@ -921,7 +978,7 @@ function EquipmentBookingSection({ site, wide }: { site: SiteProps; wide?: boole
   }
 
   const reserveLabel = totalItems > 0
-    ? `${t('Reserve')} · €${totalPrice.toFixed(2)}`
+    ? `${t('Reserve')} · €${(cartQuote?.guestTotal ?? totalPrice).toFixed(2)}`
     : t('Reserve')
 
   // Same frame as the sunbeds tab: controls on top, the item list taking the

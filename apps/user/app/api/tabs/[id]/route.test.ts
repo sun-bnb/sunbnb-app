@@ -162,7 +162,7 @@ describe('GET /api/tabs/[id]', () => {
     // Guard: only reverts if still pending_payment (prevents reopening a paid tab)
     expect(prisma.tableTab.updateMany).toHaveBeenCalledWith({
       where: { id: VALID_TAB_ID, status: 'pending_payment' },
-      data: { status: 'open', paymentRef: null },
+      data: { status: 'open', paymentRef: null, guestServiceFee: null },
     })
     expect(mockProcessTabPayment).not.toHaveBeenCalled()
 

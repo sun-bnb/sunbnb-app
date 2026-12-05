@@ -343,7 +343,7 @@ describe('POST /api/webhooks/mollie — rental-booking collect branch', () => {
     expect(res.status).toBe(200)
     expect(prisma.rentalBooking.updateMany).toHaveBeenCalledWith({
       where: { id: { in: ['booking-1'] } },
-      data: { status: 'paid-in-cash', paymentRef: null },
+      data: { status: 'paid-in-cash', paymentRef: null, guestServiceFee: null },
     })
   })
 
@@ -362,7 +362,7 @@ describe('POST /api/webhooks/mollie — rental-booking collect branch', () => {
     expect(res.status).toBe(200)
     expect(prisma.rentalBooking.updateMany).toHaveBeenCalledWith({
       where: { id: { in: ['booking-1'] } },
-      data: { status: 'paid-in-cash', paymentRef: null },
+      data: { status: 'paid-in-cash', paymentRef: null, guestServiceFee: null },
     })
   })
 
@@ -382,7 +382,7 @@ describe('POST /api/webhooks/mollie — rental-booking collect branch', () => {
     expect(res.status).toBe(200)
     expect(prisma.rentalBooking.updateMany).toHaveBeenCalledWith({
       where: { id: { in: ['booking-1', 'booking-2', 'booking-3'] } },
-      data: { status: 'paid-in-cash', paymentRef: null },
+      data: { status: 'paid-in-cash', paymentRef: null, guestServiceFee: null },
     })
   })
 
@@ -599,7 +599,7 @@ describe('POST /api/webhooks/mollie — tab branch', () => {
     expect(res.status).toBe(200)
     expect(prisma.tableTab.updateMany).toHaveBeenCalledWith({
       where: { id: TAB_ID, status: 'pending_payment' },
-      data: { status: 'open', paymentRef: null },
+      data: { status: 'open', paymentRef: null, guestServiceFee: null },
     })
     expect(mockProcessTabPayment).not.toHaveBeenCalled()
   })
@@ -619,7 +619,7 @@ describe('POST /api/webhooks/mollie — tab branch', () => {
     expect(res.status).toBe(200)
     expect(prisma.tableTab.updateMany).toHaveBeenCalledWith({
       where: { id: TAB_ID, status: 'pending_payment' },
-      data: { status: 'open', paymentRef: null },
+      data: { status: 'open', paymentRef: null, guestServiceFee: null },
     })
   })
 
@@ -638,7 +638,7 @@ describe('POST /api/webhooks/mollie — tab branch', () => {
     expect(res.status).toBe(200)
     expect(prisma.tableTab.updateMany).toHaveBeenCalledWith({
       where: { id: TAB_ID, status: 'pending_payment' },
-      data: { status: 'open', paymentRef: null },
+      data: { status: 'open', paymentRef: null, guestServiceFee: null },
     })
   })
 

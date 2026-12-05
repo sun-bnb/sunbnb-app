@@ -136,7 +136,7 @@ async function handlePaymentFailed(meta: PaymentMeta): Promise<void> {
       // already-handed-over rental is never stranded as payment_failed.
       await prisma.rentalBooking.updateMany({
         where: { id: { in: bookingIds } },
-        data: { status: RESERVATION_PAID_IN_CASH, paymentRef: null },
+        data: { status: RESERVATION_PAID_IN_CASH, paymentRef: null, guestServiceFee: null },
       })
     } else {
       await prisma.rentalBooking.updateMany({
@@ -149,7 +149,7 @@ async function handlePaymentFailed(meta: PaymentMeta): Promise<void> {
     // so a late failure event never reopens a tab that was already TAB_PAID.
     await prisma.tableTab.updateMany({
       where: { id: meta.entityId, status: TAB_PENDING_PAYMENT },
-      data: { status: 'open', paymentRef: null },
+      data: { status: 'open', paymentRef: null, guestServiceFee: null },
     })
   }
 }

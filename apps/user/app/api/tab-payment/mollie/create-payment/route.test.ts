@@ -30,15 +30,13 @@ vi.mock('@/app/api/_lib/mollie', () => ({
 import { POST } from './route'
 import prisma from '@repo/data/PrismaCient'
 import { checkChargeAllowed } from '@repo/data/plan-gate'
-import {
-  calculateTabTotal,
-  loadTabFeeContext,
-  calculateServiceFeeAmount,
-} from '@repo/data/payment'
+import { calculateTabTotal, loadTabFeeContext } from '@repo/data/payment'
+import { guestChargeForTab, markTabCheckoutStarted } from '@repo/data/guest-charge'
 
 const mockCalculateTabTotal = vi.mocked(calculateTabTotal)
 const mockLoadTabFeeContext = vi.mocked(loadTabFeeContext)
-const mockCalculateServiceFeeAmount = vi.mocked(calculateServiceFeeAmount)
+const mockGuestChargeForTab = vi.mocked(guestChargeForTab)
+const mockMarkTabCheckoutStarted = vi.mocked(markTabCheckoutStarted)
 
 // ── Constants ─────────────────────────────────────────────────────────────────
 const VALID_TAB_ID = 'clxk0000000000000000000000' // CUID-shaped
@@ -104,6 +102,9 @@ beforeEach(() => {
     orderIds: ['order-1'],
   })
 
+  // Track 035: the guest pays the venue total (31.50) + the Sunbnb service fee (0.49).
+  mockGuestChargeForTab.mockResolvedValue({ venueAmount: 31.5, fee: 0.49, guestTotal: 31.99, serviceCode: 'food-and-beverage' })
+
   mockValidPartnerContext()
   mockMolliePayment()
 })
@@ -124,7 +125,7 @@ describe('POST /api/tab-payment/mollie/create-payment', () => {
     // claim reverted back to open
     expect(prisma.tableTab.updateMany).toHaveBeenLastCalledWith({
       where: { id: VALID_TAB_ID, status: 'pending_payment' },
-      data: { status: 'open', paymentRef: null },
+      data: { status: 'open', paymentRef: null, guestServiceFee: null },
     })
     expect(mockPaymentsCreate).not.toHaveBeenCalled()
     expect(mockGetValidMollieToken).not.toHaveBeenCalled()
@@ -227,7 +228,7 @@ describe('POST /api/tab-payment/mollie/create-payment', () => {
     expect(prisma.tableTab.updateMany).toHaveBeenCalledWith(
       expect.objectContaining({
         where: { id: VALID_TAB_ID, status: 'pending_payment' },
-        data: { status: 'open', paymentRef: null },
+        data: { status: 'open', paymentRef: null, guestServiceFee: null },
       }),
     )
   })
@@ -251,7 +252,7 @@ describe('POST /api/tab-payment/mollie/create-payment', () => {
     expect(prisma.tableTab.updateMany).toHaveBeenCalledWith(
       expect.objectContaining({
         where: { id: VALID_TAB_ID, status: 'pending_payment' },
-        data: { status: 'open', paymentRef: null },
+        data: { status: 'open', paymentRef: null, guestServiceFee: null },
       }),
     )
   })
@@ -266,12 +267,23 @@ describe('POST /api/tab-payment/mollie/create-payment', () => {
     expect(prisma.tableTab.updateMany).toHaveBeenCalledWith(
       expect.objectContaining({
         where: { id: VALID_TAB_ID, status: 'pending_payment' },
-        data: { status: 'open', paymentRef: null },
+        data: { status: 'open', paymentRef: null, guestServiceFee: null },
       }),
     )
   })
 
   // ── Fee-context failure revert ────────────────────────────────────────────────
+
+  it('reverts the claim (ref AND fee snapshot) when the guest charge cannot be resolved', async () => {
+    mockGuestChargeForTab.mockRejectedValueOnce(new Error('boom'))
+    const res = await POST(makeRequest({ tabId: VALID_TAB_ID, redirectUrl: REDIRECT_URL }))
+    expect(res.status).toBe(500)
+    expect(prisma.tableTab.updateMany).toHaveBeenLastCalledWith({
+      where: { id: VALID_TAB_ID, status: 'pending_payment' },
+      data: { status: 'open', paymentRef: null, guestServiceFee: null },
+    })
+    expect(mockPaymentsCreate).not.toHaveBeenCalled()
+  })
 
   it('reverts claim and returns 500 when loadTabFeeContext throws', async () => {
     mockLoadTabFeeContext.mockRejectedValueOnce(new Error('Restaurant not found'))
@@ -284,7 +296,7 @@ describe('POST /api/tab-payment/mollie/create-payment', () => {
     expect(prisma.tableTab.updateMany).toHaveBeenCalledWith(
       expect.objectContaining({
         where: { id: VALID_TAB_ID, status: 'pending_payment' },
-        data: { status: 'open', paymentRef: null },
+        data: { status: 'open', paymentRef: null, guestServiceFee: null },
       }),
     )
   })
@@ -303,7 +315,7 @@ describe('POST /api/tab-payment/mollie/create-payment', () => {
     expect(prisma.tableTab.updateMany).toHaveBeenCalledWith(
       expect.objectContaining({
         where: { id: VALID_TAB_ID, status: 'pending_payment' },
-        data: { status: 'open', paymentRef: null },
+        data: { status: 'open', paymentRef: null, guestServiceFee: null },
       }),
     )
   })
@@ -350,7 +362,9 @@ describe('POST /api/tab-payment/mollie/create-payment', () => {
     // Mollie was called with the correct amount from calculateTabTotal
     expect(mockPaymentsCreate).toHaveBeenCalledWith(
       expect.objectContaining({
-        amount: { value: '31.50', currency: 'EUR' },
+        // Guest total (venue 31.50 + fee 0.49), with the fee as the applicationFee.
+        amount: { value: '31.99', currency: 'EUR' },
+        applicationFee: { amount: { value: '0.49', currency: 'EUR' }, description: 'Platform fee' },
         description: `Tab ${VALID_TAB_ID}`,
         metadata: JSON.stringify({
           type: 'tab',
@@ -362,12 +376,7 @@ describe('POST /api/tab-payment/mollie/create-payment', () => {
     )
 
     // paymentRef stored on tab
-    expect(prisma.tableTab.update).toHaveBeenCalledWith(
-      expect.objectContaining({
-        where: { id: VALID_TAB_ID },
-        data: { paymentRef: 'tr_test123' },
-      }),
-    )
+    expect(mockMarkTabCheckoutStarted).toHaveBeenCalledWith(VALID_TAB_ID, 'tr_test123', 0.49)
   })
 
   it('includes applicationFee when service fee is non-zero', async () => {
@@ -426,7 +435,7 @@ describe('POST /api/tab-payment/mollie/create-payment', () => {
   // ── Own-account applicationFee fallback (platform-operated venues) ──────────
 
   it('retries once WITHOUT the applicationFee when Mollie rejects it for our own account', async () => {
-    mockCalculateServiceFeeAmount.mockReturnValue(0.5)
+    mockGuestChargeForTab.mockResolvedValue({ venueAmount: 31.5, fee: 0.49, guestTotal: 31.99, serviceCode: 'food-and-beverage' })
     mockPaymentsCreate
       .mockRejectedValueOnce(
         Object.assign(new Error('Application fees can not be created for your own account'), {
@@ -449,14 +458,11 @@ describe('POST /api/tab-payment/mollie/create-payment', () => {
     expect(mockPaymentsCreate.mock.calls[1]![0]).not.toHaveProperty('applicationFee')
 
     // The claim survives and the paymentRef is stored — payment proceeded.
-    expect(vi.mocked(prisma.tableTab.update)).toHaveBeenCalledWith({
-      where: { id: VALID_TAB_ID },
-      data: { paymentRef: 'tr_retry' },
-    })
+    expect(mockMarkTabCheckoutStarted).toHaveBeenCalledWith(VALID_TAB_ID, 'tr_retry', 0.49)
   })
 
   it('does NOT retry on other 422s — claim reverted, 422 returned', async () => {
-    mockCalculateServiceFeeAmount.mockReturnValue(0.5)
+    mockGuestChargeForTab.mockResolvedValue({ venueAmount: 31.5, fee: 0.49, guestTotal: 31.99, serviceCode: 'food-and-beverage' })
     mockPaymentsCreate.mockRejectedValue(
       Object.assign(new Error('The amount is lower than the minimum'), { statusCode: 422 }),
     )

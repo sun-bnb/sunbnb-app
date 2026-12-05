@@ -11,6 +11,7 @@ import Link from 'next/link'
 import ArrowBackIcon from '@mui/icons-material/ArrowBack'
 import { useTranslations } from 'next-intl'
 import { trackPurchase } from '@/app/analytics/track'
+import { guestPaid } from '@/app/payment/guest-paid'
 import { isPaidPurchase } from '@/app/analytics/funnel'
 import { RESERVATION_PROCESSING, RESERVATION_COMPLETE, ORDER_COMPLETE, ORDER_PROCESSING } from '@repo/data/reservation-status'
 
@@ -90,7 +91,7 @@ export default function ReservationView({ serviceFee, siteType, orderPaymentType
           kind: 'fnb',
           siteId: finalOrder.siteId,
           transactionId: finalOrder.id,
-          value: finalOrder.paymentAmount ?? 0,
+          value: guestPaid(finalOrder.paymentAmount, finalOrder.guestServiceFee).paid,
           quantity: finalOrder.orderItems?.length || undefined,
         })
       }

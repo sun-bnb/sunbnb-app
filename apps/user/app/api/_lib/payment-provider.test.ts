@@ -1,9 +1,21 @@
 import { describe, it, expect, vi, beforeEach } from 'vitest'
 
 // Mock the mollie module to avoid importing the real Mollie client
+const { mockMollieRefundCreate, mockFindGuestFeePayable } = vi.hoisted(() => ({
+  mockMollieRefundCreate: vi.fn(),
+  mockFindGuestFeePayable: vi.fn(),
+}))
 vi.mock('./mollie', () => ({
   isMolliePayment: (ref: string | null) => ref?.startsWith('tr_') ?? false,
   getMolliePaymentStatus: vi.fn(),
+  getMolliePaymentForRefund: vi.fn(async () => ({
+    client: { paymentRefunds: { create: mockMollieRefundCreate } },
+    payment: { amount: { value: '10.49', currency: 'EUR' } },
+  })),
+}))
+vi.mock('@repo/data/guest-fee-refund', () => ({
+  settleGuestFeeRefund: vi.fn().mockResolvedValue({ status: 'settled' }),
+  findGuestFeePayable: mockFindGuestFeePayable,
 }))
 
 const { mockFindEntity, mockFetchCheckout, mockFetchPI, mockRefundPI, mockAcctSite, mockAcctPartner } = vi.hoisted(() => ({
@@ -39,6 +51,7 @@ vi.mock('@repo/data/commission-cap', () => ({ reverseCapForRefundedPayment: mock
 
 import prisma from '@repo/data/PrismaCient'
 import { refundReservationVivaPayment } from '@repo/data/reservation-payment'
+import { settleGuestFeeRefund } from '@repo/data/guest-fee-refund'
 import {
   detectProvider,
   getPaymentStatus,
@@ -272,5 +285,60 @@ describe('issueRefund — commission-cap reversal (CR-002, T-149)', () => {
     vi.mocked(refundReservationVivaPayment).mockResolvedValue({ status: 'error', error: 'declined' })
     await expect(issueRefund('viva_s1', { reservationId: 'res-1' })).rejects.toThrow('declined')
     expect(mockReverseCap).not.toHaveBeenCalled()
+  })
+})
+
+
+describe('issueRefund — guest-paid service fee (track 035)', () => {
+  beforeEach(() => {
+    vi.clearAllMocks()
+    mockFindEntity.mockResolvedValue({ type: 'reservation', entityId: 'r1', siteId: 'site-1' })
+    mockAcctSite.mockResolvedValue('acct_1')
+    mockFetchCheckout.mockResolvedValue({ paymentIntentId: 'pi_1' })
+    mockFindGuestFeePayable.mockResolvedValue({ guestServiceFee: 0.49 })
+  })
+
+  it('FULL Mollie refund returns the whole guest total (venue + fee) and settles the fee', async () => {
+    await issueRefund('tr_abc')
+    expect(mockMollieRefundCreate).toHaveBeenCalledWith({
+      paymentId: 'tr_abc',
+      amount: { value: '10.49', currency: 'EUR' },
+    })
+    expect(settleGuestFeeRefund).toHaveBeenCalledWith('tr_abc', { full: true })
+  })
+
+  it('PARTIAL Mollie refund returns the item amount only and never settles the fee (D4)', async () => {
+    await issueRefund('tr_abc', { amount: 4 })
+    expect(mockMollieRefundCreate).toHaveBeenCalledWith({
+      paymentId: 'tr_abc',
+      amount: { value: '4.00', currency: 'EUR' },
+    })
+    expect(settleGuestFeeRefund).not.toHaveBeenCalled()
+  })
+
+  it('FULL Stripe refund omits the amount and reverses the application fee', async () => {
+    await issueRefund('stripe_cs_1')
+    expect(mockRefundPI).toHaveBeenCalledWith('pi_1', 'acct_1')
+    expect(settleGuestFeeRefund).toHaveBeenCalledWith('stripe_cs_1', { full: true })
+  })
+
+  it('PARTIAL Stripe refund of a guest-fee payable keeps the fee (refund_application_fee false)', async () => {
+    await issueRefund('stripe_cs_1', { amount: 4 })
+    expect(mockRefundPI).toHaveBeenCalledWith('pi_1', 'acct_1', 400, { reverseApplicationFee: false })
+    expect(settleGuestFeeRefund).not.toHaveBeenCalled()
+  })
+
+  it('PARTIAL Stripe refund of a LEGACY payable (no snapshot) keeps the old pro-rata fee reversal', async () => {
+    mockFindGuestFeePayable.mockResolvedValue(null)
+    await issueRefund('stripe_cs_1', { amount: 4 })
+    expect(mockRefundPI).toHaveBeenCalledWith('pi_1', 'acct_1', 400, { reverseApplicationFee: true })
+  })
+
+  it('PARTIAL Viva refund tells the adapter whether the payable carries a guest fee', async () => {
+    mockFindEntity.mockResolvedValue({ type: 'reservation', entityId: 'r1', siteId: 's1' })
+    vi.mocked(prisma.site.findUnique).mockResolvedValue({ userId: 'pa-1' } as never)
+    vi.mocked(prisma.partnerAccount.findUnique).mockResolvedValue({ vivaMerchantId: 'm-1' } as never)
+    await issueRefund('vso_1', { amount: 4 })
+    expect(mockVivaRefund).toHaveBeenCalledWith('vso_1', { partnerAccountId: 'pa-1', vivaMerchantId: 'm-1' }, 4, { guestFeePayable: true })
   })
 })

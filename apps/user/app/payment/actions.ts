@@ -16,7 +16,6 @@ import prisma from '@repo/data/PrismaCient'
 import { applyTransition } from '@repo/data/reservation-machine-apply'
 import {
   RESERVATION_PROCESSING,
-  ORDER_PROCESSING,
   RENTAL_PROCESSING,
   TAB_OPEN,
   TAB_PENDING_PAYMENT,
@@ -29,6 +28,13 @@ import {
   processConfirmedTabPayment,
   calculateTabTotal,
 } from '@repo/data/payment'
+import {
+  guestChargeForOrder,
+  guestChargeForRental,
+  guestChargeForTab,
+  markOrderCheckoutStarted,
+  markTabCheckoutStarted,
+} from '@repo/data/guest-charge'
 import { isValidEntityId } from '@/app/api/_lib/payment-ids'
 
 const DEMO_MODE_ENABLED = process.env.NEXT_PUBLIC_DEMO_MODE === 'true'
@@ -130,10 +136,9 @@ export async function initiateDemoOrderPayment(orderId: string, anonId?: string)
 
   const paymentRef = `pi_demo_${Date.now()}`
 
-  await prisma.order.update({
-    where: { id: orderId },
-    data: { paymentRef, status: ORDER_PROCESSING },
-  })
+  // Track 035: snapshot the guest service fee in the same write as the ref.
+  const charge = await guestChargeForOrder(orderId)
+  await markOrderCheckoutStarted(orderId, paymentRef, charge.fee)
 
   try {
     await processConfirmedOrder(orderId)
@@ -200,10 +205,19 @@ export async function initiateDemoRentalPayment(rentalBookingIds: string[], anon
 
   const paymentRef = `pi_demo_${Date.now()}`
 
-  await prisma.rentalBooking.updateMany({
-    where: { id: { in: rentalBookingIds } },
-    data: { paymentRef, status: RENTAL_PROCESSING },
-  })
+  // Track 035: the fee snapshot lives on the group's lowest-id booking only.
+  const charge = await guestChargeForRental(rentalBookingIds)
+  const [anchorId] = [...rentalBookingIds].sort()
+  await prisma.$transaction([
+    prisma.rentalBooking.updateMany({
+      where: { id: { in: rentalBookingIds } },
+      data: { paymentRef, status: RENTAL_PROCESSING, guestServiceFee: null },
+    }),
+    prisma.rentalBooking.update({
+      where: { id: anchorId! },
+      data: { guestServiceFee: charge.fee },
+    }),
+  ])
 
   try {
     await processConfirmedRentalBooking(paymentRef)
@@ -288,19 +302,28 @@ export async function initiateDemoTabPayment(tabId: string) {
     // Revert the claim — nothing to pay
     await prisma.tableTab.updateMany({
       where: { id: tabId, status: TAB_PENDING_PAYMENT },
-      data: { status: TAB_OPEN, paymentRef: null },
+      data: { status: TAB_OPEN, paymentRef: null, guestServiceFee: null },
     })
     return { status: 'error', errors: ['Tab has no payable amount'] }
+  }
+
+  let charge: Awaited<ReturnType<typeof guestChargeForTab>>
+  try {
+    charge = await guestChargeForTab(tabId)
+  } catch (error) {
+    console.error('[Demo] Failed to resolve guest charge:', error)
+    await prisma.tableTab.updateMany({
+      where: { id: tabId, status: TAB_PENDING_PAYMENT },
+      data: { status: TAB_OPEN, paymentRef: null, guestServiceFee: null },
+    })
+    return { status: 'error', errors: ['Failed to load payment configuration'] }
   }
 
   // ── Set paymentRef and process ───────────────────────────────────────────
 
   const paymentRef = `pi_demo_${Date.now()}`
 
-  await prisma.tableTab.update({
-    where: { id: tabId },
-    data: { paymentRef },
-  })
+  await markTabCheckoutStarted(tabId, paymentRef, charge.fee)
 
   try {
     await processConfirmedTabPayment(tabId)

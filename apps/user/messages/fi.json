@@ -78,7 +78,10 @@
     "Choose your equipment": "Lisää välineitä listalta",
     "Add": "Lisää",
     "Remove": "Poista",
-    "Close": "Sulje"
+    "Close": "Sulje",
+    "Subtotal": "Välisumma",
+    "Sunbnb service fee": "Sunbnb-palvelumaksu",
+    "priceWithFee": "{price} + {fee} palvelumaksu"
   },
   "Account": {
     "First name": "Etunimi",
@@ -140,7 +143,8 @@
     "PAY AT THE VENUE": "MAKSETAAN PAIKAN PÄÄLLÄ",
     "Nothing has been charged — you pay at the venue when you arrive": "Mitään ei ole veloitettu – maksat paikan päällä saapuessasi.",
     "Confirmation emailed to {email}": "Lähetimme vahvistuksen osoitteeseen {email}",
-    "Sunbed reservation": "Aurinkotuolivaraus"
+    "Sunbed reservation": "Aurinkotuolivaraus",
+    "Sunbnb service fee included": "sis. {fee} Sunbnb-palvelumaksun"
   },
   "Payment": {
     "Payment confirms acceptance of": "Maksu vahvistaa suostumisen",
@@ -153,7 +157,10 @@
     "An unexpected error occurred": "Tapahtui odottamaton virhe",
     "Demo mode — click Pay now to simulate payment": "Demotila — klikkaa Maksa nyt simuloidaksesi maksun",
     "Demo mode — no card is charged": "Demotila – korttia ei veloiteta",
-    "Pay {amount}": "Maksa {amount}"
+    "Pay {amount}": "Maksa {amount}",
+    "Subtotal": "Välisumma",
+    "Sunbnb service fee": "Sunbnb-palvelumaksu",
+    "Total": "Yhteensä"
   },
   "ForgotPassword": {
     "Forgot your password": "Unohditko salasanasi?",
@@ -204,7 +211,8 @@
     "Platform Fee": "Alustan maksu",
     "Total Paid": "Maksettu yhteensä",
     "Preparing PDF": "Valmistellaan PDF:ää...",
-    "Download receipt": "Lataa kuitti"
+    "Download receipt": "Lataa kuitti",
+    "Sunbnb service fee": "Sunbnb-palvelumaksu"
   },
   "Pass": {
     "Seating Pass": "Paikkalippu",
@@ -309,7 +317,7 @@
     "tabEmpty": "Ei vielä tilauksia — aloita tilaaminen yllä olevasta valikosta.",
     "round": "Kierros {n}",
     "ordersTotal": "Tuotteet yhteensä",
-    "serviceFee": "Palvelumaksu",
+    "serviceFee": "Sunbnb-palvelumaksu",
     "payableTotal": "Yhteensä",
     "reviewOrder": "Tarkista tilaus",
     "reviewOrderTitle": "Tarkista tilauksesi",
@@ -337,7 +345,8 @@
     "startNewOrder": "Aloita uusi tilaus",
     "tabClosedTitle": "Tämä lasku on suljettu",
     "tabClosedSubtitle": "Tämä lasku on jo selvitetty tai peruttu.",
-    "viewReceipt": "Näytä kuitti"
+    "viewReceipt": "Näytä kuitti",
+    "subtotal": "Välisumma"
   },
   "TableBooking": {
     "pageTitle": "Varaa pöytä: {name}",
@@ -416,6 +425,7 @@
     "Payment failed": "Maksu epäonnistui",
     "Rejected": "Hylätty",
     "Canceled": "Peruttu",
-    "Refunded": "Hyvitetty"
+    "Refunded": "Hyvitetty",
+    "Sunbnb service fee": "Sunbnb-palvelumaksu"
   }
 }

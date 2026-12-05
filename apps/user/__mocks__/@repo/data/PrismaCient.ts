@@ -22,6 +22,7 @@ const prisma = {
     findFirst: vi.fn(),
     findMany: vi.fn(),
     create: vi.fn(),
+    update: vi.fn(),
     updateMany: vi.fn(),
     aggregate: vi.fn(),
   },

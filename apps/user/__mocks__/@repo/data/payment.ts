@@ -9,6 +9,7 @@ export const calculateTabTotal = vi.fn().mockResolvedValue({
   ordersTotal: 0,
   serviceFee: 0,
   payableTotal: 0,
+  guestTotal: 0,
   orderIds: [],
 })
 

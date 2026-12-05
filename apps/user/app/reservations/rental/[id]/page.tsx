@@ -1,6 +1,7 @@
 import prisma from '@repo/data/PrismaCient'
 import { auth } from '@/app/auth'
 import RentalBookingDetail from './view'
+import { rentalGroupPaid } from '@/app/payment/guest-paid'
 
 async function getRentalBooking(id: string) {
   return await prisma.rentalBooking.findUnique({
@@ -43,5 +44,15 @@ export default async function RentalBookingPage({
     }
   }
 
-  return <RentalBookingDetail booking={booking} anonId={anonId} />
+  // Track 035: a payment can cover several bookings (same paymentRef); the guest paid the group's
+  // venue amounts + the Sunbnb fee held on its lowest-id booking.
+  const group = booking.paymentRef
+    ? await prisma.rentalBooking.findMany({
+        where: { paymentRef: booking.paymentRef },
+        select: { id: true, paymentAmount: true, totalPrice: true, guestServiceFee: true },
+      })
+    : [booking]
+  const { venue, fee, paid } = rentalGroupPaid(group)
+
+  return <RentalBookingDetail booking={booking} anonId={anonId} paid={{ venue, fee, paid }} />
 }

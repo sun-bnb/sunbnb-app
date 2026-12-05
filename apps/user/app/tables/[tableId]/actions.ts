@@ -340,8 +340,12 @@ export interface TabState {
   orders: TabOrder[]
   totals: {
     ordersTotal: number
+    /** The Sunbnb service fee the guest pays on top of `payableTotal` (0 = waived). */
     serviceFee: number
+    /** The venue's total (menu prices). */
     payableTotal: number
+    /** What the guest pays: `payableTotal + serviceFee` (track 035). */
+    guestTotal: number
   }
 }
 
@@ -421,6 +425,7 @@ export async function getTabState(tableId: string): Promise<GetTabStateResult> {
       ordersTotal: totalsRaw.ordersTotal,
       serviceFee: totalsRaw.serviceFee,
       payableTotal: totalsRaw.payableTotal,
+      guestTotal: totalsRaw.guestTotal,
     },
   }
 

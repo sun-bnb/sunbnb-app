@@ -78,7 +78,10 @@
     "Choose your equipment": "Add equipment from the list",
     "Add": "Add",
     "Remove": "Remove",
-    "Close": "Close"
+    "Close": "Close",
+    "Subtotal": "Subtotal",
+    "Sunbnb service fee": "Sunbnb service fee",
+    "priceWithFee": "{price} + {fee} service fee"
   },
   "Account": {
     "First name": "First name",
@@ -140,7 +143,8 @@
     "PAY AT THE VENUE": "PAY AT THE VENUE",
     "Nothing has been charged — you pay at the venue when you arrive": "Nothing has been charged — you pay at the venue when you arrive.",
     "Confirmation emailed to {email}": "We emailed your confirmation to {email}",
-    "Sunbed reservation": "Sunbed reservation"
+    "Sunbed reservation": "Sunbed reservation",
+    "Sunbnb service fee included": "incl. {fee} Sunbnb service fee"
   },
   "Payment": {
     "Payment confirms acceptance of": "Payment confirms acceptance of",
@@ -153,7 +157,10 @@
     "An unexpected error occurred": "An unexpected error occurred",
     "Demo mode — click Pay now to simulate payment": "Demo mode — click Pay now to simulate payment",
     "Demo mode — no card is charged": "Demo mode — no card is charged",
-    "Pay {amount}": "Pay {amount}"
+    "Pay {amount}": "Pay {amount}",
+    "Subtotal": "Subtotal",
+    "Sunbnb service fee": "Sunbnb service fee",
+    "Total": "Total"
   },
   "ForgotPassword": {
     "Forgot your password": "Forgot your password?",
@@ -204,7 +211,8 @@
     "Platform Fee": "Platform Fee",
     "Total Paid": "Total Paid",
     "Preparing PDF": "Preparing PDF…",
-    "Download receipt": "Download receipt"
+    "Download receipt": "Download receipt",
+    "Sunbnb service fee": "Sunbnb service fee"
   },
   "Pass": {
     "Seating Pass": "Seating Pass",
@@ -309,7 +317,7 @@
     "tabEmpty": "No orders yet — start ordering from the menu above.",
     "round": "Round {n}",
     "ordersTotal": "Items total",
-    "serviceFee": "Service fee",
+    "serviceFee": "Sunbnb service fee",
     "payableTotal": "Total",
     "reviewOrder": "Review order",
     "reviewOrderTitle": "Review your order",
@@ -337,7 +345,8 @@
     "startNewOrder": "Start a new order",
     "tabClosedTitle": "This tab is closed",
     "tabClosedSubtitle": "This tab has already been settled or cancelled.",
-    "viewReceipt": "View receipt"
+    "viewReceipt": "View receipt",
+    "subtotal": "Subtotal"
   },
   "TableBooking": {
     "pageTitle": "Book a table at {name}",
@@ -416,6 +425,7 @@
     "Payment failed": "Payment failed",
     "Rejected": "Rejected",
     "Canceled": "Canceled",
-    "Refunded": "Refunded"
+    "Refunded": "Refunded",
+    "Sunbnb service fee": "Sunbnb service fee"
   }
 }

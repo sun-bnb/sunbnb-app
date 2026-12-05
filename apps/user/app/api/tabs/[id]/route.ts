@@ -57,7 +57,7 @@ export async function GET(
         // a tab already transitioned to TAB_PAID by a concurrent webhook delivery.
         await prisma.tableTab.updateMany({
           where: { id: tab.id, status: TAB_PENDING_PAYMENT },
-          data: { status: 'open', paymentRef: null },
+          data: { status: 'open', paymentRef: null, guestServiceFee: null },
         })
       }
       // else: still in-flight (Mollie 'open'/'pending') — wait, return current state

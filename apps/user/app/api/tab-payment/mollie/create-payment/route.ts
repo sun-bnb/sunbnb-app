@@ -29,13 +29,8 @@
 
 import prisma from '@repo/data/PrismaCient'
 import { checkChargeAllowed } from '@repo/data/plan-gate'
-import {
-  loadTabFeeContext,
-  chargeableServiceFee, resolveServiceFee,
-  calculateServiceFeeAmount,
-  calculateTabTotal,
-  round,
-} from '@repo/data/payment'
+import { loadTabFeeContext, calculateTabTotal } from '@repo/data/payment'
+import { guestChargeForTab, markTabCheckoutStarted } from '@repo/data/guest-charge'
 import { isTestMode } from '@repo/data/env'
 import { createMolliePaymentWithFeeFallback } from '@repo/data/mollie-app-fee'
 import { TAB_OPEN, TAB_PENDING_PAYMENT, TAB_TERMINAL_STATUSES } from '@repo/data/reservation-status'
@@ -108,7 +103,7 @@ export async function POST(request: NextRequest) {
   const revertClaim = async () => {
     await prisma.tableTab.updateMany({
       where: { id: tabId, status: TAB_PENDING_PAYMENT },
-      data: { status: TAB_OPEN, paymentRef: null },
+      data: { status: TAB_OPEN, paymentRef: null, guestServiceFee: null },
     })
   }
 
@@ -123,7 +118,7 @@ export async function POST(request: NextRequest) {
   // Load the tab to get siteId/restaurantId for fee context
   const tab = await prisma.tableTab.findUnique({
     where: { id: tabId },
-    select: { id: true, siteId: true, restaurantId: true, createdAt: true },
+    select: { id: true, siteId: true, restaurantId: true },
   })
 
   if (!tab) {
@@ -142,20 +137,14 @@ export async function POST(request: NextRequest) {
   // Restaurant-anchored (dine-in v2): linked venues (siteId set) resolve fees
   // through the site rail; standalone restaurants resolve through the
   // account tier directly. loadTabFeeContext branches on tab.siteId.
-  let siteFees: Awaited<ReturnType<typeof loadTabFeeContext>>['siteFees']
   let partnerAccount: Awaited<ReturnType<typeof loadTabFeeContext>>['partnerAccount']
-  let settings: Awaited<ReturnType<typeof loadTabFeeContext>>['settings']
-  let tier: Awaited<ReturnType<typeof loadTabFeeContext>>['tier']
 
   try {
     const ctx = await loadTabFeeContext(
       { siteId: tab.siteId, restaurantId: tab.restaurantId },
       'food-and-beverage',
     )
-    siteFees = ctx.siteFees
     partnerAccount = ctx.partnerAccount
-    settings = ctx.settings
-    tier = ctx.tier
   } catch (err) {
     await revertClaim()
     console.error('[TabPayment] Failed to load fee context:', err)
@@ -186,23 +175,19 @@ export async function POST(request: NextRequest) {
     )
   }
 
-  // ── Compute application fee (our platform commission) ────────────────────
-  // Launch offer (track 027 D9): no applicationFee for bookings the promotion covers — decided
-  // from the booking's createdAt, exactly as the PLATFORM invoice will be at confirmation.
-  const matchedFee = chargeableServiceFee(
-    resolveServiceFee(
-      siteFees,
-      partnerAccount.serviceFees,
-      settings?.serviceFees ?? [],
-      'food-and-beverage',
-      tier,
-    ),
-    partnerAccount,
-    tab.createdAt
-  )
-  const applicationFeeAmount = round(calculateServiceFeeAmount(matchedFee, totals.payableTotal))
+  // ── Guest charge (track 035): venue total + Sunbnb service fee ───────────
+  // Resolved server-side by guestChargeForTab; the fee is the applicationFee.
+  let charge: Awaited<ReturnType<typeof guestChargeForTab>>
+  try {
+    charge = await guestChargeForTab(tabId)
+  } catch (err) {
+    await revertClaim()
+    console.error('[TabPayment] Failed to resolve guest charge:', err)
+    return Response.json({ error: 'Failed to load payment configuration' }, { status: 500 })
+  }
+  const applicationFeeAmount = charge.fee
 
-  const amountValue = totals.payableTotal.toFixed(2)
+  const amountValue = charge.guestTotal.toFixed(2)
   const feeValue = applicationFeeAmount.toFixed(2)
 
   // Build webhook URL
@@ -298,10 +283,7 @@ export async function POST(request: NextRequest) {
   }
 
   // Store paymentRef on the tab (keep status TAB_PENDING_PAYMENT)
-  await prisma.tableTab.update({
-    where: { id: tabId },
-    data: { paymentRef: payment.id },
-  })
+  await markTabCheckoutStarted(tabId, payment.id, charge.fee)
 
   const checkoutUrl = payment.getCheckoutUrl()
   if (!checkoutUrl) {

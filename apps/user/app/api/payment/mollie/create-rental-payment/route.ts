@@ -6,27 +6,16 @@
  * Same Mollie for Platforms flow as sunbed reservations:
  * 1. Validate & authenticate request
  * 2. Look up partner's Mollie credentials
- * 3. Compute application fee via three-tier cascade (using 'equipment-rental' code)
- * 4. Create payment on partner's account with applicationFee
- * 5. Store paymentRef on all bookings, return checkoutUrl
+ * 3. createRentalBookingMolliePayment charges guestTotal (venue + Sunbnb service fee) with
+ *    applicationFee = fee, and stores paymentRef + guestServiceFee on the group
  */
 
 import prisma from '@repo/data/PrismaCient'
 import { checkChargeAllowed } from '@repo/data/plan-gate'
-import {
-  loadFeeContext,
-  chargeableServiceFee, resolveServiceFee,
-  serviceFeeForPayment,
-  cappedCommission,
-  rentalCapSourceKey,
-  round,
-} from '@repo/data/payment'
-import { isTestMode } from '@repo/data/env'
-import { createMolliePaymentWithFeeFallback } from '@repo/data/mollie-app-fee'
-import { RENTAL_PENDING, RENTAL_PROCESSING, RENTAL_PAYMENT_FAILED } from '@repo/data/reservation-status'
+import { createRentalBookingMolliePayment } from '@repo/data/rental-payment'
+import { RENTAL_PENDING } from '@repo/data/reservation-status'
 import { NextRequest } from 'next/server'
 import { getRequestIdentity, verifyOwnership } from '@/app/api/_lib/auth'
-import { getMollieClientForPartner, getValidMollieToken } from '@/app/api/_lib/mollie'
 import { isValidEntityId } from '@/app/api/_lib/payment-ids'
 
 export async function POST(request: NextRequest) {
@@ -106,178 +95,29 @@ export async function POST(request: NextRequest) {
     return Response.json({ error: gate.message }, { status: 403 })
   }
 
-  // Calculate total amount from DB (don't trust client)
-  const paymentAmount = round(
-    bookings.reduce((sum, b) => sum + (b.paymentAmount ?? b.totalPrice ?? 0), 0)
-  )
-  if (paymentAmount <= 0) {
-    return Response.json({ error: 'Invalid payment amount' }, { status: 400 })
-  }
-
-  const siteId = bookings[0]!.siteId
-
-  // ── Load partner's Mollie credentials ────────────────────────────────────
-  const { site, partnerAccount, settings } = await loadFeeContext(
-    siteId,
-    'equipment-rental'
-  )
-
-  if (!partnerAccount?.mollieAccessToken) {
-    return Response.json(
-      { error: 'Partner has not connected their Mollie account' },
-      { status: 400 }
-    )
-  }
-
-  // ── Ensure the access token is valid (auto-refresh if expired) ───────────
-  let validAccessToken: string
-  try {
-    validAccessToken = await getValidMollieToken(partnerAccount.userId)
-  } catch (err) {
-    console.error('[MollieRentalPayment] Token refresh failed:', err)
-    return Response.json(
-      { error: 'Partner Mollie session has expired. Please ask the merchant to reconnect their Mollie account.' },
-      { status: 401 }
-    )
-  }
-
-  // ── Compute application fee (our platform commission) ────────────────────
-  const tier = partnerAccount.subscription?.plan?.tier ?? null
-  // Launch offer (track 027 D9): no applicationFee for bookings the promotion covers — decided
-  // from the booking's createdAt, exactly as the PLATFORM invoice will be at confirmation.
-  const matchedFee = chargeableServiceFee(
-    resolveServiceFee(
-      site.serviceFees,
-      partnerAccount.serviceFees,
-      settings?.serviceFees ?? [],
-      'equipment-rental',
-      tier
-    ),
-    partnerAccount,
-    bookings[0]!.createdAt
-  )
-  // Commission rule: serviceFeeForPayment (fixed once per payment, percentage once on the total) — same total as the PLATFORM invoice.
-  // CR-002: capped per site per month, decided once here, read back by processConfirmedRentalBooking.
-  const applicationFeeAmount = await cappedCommission('reserve', {
-    siteId,
-    serviceCode: 'equipment-rental',
-    fee: matchedFee,
-    partnerAccount,
-    uncapped: serviceFeeForPayment(matchedFee, { total: paymentAmount }),
-    sourceKey: rentalCapSourceKey(bookings.map((b) => b.id)),
-  })
-
-  const amountValue = paymentAmount.toFixed(2)
-  const feeValue = applicationFeeAmount.toFixed(2)
-
-  // Build webhook URL
+  // Amount, guest service fee (track 035), profile resolution, Mollie create and the
+  // paymentRef/status/guestServiceFee write all live in the shared @repo/data helper.
   const baseUrl = process.env.NEXT_PUBLIC_BASE_URL
     || `${request.headers.get('x-forwarded-proto') || 'https'}://${request.headers.get('x-forwarded-host') || request.headers.get('host') || 'localhost:3002'}`
   const webhookUrl = new URL('/api/webhooks/mollie', baseUrl).toString()
 
-  // Create payment on the PARTNER's Mollie account
-  const mollie = getMollieClientForPartner(validAccessToken)
+  const result = await createRentalBookingMolliePayment(rentalBookingIds, { redirectUrl, webhookUrl })
 
-  // ── Resolve profile ID dynamically ───────────────────────────────────────
-  let profileId = partnerAccount.mollieProfileId
-  if (!profileId) {
-    try {
-      const profiles = await mollie.profiles.page()
-      const active = profiles.find((p: any) => p.status === 'verified' || p.status === 'unverified')
-      if (!active) {
-        return Response.json(
-          { error: 'Merchant has no active website profile.' },
-          { status: 400 }
-        )
-      }
-      profileId = active.id
-    } catch (err) {
-      console.error('[MollieRentalPayment] Failed to fetch profiles:', err)
-      return Response.json(
-        { error: 'Failed to retrieve merchant website profiles' },
-        { status: 500 }
-      )
+  if (result.status === 'error') {
+    const statusByReason: Record<string, number> = {
+      invalid_amount: 400,
+      no_mollie: 400,
+      token: 401,
+      no_profile: 400,
+      provider_422: 422,
+      provider_error: 500,
+      no_checkout: 500,
     }
-  }
-
-  let payment
-  try {
-    const result = await createMolliePaymentWithFeeFallback(
-      (p) => mollie.payments.create(p),
-      {
-        profileId: profileId!,
-        amount: {
-          value: amountValue,
-          currency: 'EUR',
-        },
-        description: `Equipment rental (${bookings.length} item${bookings.length !== 1 ? 's' : ''})`,
-        redirectUrl,
-        webhookUrl,
-        metadata: JSON.stringify({
-          type: 'rental-booking',
-          entityId: rentalBookingIds[0],   // primary booking for lookup
-          bookingIds: rentalBookingIds,     // all booking IDs
-          siteId,
-        }),
-        ...(applicationFeeAmount > 0 && {
-          applicationFee: {
-            amount: {
-              value: feeValue,
-              currency: 'EUR',
-            },
-            description: 'Platform fee',
-          },
-        }),
-        ...(isTestMode() && { testmode: true }),
-      },
-      '[MollieRentalPayment]',
-    )
-    payment = result.payment
-  } catch (error: any) {
-    console.error('[MollieRentalPayment] Mollie error:', {
-      title: error?.title,
-      detail: error?.detail,
-      field: error?.field,
-      statusCode: error?.statusCode,
-      message: error?.message,
-    })
-
-    // Mark bookings failed with the canonical terminal status (not the ad-hoc
-    // 'error' string) so they're in a known state for cleanup/queries.
-    await prisma.rentalBooking.updateMany({
-      where: { id: { in: rentalBookingIds } },
-      data: { status: RENTAL_PAYMENT_FAILED },
-    })
-
-    if (error?.statusCode === 422) {
-      return Response.json(
-        {
-          error: 'Payment could not be processed. Please try again or contact support.',
-        },
-        { status: 422 }
-      )
-    }
-
-    return Response.json({ error: 'Failed to create payment' }, { status: 500 })
-  }
-
-  // Store paymentRef on all bookings
-  await prisma.rentalBooking.updateMany({
-    where: { id: { in: rentalBookingIds } },
-    data: {
-      paymentRef: payment.id,
-      status: RENTAL_PROCESSING,
-    },
-  })
-
-  const checkoutUrl = payment.getCheckoutUrl()
-  if (!checkoutUrl) {
-    console.error('[MollieRentalPayment] No checkout URL returned for payment:', payment.id)
-    return Response.json({ error: 'Failed to get checkout URL' }, { status: 500 })
+    return Response.json({ error: result.error }, { status: statusByReason[result.reason] ?? 500 })
   }
 
   return Response.json({
-    checkoutUrl,
-    paymentId: payment.id,
+    checkoutUrl: result.checkoutUrl,
+    paymentId: result.paymentId,
   })
 }

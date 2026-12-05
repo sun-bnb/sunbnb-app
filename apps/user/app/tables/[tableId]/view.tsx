@@ -441,7 +441,7 @@ export default function DineView({
     // Capture totals and the tab id before payment, so the paid state can
     // display the one and link to the receipt for the other.
     if (tab) {
-      setPrePaidTotal(tab.totals.payableTotal)
+      setPrePaidTotal(tab.totals.guestTotal ?? tab.totals.payableTotal)
       setPaidTabId(tab.id)
     }
     setUiState({ phase: 'confirm_pay' })
@@ -802,16 +802,27 @@ export default function DineView({
                 </div>
               ))}
 
-              {/* Totals block — one price, one VAT: the platform commission
-                  is never shown to (or paid by) the diner; it settles in
-                  parallel via applicationFee + the PLATFORM invoice. */}
+              {/* Totals block — menu subtotal + the guest-paid Sunbnb service fee
+                  (track 035) = the total charged. */}
               {tab.orders.length > 0 && (
                 <div className="bg-white rounded-xl border border-gray-200 shadow-xs overflow-hidden mt-2">
                   <div className="divide-y divide-gray-100">
+                    {tab.totals.serviceFee > 0 && (
+                      <>
+                        <div className="px-4 py-2 flex items-center justify-between text-sm text-gray-600">
+                          <span>{t('subtotal')}</span>
+                          <span>{tab.totals.payableTotal.toFixed(2)}&nbsp;€</span>
+                        </div>
+                        <div className="px-4 py-2 flex items-center justify-between text-sm text-gray-600">
+                          <span>{t('serviceFee')}</span>
+                          <span>{tab.totals.serviceFee.toFixed(2)}&nbsp;€</span>
+                        </div>
+                      </>
+                    )}
                     <div className="px-4 py-3 flex items-center justify-between bg-gray-50">
                       <span className="text-sm font-semibold text-gray-900">{t('payableTotal')}</span>
                       <span className="text-base font-bold text-gray-900">
-                        {tab.totals.payableTotal.toFixed(2)}&nbsp;€
+                        {(tab.totals.guestTotal ?? tab.totals.payableTotal).toFixed(2)}&nbsp;€
                       </span>
                     </div>
                   </div>
@@ -971,13 +982,25 @@ export default function DineView({
             <div className="px-5 pt-4 pb-8 space-y-5">
               <h3 className="text-lg font-semibold text-gray-900">{t('confirmPayTitle')}</h3>
 
-              {/* Summary — menu prices only; no fee line by design. */}
+              {/* Summary — menu subtotal, the Sunbnb service fee and the total (shown BEFORE paying). */}
               <div className="rounded-xl border border-gray-200 overflow-hidden">
                 <div className="divide-y divide-gray-100">
+                  {tab.totals.serviceFee > 0 && (
+                    <>
+                      <div className="px-4 py-2 flex items-center justify-between text-sm text-gray-600">
+                        <span>{t('subtotal')}</span>
+                        <span>{tab.totals.payableTotal.toFixed(2)}&nbsp;€</span>
+                      </div>
+                      <div className="px-4 py-2 flex items-center justify-between text-sm text-gray-600">
+                        <span>{t('serviceFee')}</span>
+                        <span>{tab.totals.serviceFee.toFixed(2)}&nbsp;€</span>
+                      </div>
+                    </>
+                  )}
                   <div className="px-4 py-3 flex items-center justify-between bg-gray-50">
                     <span className="text-sm font-semibold text-gray-900">{t('payableTotal')}</span>
                     <span className="text-base font-bold text-gray-900">
-                      {tab.totals.payableTotal.toFixed(2)}&nbsp;€
+                      {(tab.totals.guestTotal ?? tab.totals.payableTotal).toFixed(2)}&nbsp;€
                     </span>
                   </div>
                 </div>

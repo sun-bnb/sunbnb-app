@@ -1,6 +1,7 @@
 import prisma from '@repo/data/PrismaCient'
 import { auth } from '@/app/auth'
 import { round } from '@repo/data/payment'
+import { rentalGroupPaid } from '@/app/payment/guest-paid'
 import RentalCompletePage from './RentalCompletePage'
 
 interface SearchParams {
@@ -51,12 +52,13 @@ export default async function RentalComplete({ searchParams }: SearchParams) {
   // GA4 purchase payload: a multi-item cart pays ONE payment across sibling bookings (same
   // paymentRef), so sum the stored amounts server-side instead of trusting the client.
   const siblings = booking.paymentRef
-    ? await prisma.rentalBooking.findMany({ where: { paymentRef: booking.paymentRef }, select: { paymentAmount: true, totalPrice: true } })
+    ? await prisma.rentalBooking.findMany({ where: { paymentRef: booking.paymentRef }, select: { id: true, paymentAmount: true, totalPrice: true, guestServiceFee: true } })
     : [booking]
   const analytics = {
     siteId: booking.siteId,
     siteName: booking.site?.name ?? null,
-    amount: round(siblings.reduce((sum, b) => sum + (b.paymentAmount ?? b.totalPrice ?? 0), 0)),
+    // Track 035: what the guest paid = the group's venue amounts + the fee on its lowest-id booking.
+    amount: round(rentalGroupPaid(siblings).paid),
     quantity: siblings.length,
   }
 
