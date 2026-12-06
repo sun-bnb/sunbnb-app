@@ -4,6 +4,10 @@ import * as realConnect from '../../../../../packages/data/src/stripe/connect'
 // Pure helpers keep their REAL implementation (no DB/network) so tests assert real columns.
 export const snapshotFromAccount = vi.fn(realConnect.snapshotFromAccount)
 export const snapshotToColumns = vi.fn(realConnect.snapshotToColumns)
+export const isStripeManagedAccountError = vi.fn(realConnect.isStripeManagedAccountError)
+// Real class so tests `throw new StripeManagedAccountError('tos')` and `instanceof` works.
+export const StripeManagedAccountError = realConnect.StripeManagedAccountError
+export const CONNECT_RESPONSIBILITIES = realConnect.CONNECT_RESPONSIBILITIES
 
 export const getStripeClient = vi.fn()
 export const getStripeConnectClient = vi.fn()

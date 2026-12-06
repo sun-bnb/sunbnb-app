@@ -5,6 +5,7 @@ import { useTranslations } from 'next-intl'
 import { loadConnectAndInitialize } from '@stripe/connect-js'
 import {
   ConnectAccountManagement,
+  ConnectAccountOnboarding,
   ConnectBalances,
   ConnectComponentsProvider,
   ConnectNotificationBanner,
@@ -20,13 +21,12 @@ const TABS: { id: Tab; labelKey: string }[] = [
   { id: 'balance', labelKey: 'tabBalance' },
 ]
 
-export default function EmbeddedManagement() {
-  const t = useTranslations('StripeConnect')
+/** One Connect JS instance per mount; secret comes from our session route (kind-aware, see route). */
+function useConnectInstance() {
   // The Connect platform is a different Stripe account from the subscriptions one, so its
   // publishable key differs; fall back to the shared key for single-account setups.
   const publishableKey =
     process.env.NEXT_PUBLIC_STRIPE_CONNECT_PUBLIC_KEY ?? process.env.NEXT_PUBLIC_STRIPE_PUBLIC_KEY
-  const [tab, setTab] = useState<Tab>('account')
   const [instance] = useState(() =>
     publishableKey
       ? loadConnectAndInitialize({
@@ -44,6 +44,31 @@ export default function EmbeddedManagement() {
         })
       : null,
   )
+  return instance
+}
+
+/** Stripe-managed accounts: Stripe's own onboarding (details, bank, terms, verification). */
+export function EmbeddedOnboarding({ onExit }: { onExit: () => void }) {
+  const t = useTranslations('StripeConnect')
+  const instance = useConnectInstance()
+  if (!instance) {
+    return (
+      <div role="status" className="bg-gray-50 border border-gray-200 rounded-xl p-4 text-sm text-gray-600">
+        {t('keyMissing')}
+      </div>
+    )
+  }
+  return (
+    <ConnectComponentsProvider connectInstance={instance}>
+      <ConnectAccountOnboarding onExit={onExit} />
+    </ConnectComponentsProvider>
+  )
+}
+
+export default function EmbeddedManagement() {
+  const t = useTranslations('StripeConnect')
+  const [tab, setTab] = useState<Tab>('account')
+  const instance = useConnectInstance()
 
   if (!instance) {
     return (

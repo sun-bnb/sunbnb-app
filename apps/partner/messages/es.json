@@ -1984,7 +1984,17 @@
     "reqPhone": "Número de teléfono",
     "reqJobTitle": "Cargo del representante",
     "reqMcc": "Categoría del negocio",
-    "reqUrl": "Sitio web del negocio"
+    "reqUrl": "Sitio web del negocio",
+    "managedSubtitle": "Conecta tu cuenta de Stripe para cobrar con tarjeta. Stripe recoge y verifica por sí mismo los datos de tu negocio.",
+    "managedIntro": "Stripe recoge y verifica directamente los datos de tu negocio, la cuenta bancaria y las condiciones, así que Sunbnb nunca los ve. Rellenamos de antemano lo que ya sabemos.",
+    "managedStepsLabel": "Progreso del alta en Stripe",
+    "managedStepStart": "Inicio",
+    "managedStepOnboarding": "Alta en Stripe",
+    "managedStepVerification": "Verificación",
+    "managedStepComplete": "Completado",
+    "managedOnboardingTitle": "Completa tus datos con Stripe",
+    "managedVerifying": "Stripe está verificando los datos que enviaste. Puede tardar un poco; actualiza para ver el progreso.",
+    "managedComplete": "Tu cuenta de Stripe está lista para cobrar. Gestiona tus datos y pagos a continuación."
   },
   "Assistant": {
     "attachments": {

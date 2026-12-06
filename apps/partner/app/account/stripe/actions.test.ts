@@ -23,6 +23,7 @@ import {
   createConnectedAccount,
   retrieveAccountSnapshot,
   updateBusinessProfile,
+  StripeManagedAccountError,
 } from '@repo/data/stripe'
 import { syncEffectiveProvider } from '@repo/data/payment-providers/selection'
 
@@ -41,6 +42,7 @@ const SNAP = {
   disabledReason: null,
   errors: [],
   status: 'in_progress' as const,
+  requirementCollection: 'application' as const,
 }
 const EXPECTED_COLUMNS = {
   stripeConnectChargesEnabled: true,
@@ -85,6 +87,82 @@ describe('no session', () => {
     for (const r of results) expect(r).toEqual({ status: 'error', errors: ['Not authenticated'] })
     expect(update).not.toHaveBeenCalled()
     expect(findUnique).not.toHaveBeenCalled()
+  })
+})
+
+describe('Stripe-managed accounts (track 036)', () => {
+  const managedResult = expect.objectContaining({ status: 'error', code: 'stripe_managed_account' })
+
+  it('startStripeOnboarding passes the PartnerAccount prefill to createConnectedAccount', async () => {
+    signIn()
+    findUnique.mockResolvedValue({
+      stripeConnectAccountId: null, country: 'ES', email: 'p@x.co', company: ' Acme SL ',
+      phoneNumber: '+34 600 111 222', address: 'Calle 1', city: 'Palma', postalCode: '07001',
+      websiteUrl: 'https://acme.example',
+    } as any)
+    vi.mocked(createConnectedAccount).mockResolvedValue({ accountId: 'acct_1' })
+    await startStripeOnboarding('company')
+    expect(createConnectedAccount).toHaveBeenCalledWith({
+      partnerAccountId: 'u1', country: 'ES', email: 'p@x.co', businessType: 'company',
+      displayName: 'Acme SL',
+      company: {
+        name: 'Acme SL', phone: '+34 600 111 222',
+        address: { line1: 'Calle 1', city: 'Palma', postal_code: '07001', country: 'ES' },
+      },
+      url: 'https://acme.example',
+    })
+  })
+
+  it('start omits an incomplete address instead of sending a half address', async () => {
+    signIn()
+    findUnique.mockResolvedValue({
+      stripeConnectAccountId: null, country: 'ES', email: 'p@x.co', company: 'Acme',
+      phoneNumber: '', address: 'Calle 1', city: null, postalCode: null, websiteUrl: null,
+    } as any)
+    vi.mocked(createConnectedAccount).mockResolvedValue({ accountId: 'acct_1' })
+    await startStripeOnboarding('company')
+    const input = vi.mocked(createConnectedAccount).mock.calls[0][0] as any
+    expect(input.company).toEqual({ name: 'Acme' })
+    expect(input.url).toBeUndefined()
+  })
+
+  it('submitStripeBusinessProfile returns the typed result, not the generic error', async () => {
+    signIn()
+    findUnique.mockResolvedValue({ stripeConnectAccountId: 'acct_1' } as any)
+    vi.mocked(updateBusinessProfile).mockRejectedValue(new StripeManagedAccountError('details'))
+    const res = await submitStripeBusinessProfile({
+      businessType: 'individual',
+      individual: { first_name: 'A', last_name: 'B', email: 'a@b.co', phone: '+34 600 111 222',
+        dob: { day: 1, month: 2, year: 1980 }, address: { line1: 'x 1', city: 'Palma', postal_code: '07001', country: 'ES' } },
+    })
+    expect(res).toEqual(managedResult)
+    expect(JSON.stringify(res)).not.toContain('went wrong')
+    expect(update).not.toHaveBeenCalled()
+  })
+
+  it('submitStripeBankAccount returns the typed result', async () => {
+    signIn()
+    findUnique.mockResolvedValue({ stripeConnectAccountId: 'acct_1', country: 'ES' } as any)
+    vi.mocked(attachExternalAccount).mockRejectedValue(new StripeManagedAccountError('details'))
+    expect(await submitStripeBankAccount({ token: 'btok_1' })).toEqual(managedResult)
+    expect(update).not.toHaveBeenCalled()
+  })
+
+  it('acceptStripeTerms returns the typed result and records no acceptance', async () => {
+    signIn()
+    findUnique.mockResolvedValue({ stripeConnectAccountId: 'acct_1' } as any)
+    vi.mocked(acceptTos).mockRejectedValue(new StripeManagedAccountError('tos'))
+    expect(await acceptStripeTerms()).toEqual(managedResult)
+    expect(update).not.toHaveBeenCalled()
+  })
+
+  it('a non-managed failure is still the generic error', async () => {
+    signIn()
+    findUnique.mockResolvedValue({ stripeConnectAccountId: 'acct_1' } as any)
+    vi.mocked(acceptTos).mockRejectedValue(new Error('boom'))
+    const res = await acceptStripeTerms()
+    expect(res).toMatchObject({ status: 'error' })
+    expect((res as any).code).toBeUndefined()
   })
 })
 

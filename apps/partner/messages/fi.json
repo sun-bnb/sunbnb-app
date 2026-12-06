@@ -1984,7 +1984,17 @@
     "reqPhone": "Puhelinnumero",
     "reqJobTitle": "Edustajan tehtävänimike",
     "reqMcc": "Toimialaluokka",
-    "reqUrl": "Yrityksen verkkosivusto"
+    "reqUrl": "Yrityksen verkkosivusto",
+    "managedSubtitle": "Yhdistä Stripe-tilisi korttimaksujen vastaanottamiseen. Stripe kerää ja vahvistaa yrityksesi tiedot itse.",
+    "managedIntro": "Stripe kerää ja vahvistaa yrityksesi tiedot, pankkitilin ja ehdot suoraan, joten Sunbnb ei näe niitä. Esitäytämme tiedot, jotka jo tiedämme.",
+    "managedStepsLabel": "Stripe-käyttöönoton eteneminen",
+    "managedStepStart": "Aloitus",
+    "managedStepOnboarding": "Stripe-käyttöönotto",
+    "managedStepVerification": "Vahvistus",
+    "managedStepComplete": "Valmis",
+    "managedOnboardingTitle": "Täydennä tietosi Stripessa",
+    "managedVerifying": "Stripe vahvistaa lähettämiäsi tietoja. Se voi kestää hetken; päivitä nähdäksesi etenemisen.",
+    "managedComplete": "Stripe-tilisi on valmis vastaanottamaan maksuja. Hallitse tietojasi ja maksujasi alla."
   },
   "Assistant": {
     "attachments": {

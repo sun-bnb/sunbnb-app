@@ -1,4 +1,34 @@
-/** Pure step-derivation for the Stripe Connect onboarding wizard (track 028, P3d). */
+/**
+ * Pure step-derivation for the Stripe Connect onboarding wizard (track 028, P3d).
+ *
+ * Two flows (track 036): LEGACY (`requirementCollection 'application'`) = our own forms
+ * (`currentStep`); STRIPE-MANAGED (`'stripe'`) = Stripe's embedded onboarding (`managedStep`).
+ */
+
+/** `stripe` = Stripe collects requirements (embedded onboarding); `application` = legacy own forms. */
+export type StripeKind = 'stripe' | 'application'
+
+export type StripeManagedStep = 'start' | 'onboarding' | 'verification' | 'complete'
+
+/** Ordered steps of the Stripe-managed flow (labels: `StripeConnect.managedStep*`). */
+export const MANAGED_STEPS: { id: StripeManagedStep; labelKey: string }[] = [
+  { id: 'start', labelKey: 'managedStepStart' },
+  { id: 'onboarding', labelKey: 'managedStepOnboarding' },
+  { id: 'verification', labelKey: 'managedStepVerification' },
+  { id: 'complete', labelKey: 'managedStepComplete' },
+]
+
+/**
+ * Stripe-managed flow: start (no account) -> Stripe onboarding (details still due / not submitted)
+ * -> verification (submitted, nothing due, charges not yet enabled) -> complete.
+ */
+export function managedStep(accountId: string | null, status: string | null): StripeManagedStep {
+  if (!accountId) return 'start'
+  if (status === 'complete') return 'complete'
+  if (status === 'pending_verification') return 'verification'
+  // `restricted` / `in_progress` / unknown: Stripe still needs something from the holder.
+  return 'onboarding'
+}
 
 export type StripeStep = 'business-type' | 'details' | 'bank' | 'terms' | 'status'
 

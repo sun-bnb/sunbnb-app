@@ -299,7 +299,7 @@ describe('GET /api/onboarding-status', () => {
     } as any)
     vi.mocked(retrieveAccountSnapshot).mockResolvedValue({
       accountId: 'acct_1', chargesEnabled: true, payoutsEnabled: true, detailsSubmitted: true,
-      currentlyDue: [], eventuallyDue: [], pastDue: [], disabledReason: null, errors: [], status: 'complete',
+      currentlyDue: [], eventuallyDue: [], pastDue: [], disabledReason: null, errors: [], status: 'complete', requirementCollection: 'stripe',
     })
     await GET()
     expect(retrieveAccountSnapshot).toHaveBeenCalledWith('acct_1')

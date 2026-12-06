@@ -1984,7 +1984,17 @@
     "reqPhone": "Phone number",
     "reqJobTitle": "Representative job title",
     "reqMcc": "Business category",
-    "reqUrl": "Business website"
+    "reqUrl": "Business website",
+    "managedSubtitle": "Connect your Stripe account to take card payments. Stripe collects and verifies your business details itself.",
+    "managedIntro": "Stripe collects and verifies your business details, bank account and terms directly, so Sunbnb never sees them. We prefill what we already know.",
+    "managedStepsLabel": "Stripe onboarding progress",
+    "managedStepStart": "Start",
+    "managedStepOnboarding": "Stripe onboarding",
+    "managedStepVerification": "Verification",
+    "managedStepComplete": "Complete",
+    "managedOnboardingTitle": "Complete your details with Stripe",
+    "managedVerifying": "Stripe is verifying the details you submitted. This can take a little while; refresh to check progress.",
+    "managedComplete": "Your Stripe account is ready to take payments. Manage your details and payouts below."
   },
   "Assistant": {
     "attachments": {

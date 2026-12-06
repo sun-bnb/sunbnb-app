@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { currentStep, dueRequirements, requirementLabelKey, requirementGroup, stepForRequirement } from './steps'
+import { MANAGED_STEPS, managedStep, currentStep, dueRequirements, requirementLabelKey, requirementGroup, stepForRequirement } from './steps'
 
 const col = (due: string[] = [], id: string | null = 'acct_1') => ({
   stripeConnectAccountId: id,
@@ -59,5 +59,27 @@ describe('requirementLabelKey', () => {
   })
   it('returns null for unknown keys', () => {
     expect(requirementLabelKey('foo.bar')).toBeNull()
+  })
+})
+
+describe('managedStep (Stripe-managed flow)', () => {
+  it('no account -> start', () => expect(managedStep(null, null)).toBe('start'))
+  it('account, nothing submitted -> onboarding', () => {
+    expect(managedStep('acct_1', 'not_started')).toBe('onboarding')
+    expect(managedStep('acct_1', 'in_progress')).toBe('onboarding')
+    expect(managedStep('acct_1', null)).toBe('onboarding')
+  })
+  it('restricted (Stripe needs more) -> back to onboarding, not the legacy forms', () => {
+    expect(managedStep('acct_1', 'restricted')).toBe('onboarding')
+  })
+  it('submitted, awaiting Stripe -> verification', () => {
+    expect(managedStep('acct_1', 'pending_verification')).toBe('verification')
+  })
+  it('complete -> complete', () => expect(managedStep('acct_1', 'complete')).toBe('complete'))
+  it('has no own-form steps (details/bank/terms)', () => {
+    expect(MANAGED_STEPS.map((s) => s.id)).toEqual(['start', 'onboarding', 'verification', 'complete'])
+  })
+  it('legacy model unchanged: due requirements still route to own forms', () => {
+    expect(currentStep(col(['tos_acceptance.date']))).toBe('terms')
   })
 })

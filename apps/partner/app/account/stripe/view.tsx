@@ -16,15 +16,22 @@ import {
   type StripeActionResult,
 } from "./actions";
 import {
+  MANAGED_STEPS,
   currentStep,
   dueRequirements,
+  managedStep,
   requirementLabelKey,
   stepForRequirement,
+  type StripeKind,
   type StripeStep,
 } from "./steps";
 import { COUNTRY_OPTIONS } from "./countries";
 
 const EmbeddedManagement = dynamic(() => import("./embedded"), { ssr: false });
+const EmbeddedOnboarding = dynamic(
+  () => import("./embedded").then((m) => m.EmbeddedOnboarding),
+  { ssr: false },
+);
 
 interface AccountDefaults {
   email: string;
@@ -45,6 +52,8 @@ interface Props {
   detailsSubmitted: boolean;
   onboardingStatus: string | null;
   requirementsDue: string[];
+  /** null = no account yet (new accounts are Stripe-managed) or the kind could not be read. */
+  requirementCollection: StripeKind | null;
 }
 
 const STEPS: { id: StripeStep; labelKey: string }[] = [
@@ -184,6 +193,7 @@ export default function StripeView({
   detailsSubmitted: initialSubmitted,
   onboardingStatus: initialStatus,
   requirementsDue,
+  requirementCollection,
 }: Props) {
   const t = useTranslations("StripeConnect");
   const [pending, startTransition] = useTransition();
@@ -192,6 +202,10 @@ export default function StripeView({
   const [submitted, setSubmitted] = useState(initialSubmitted);
   const [status, setStatus] = useState(initialStatus);
   const [errors, setErrors] = useState<string[]>([]);
+  // Stripe-managed (track 036): Stripe's embedded onboarding replaces the own-form steps. Unknown
+  // kind with an account -> legacy view; the first own-form action self-corrects via `code`.
+  const [kind, setKind] = useState<StripeKind | null>(requirementCollection);
+  const managed = kind === "stripe" || (!hasAccount && kind === null);
   const columns = {
     stripeConnectAccountId: hasAccount
       ? (stripeConnectAccountId ?? "pending")
@@ -217,11 +231,18 @@ export default function StripeView({
 
   function apply(r: StripeActionResult, after?: () => void) {
     if (r.status === "error") {
+      if (r.code === "stripe_managed_account") {
+        setKind("stripe");
+        setErrors([]);
+        setOpenOverride(null);
+        return;
+      }
       setErrors(r.errors);
       return;
     }
     setErrors([]);
     setHasAccount(true);
+    setKind(r.snapshot.requirementCollection);
     setSnapshot(r.snapshot);
     setSubmitted(r.snapshot.detailsSubmitted);
     setStatus(r.snapshot.status);
@@ -234,6 +255,24 @@ export default function StripeView({
   function run(fn: () => Promise<StripeActionResult>) {
     setErrors([]);
     startTransition(async () => apply(await fn()));
+  }
+
+  function disconnect() {
+    if (!confirm(t("disconnectConfirm"))) return;
+    startTransition(async () => {
+      const r = await disconnectStripe();
+      if (r.status === "error") {
+        setErrors(r.errors);
+        return;
+      }
+      setErrors([]);
+      setHasAccount(false);
+      setSnapshot(null);
+      setKind(null); // a re-connect creates a NEW (Stripe-managed) account
+      setSubmitted(false);
+      setStatus(null);
+      setOpenOverride(null);
+    });
   }
 
   // ---- Step 1
@@ -278,6 +317,102 @@ export default function StripeView({
   // Once details are submitted the embedded Stripe components (payout and
   // payment tables) appear; on xl they get the wide column beside the steps.
   const showEmbedded = submitted && hasAccount;
+
+  if (managed) {
+    const mStep = managedStep(hasAccount ? (stripeConnectAccountId ?? "pending") : null, status);
+    const mIdx = MANAGED_STEPS.findIndex((x) => x.id === mStep);
+    return (
+      <div className="page-container py-6">
+        <div className="mb-6">
+          <h1 className="text-lg font-semibold text-gray-900">{t("title")}</h1>
+          <p className="text-sm text-gray-500 mt-0.5">{t("managedSubtitle")}</p>
+        </div>
+
+        {errors.length > 0 && (
+          <div role="status" className="mb-4 bg-red-50 border border-red-200 rounded-xl p-4">
+            <ul className="text-sm text-red-800 list-disc pl-4">
+              {errors.map((e, i) => (
+                <li key={i}>{e}</li>
+              ))}
+            </ul>
+          </div>
+        )}
+
+        <ol className="flex flex-wrap gap-x-4 gap-y-2 mb-4" aria-label={t("managedStepsLabel")}>
+          {MANAGED_STEPS.map((s, idx) => (
+            <li
+              key={s.id}
+              aria-current={idx === mIdx ? "step" : undefined}
+              className={`flex items-center gap-2 text-sm ${idx === mIdx ? "font-semibold text-gray-900" : "text-gray-500"}`}
+            >
+              <span
+                aria-hidden
+                className={`inline-flex h-5 w-5 items-center justify-center rounded-full text-xs ${
+                  idx < mIdx || mStep === "complete" ? "bg-green-50 text-green-700" : "bg-gray-100 text-gray-600"
+                }`}
+              >
+                {idx < mIdx || mStep === "complete" ? "✓" : idx + 1}
+              </span>
+              {t(s.labelKey)}
+            </li>
+          ))}
+        </ol>
+
+        <div className="max-w-3xl">
+          {mStep === "start" && (
+            <section className="card space-y-3">
+              <p className="text-sm text-gray-600">{t("managedIntro")}</p>
+              {stepBusinessType}
+            </section>
+          )}
+          {mStep === "onboarding" && (
+            <section className="card space-y-3" aria-labelledby="stripe-onboarding-heading">
+              <h2 id="stripe-onboarding-heading" className="text-sm font-semibold text-gray-900">
+                {t("managedOnboardingTitle")}
+              </h2>
+              <p className="text-sm text-gray-600">{t("managedIntro")}</p>
+              <EmbeddedOnboarding onExit={() => run(() => refreshStripeStatus())} />
+              <div>
+                <button
+                  type="button"
+                  className="min-h-10 px-4 py-2 text-sm font-medium text-red-600 bg-white border border-red-200 rounded-lg hover:bg-red-50 disabled:opacity-40 transition-colors"
+                  disabled={pending}
+                  onClick={disconnect}
+                >
+                  {t("disconnect")}
+                </button>
+              </div>
+            </section>
+          )}
+          {(mStep === "verification" || mStep === "complete") && (
+            <section className="card space-y-3">
+              <p className="text-sm text-gray-600">
+                {t(mStep === "verification" ? "managedVerifying" : "managedComplete")}
+              </p>
+              <StatusPanel
+                status={status}
+                due={[]}
+                pending={pending}
+                onContinue={() => {}}
+                onRefresh={() => run(() => refreshStripeStatus())}
+                onDisconnect={disconnect}
+              />
+            </section>
+          )}
+        </div>
+
+        {/* Stripe requires the notification banner + account management when there is no Stripe dashboard. */}
+        {(mStep === "verification" || mStep === "complete") && (
+          <section className="card mt-6 min-w-0" aria-labelledby="stripe-account-heading">
+            <h2 id="stripe-account-heading" className="text-sm font-semibold text-gray-900 mb-4">
+              {t("embeddedTitle")}
+            </h2>
+            <EmbeddedManagement />
+          </section>
+        )}
+      </div>
+    );
+  }
 
   return (
     <div className="page-container py-6">
@@ -384,22 +519,7 @@ export default function StripeView({
                       pending={pending}
                       onContinue={(step) => setOpenOverride(step)}
                       onRefresh={() => run(() => refreshStripeStatus())}
-                      onDisconnect={() => {
-                        if (!confirm(t("disconnectConfirm"))) return;
-                        startTransition(async () => {
-                          const r = await disconnectStripe();
-                          if (r.status === "error") {
-                            setErrors(r.errors);
-                            return;
-                          }
-                          setErrors([]);
-                          setHasAccount(false);
-                          setSnapshot(null);
-                          setSubmitted(false);
-                          setStatus(null);
-                          setOpenOverride(null);
-                        });
-                      }}
+                      onDisconnect={disconnect}
                     />
                   )}
                 </div>

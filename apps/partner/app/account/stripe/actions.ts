@@ -9,6 +9,7 @@ import {
   acceptTos,
   attachExternalAccount,
   createConnectedAccount,
+  isStripeManagedAccountError,
   retrieveAccountSnapshot,
   snapshotToColumns,
   updateBusinessProfile,
@@ -19,10 +20,19 @@ import { syncEffectiveProviderSafe } from '@/app/api/_lib/sync-effective-provide
 
 export type StripeActionResult =
   | { status: 'ok'; snapshot: AccountSnapshot }
-  | { status: 'error'; errors: string[] }
+  | { status: 'error'; errors: string[]; code?: 'stripe_managed_account' }
 
 const NOT_AUTH: StripeActionResult = { status: 'error', errors: ['Not authenticated'] }
 const NOT_STARTED: StripeActionResult = { status: 'error', errors: ['Start Stripe onboarding first'] }
+/**
+ * The account is Stripe-managed (track 036): Stripe collects the details/terms itself, so the own
+ * forms can't write. The view switches to Stripe's embedded onboarding on this `code`.
+ */
+const STRIPE_MANAGED: StripeActionResult = {
+  status: 'error',
+  code: 'stripe_managed_account',
+  errors: ['Stripe collects these details itself. Continue in Stripe\'s onboarding below.'],
+}
 const GENERIC: StripeActionResult = {
   status: 'error',
   errors: ['Something went wrong talking to Stripe. Please try again.'],
@@ -45,6 +55,43 @@ async function getAccountId(userId: string): Promise<string | null> {
   return account?.stripeConnectAccountId ?? null
 }
 
+/** What we already know from PartnerAccount, sent as best-effort prefill for Stripe's onboarding. */
+function prefillFrom(a: {
+  country: string | null
+  company: string | null
+  phoneNumber: string | null
+  address: string | null
+  city: string | null
+  postalCode: string | null
+  websiteUrl: string | null
+}) {
+  const company = a.company?.trim()
+  const phone = a.phoneNumber?.trim()
+  const hasAddress = !!(a.address?.trim() && a.city?.trim() && a.postalCode?.trim() && a.country)
+  return {
+    ...(company ? { displayName: company } : {}),
+    ...(company || phone || hasAddress
+      ? {
+          company: {
+            ...(company ? { name: company } : {}),
+            ...(phone ? { phone } : {}),
+            ...(hasAddress
+              ? {
+                  address: {
+                    line1: a.address!.trim(),
+                    city: a.city!.trim(),
+                    postal_code: a.postalCode!.trim(),
+                    country: a.country!,
+                  },
+                }
+              : {}),
+          },
+        }
+      : {}),
+    ...(a.websiteUrl?.trim() ? { url: a.websiteUrl.trim() } : {}),
+  }
+}
+
 /** Create the Connect account, or resume (re-read) an existing one. Never creates twice. */
 export async function startStripeOnboarding(
   businessType: 'company' | 'individual',
@@ -59,7 +106,17 @@ export async function startStripeOnboarding(
   try {
     const account = await prisma.partnerAccount.findUnique({
       where: { userId },
-      select: { stripeConnectAccountId: true, country: true, email: true },
+      select: {
+        stripeConnectAccountId: true,
+        country: true,
+        email: true,
+        company: true,
+        phoneNumber: true,
+        address: true,
+        city: true,
+        postalCode: true,
+        websiteUrl: true,
+      },
     })
     if (!account) return { status: 'error', errors: ['No partner account found'] }
 
@@ -78,6 +135,7 @@ export async function startStripeOnboarding(
       country: account.country,
       email,
       businessType,
+      ...prefillFrom(account),
     })
     const snapshot = await retrieveAccountSnapshot(accountId)
     await persist(userId, snapshot, {
@@ -185,6 +243,7 @@ export async function submitStripeBusinessProfile(input: BusinessProfileInput): 
     await persist(userId, snapshot)
     return { status: 'ok', snapshot }
   } catch (err) {
+    if (isStripeManagedAccountError(err)) return STRIPE_MANAGED
     console.error('[Stripe] business profile failed:', err)
     return GENERIC
   }
@@ -234,6 +293,7 @@ export async function submitStripeBankAccount(
     await persist(userId, snapshot)
     return { status: 'ok', snapshot }
   } catch (err) {
+    if (isStripeManagedAccountError(err)) return STRIPE_MANAGED
     console.error('[Stripe] bank account failed:', err)
     return GENERIC
   }
@@ -256,6 +316,7 @@ export async function acceptStripeTerms(): Promise<StripeActionResult> {
     await persist(userId, snapshot, { stripeConnectTosAcceptedAt: new Date(now) })
     return { status: 'ok', snapshot }
   } catch (err) {
+    if (isStripeManagedAccountError(err)) return STRIPE_MANAGED
     console.error('[Stripe] accept terms failed:', err)
     return GENERIC
   }

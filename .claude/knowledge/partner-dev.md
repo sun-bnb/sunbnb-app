@@ -43,7 +43,7 @@ What this playbook knows, by section. **Generated** from the entry headings and 
 - **Card-present payments (Viva, track 024)** (2)
   - 2026-08-30 · Viva connect idempotency, account actions, terminal upsert guard — viva, partner-account, viva-terminal · track 024
   - 2026-08-30 · Card-present Collect leg — frozen contract, returned-shape mapping — collect, reservation-payment, viva-terminal · track 024
-- **Partner AI assistant (track 030)** (9)
+- **Partner AI assistant (track 030)** (10)
   - 2026-10-11 · `/api/assistant` route and tool plumbing — assistant, security · track 030
   - 2026-10-11 · Proposal lifecycle gotchas (apply / undo / sudo) — assistant, proposal, undo, sudo · track 030
   - 2026-10-11 · Inventory ghost preview on map and schematic — assistant, ghost-preview, schematic · track 030
@@ -53,6 +53,7 @@ What this playbook knows, by section. **Generated** from the entry headings and 
   - 2026-10-11 · Spatial tools — one local frame, generic relate/measure — assistant, geo, osm · track 030
   - 2026-10-11 · Inspect tool — providers generate from live registries — assistant, inspect · track 030
   - 2026-10-11 · Act-immediately — createAndApply test wiring — assistant, proposal · track 030
+  - 2026-12-06 · Stripe-managed Connect accounts — kind has no column, embedded onboarding replaces own forms
 - **Rejected approaches** (1)
   - 2026-06-15 · React `onWheel` prop for wheel zoom (passive listener no-op) — schematic, zoom
 <!-- nav:end -->
@@ -276,6 +277,11 @@ tags: entities=assistant,inspect · files=apps/partner/lib/assistant/inspect/too
 ### 2026-10-11: Act-immediately — createAndApply test wiring
 tags: entities=assistant,proposal · files=apps/partner/lib/assistant/proposals/act.ts · track=030
 **Solution:** `createAndApply` (`act.ts`) = create + the lifecycle's `applyProposal(id, { note:false })`; `ctx.applied` caps 5/turn. Tests mocking `@repo/data/assistant.createProposal` must also `vi.mock('./lifecycle', () => ({ applyProposal: vi.fn() }))` and reset `ctx.applied = 0` in `beforeEach` (the cap leaks across tests); multi-card tool tests mock `../proposals/act`. No transcript note mid-turn (`note:false`) — it would land before the turn's own messages. The negligible-move guard in `InventorySim.run` fires only for an all-moves batch, so scripts with a tiny nudge still work.
+
+### 2026-12-06: Stripe-managed Connect accounts — kind has no column, embedded onboarding replaces own forms
+tags: stripe, connect, onboarding, embedded-components · track 036
+
+New Connect accounts are Stripe-managed (`snapshot.requirementCollection === 'stripe'`): the own-form actions can't write, so `/account/stripe` shows `ConnectAccountOnboarding` and the three legacy actions answer `{ status:'error', code:'stripe_managed_account' }` (view flips kind on that code). The kind is NOT stored: `page.tsx` and the account-session route read it live (`retrieveAccountSnapshot`; the route's one retrieve replaces the one `createAccountSession` would make, so pass `kind`). Managed accounts need an embedded session BEFORE `detailsSubmitted` (onboarding is how it gets submitted) — only legacy keeps the "400 until submitted" guard. Reset `kind` to null on disconnect or a re-connect inherits the legacy view. Mock-contract: `__mocks__/@repo/data/stripe.ts` re-exports the REAL `StripeManagedAccountError` so `instanceof` works.
 
 ## Rejected approaches
 

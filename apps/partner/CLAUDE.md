@@ -45,7 +45,7 @@ bypasses). Detail: `.claude/wiki/subsystems/auth.md`.
 | `/calendar` | Monthly reservation calendar, day detail panel | Auth |
 | `/account` | Personal info, company, billing (IBAN) | Auth |
 | `/account/payments` | Provider hub (track 028) — select-then-connect; banner while selected ≠ effective | Auth |
-| `/account/stripe` | Stripe Connect own-form wizard (`steps.ts`), then embedded components | Auth |
+| `/account/stripe` | Stripe Connect: NEW accounts = Stripe-managed embedded onboarding (`managedStep`); legacy = own-form wizard (`currentStep`); then embedded components | Auth |
 | `/account/staff` | Per-account `Employee` roster (current-worker chip source) | Auth |
 | `/account/invoices` | PLATFORM commission invoices to the partner, by month | Auth |
 | `/account/invoices/[id]` | Printable `F1` commission invoice (AEAT QR, `VERI*FACTU`) | Auth |
@@ -68,7 +68,7 @@ shows only `PARTNER`. `buildCommissionInvoice` returns null for both "not yours"
 | `/api/reservations-cleanup` | GET | Cron (15 min) — stale cleanup; pending/processing rows go through `abandonCheckout` first (paid → confirm, unknown → skip) |
 | `/api/cron/collect-reconcile` | GET | Cron (5 min, bearer only, `?siteId=`) — settle stuck `viva_`/`stripe_pi_` collections |
 | `/api/onboarding-status` | GET | Live-syncs Mollie/Viva/Stripe state → `syncEffectiveProviderSafe` |
-| `/api/stripe-connect/account-session` | POST | Embedded Connect client secret; 400 until details submitted |
+| `/api/stripe-connect/account-session` | POST | Embedded Connect client secret (kind-aware; legacy: 400 until details submitted) |
 | `/api/stripe-connect/webhook` | POST | `account.updated`/`capability.updated` → `PartnerAccount` columns → sync |
 | `/api/assistant` (+ `uploads/[id]`, `aerial/[uploadId]/extract`) | POST, GET | AI assistant — `ASSISTANT.md` |
 | `/api/cron/purge-assistant-uploads` | GET | Cron (daily 03:40 UTC) — expired assistant blobs |
@@ -104,7 +104,7 @@ Notes:
   functions only): `item-select.ts` (`INVENTORY_ITEM_SELECT`), `item-counts.ts`
   (`getSiteItemCounts`, `todayReservationsWindow`).
 - `saveBrand` rejects token writes while a bespoke page is live; `saveSlug` is always allowed.
-- Stripe actions return `StripeActionResult` (next step + due requirements); every
+- Stripe actions return `StripeActionResult` (`code: 'stripe_managed_account'` = switch to embedded onboarding; kind has no DB column, `page.tsx` reads it live); every
   connection-state write ends in `syncEffectiveProviderSafe`.
 - Staff actions are session-scoped (`accountId === session.user.id`).
 - **Manage actions**: `reserveItem`, `unreserveItem`, `checkInReservation`, `resumeWalkIn`,

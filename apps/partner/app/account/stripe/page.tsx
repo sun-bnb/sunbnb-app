@@ -1,5 +1,6 @@
 import { auth } from '@/app/auth'
 import prisma from '@repo/data/PrismaCient'
+import { retrieveAccountSnapshot, type RequirementCollection } from '@repo/data/stripe'
 import StripeView from './view'
 
 export default async function StripePage() {
@@ -26,6 +27,18 @@ export default async function StripePage() {
     },
   })
 
+  // The kind has no DB column: read it from Stripe (best effort; null -> legacy view, and the first
+  // own-form action on a Stripe-managed account answers `stripe_managed_account` and switches it).
+  let requirementCollection: RequirementCollection | null = null
+  if (account?.stripeConnectAccountId) {
+    try {
+      requirementCollection = (await retrieveAccountSnapshot(account.stripeConnectAccountId))
+        .requirementCollection
+    } catch (err) {
+      console.error('[Stripe] page snapshot failed:', err)
+    }
+  }
+
   return (
     <StripeView
       account={{
@@ -43,6 +56,7 @@ export default async function StripePage() {
       stripeConnectAccountId={account?.stripeConnectAccountId ?? null}
       detailsSubmitted={!!account?.stripeConnectDetailsSubmitted}
       onboardingStatus={account?.stripeConnectOnboardingStatus ?? null}
+      requirementCollection={requirementCollection}
       requirementsDue={account?.stripeConnectRequirementsDue ?? []}
     />
   )
