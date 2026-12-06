@@ -12,7 +12,10 @@ import { e2eMode, PARTNER_APP, USER_APP } from './support/env'
 //   E2E_MODE=live            projects: viva, card-present (2) · mollie, stripe, failures (1)
 //
 // A project is a directory under tests/<project>/ (smoke is the single tests/smoke.spec.ts). A
-// project whose directory does not exist yet simply has no tests. The legacy tests/layer-N/
+// project whose directory does not exist yet simply has no tests (`stripe` today). The online
+// happy paths are declared once in tests/online/*.ts (no project collects that directory) and run
+// per rail through the thin files in tests/viva/ and tests/mollie/; a real-provider rail whose
+// partner is not connected skips itself (support/providers/rail.ts `railReadiness`). The legacy tests/layer-N/
 // scaffolds (`test.fixme` placeholders, see LAYERS.md) belong to no project and are not run.
 //
 // Both apps are booted by Playwright with the mode's env overlay sourced on top of .env.local.

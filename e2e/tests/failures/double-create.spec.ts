@@ -60,7 +60,7 @@ async function doubleCreateThenPay(s: Scenario): Promise<void> {
   const driver = railDriver(s.rail)
   expect(await s.storedRef(), 'no provider payment exists yet').toBeNull()
 
-  const results = await createCheckouts(s.context, s.body, 2)
+  const results = await createCheckouts(s.context, s.rail, s.body, 2)
   const refs = minted(results)
   const stored = await s.storedRef()
   console.log(`[F3 ${s.rail} ${s.body.kind}] creates: ${summary(results)}; stored ref: ${stored}`)
@@ -164,7 +164,7 @@ for (const rail of RAILS) {
       const driver = railDriver(rail)
       const at = await tabToPayStep(page, context, rail)
 
-      const results = await createCheckouts(context, at.createBody, 2)
+      const results = await createCheckouts(context, rail, at.createBody, 2)
       const refs = minted(results)
       expect(results.map((r) => r.http).sort(), `one wins, one is refused: ${summary(results)}`).toEqual([200, 409])
       expect(results.find((r) => r.http === 409)?.error).toBe('Payment already in progress')
@@ -174,7 +174,7 @@ for (const rail of RAILS) {
       expect(tab.paymentRef, 'the stored ref is the one payment that was minted').toBe(refs[0])
 
       // A third payer while the first is on the hosted page is refused too.
-      expect((await createCheckouts(context, at.createBody))[0]).toMatchObject({ http: 409 })
+      expect((await createCheckouts(context, rail, at.createBody))[0]).toMatchObject({ http: 409 })
 
       await page.goto(results.find((r) => r.http === 200)!.checkoutUrl!)
       const checkout = await driver.onCheckout(page)

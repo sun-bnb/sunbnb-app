@@ -73,6 +73,14 @@ export function refundReservation(siteId: string, itemId: string, key: string) {
   return rpc('refundReservation', [siteId, itemId, key])
 }
 
+/**
+ * `cancelReservation(siteId, itemId, accessKey)` — the partner cancels a paid online / QR booking
+ * and frees the bed (it refunds nothing itself: `refunded` when `refundedAt` is set, else `canceled`).
+ */
+export function cancelReservation(siteId: string, itemId: string, key: string) {
+  return rpc('cancelReservation', [siteId, itemId, key])
+}
+
 /** Poll `getCollectStatus` (as the modal does, every ~1 s) until it reports `wanted`. */
 export async function pollCollect(
   siteId: string,

@@ -7,7 +7,7 @@ import { USER_APP } from './env'
 import { guestEmail } from './ids'
 import { hydrated } from './pos'
 import { prisma } from './prisma'
-import { railDriver, type HostedCheckout, type Rail } from './providers/rail'
+import { railDriver, type CreateBody, type HostedCheckout, type Rail } from './providers/rail'
 import { rentItemsAndPayNow } from './rental'
 import {
   PARTNERS,
@@ -34,12 +34,7 @@ import {
 
 // ─── POST /api/payment/create, called directly ───────────────────────────────
 
-export type CreateBody =
-  | { kind: 'reservation'; reservationId: string; anonId: string }
-  | { kind: 'order'; orderId: string; anonId: string }
-  | { kind: 'rental'; rentalBookingIds: string[]; anonId: string }
-  | { kind: 'tab'; tabId: string }
-  | { kind: 'table-deposit'; tableReservationId: string; anonId: string }
+export type { CreateBody }
 
 export interface CreateResult {
   http: number
@@ -49,27 +44,35 @@ export interface CreateResult {
 }
 
 async function parseCreate(res: APIResponse): Promise<CreateResult> {
-  const body = (await res.json().catch(() => ({}))) as { checkoutUrl?: string; paymentRef?: string; error?: string }
-  return { http: res.status(), checkoutUrl: body.checkoutUrl, paymentRef: body.paymentRef, error: body.error }
+  // The neutral route answers `paymentRef`, the Mollie routes `paymentId` — the same thing.
+  const body = (await res.json().catch(() => ({}))) as {
+    checkoutUrl?: string
+    paymentRef?: string
+    paymentId?: string
+    error?: string
+  }
+  return {
+    http: res.status(),
+    checkoutUrl: body.checkoutUrl,
+    paymentRef: body.paymentRef ?? body.paymentId,
+    error: body.error,
+  }
 }
 
 /**
- * `POST /api/payment/create` on the guest's own request context (the neutral checkout route of
- * the Stripe / Viva rails), `times` requests fired AT ONCE — a double click, two tabs, a retry.
- * `redirectUrl` only has to be on the app's origin.
+ * The rail's checkout create (`RailDriver.createRequest`: the neutral `POST /api/payment/create`
+ * on Stripe / Viva, the dedicated routes on Mollie) on the guest's own request context, `times`
+ * requests fired AT ONCE — a double click, two tabs, a retry. `redirectUrl` only has to be on the
+ * app's origin.
  */
 export async function createCheckouts(
   context: BrowserContext,
+  rail: Rail,
   body: CreateBody,
   times = 1,
 ): Promise<CreateResult[]> {
-  const send = async () =>
-    parseCreate(
-      await context.request.post(`${USER_APP}/api/payment/create`, {
-        data: { ...body, redirectUrl: `${USER_APP}/payment/complete` },
-        timeout: 60_000,
-      }),
-    )
+  const { path, data } = railDriver(rail).createRequest(body, `${USER_APP}/payment/complete`)
+  const send = async () => parseCreate(await context.request.post(`${USER_APP}${path}`, { data, timeout: 60_000 }))
   return Promise.all(Array.from({ length: times }, send))
 }
 
@@ -402,5 +405,20 @@ export async function depositToCheckout(page: Page, context: BrowserContext, rai
     depositAmount: DEPOSIT_AMOUNT,
     checkout,
     createBody: { kind: 'table-deposit', tableReservationId: pending.id, anonId } as CreateBody,
+  }
+}
+
+// ─── What the provider charges ───────────────────────────────────────────────
+
+const cents = (n: number) => Math.round(n * 100)
+
+/**
+ * The hosted checkout charges the guest venue amount + Sunbnb fee, and — where the provider can
+ * be asked (Mollie `applicationFee`) — the platform's cut on the payment is exactly the fee.
+ */
+export function expectProviderCharge(checkout: HostedCheckout, venueAmount: number, fee: number): void {
+  expect(cents(checkout.amount), 'the provider charges venue amount + fee (cents)').toBe(cents(venueAmount + fee))
+  if (checkout.platformFee !== undefined) {
+    expect(cents(checkout.platformFee), 'the platform fee on the provider payment = the guest fee (cents)').toBe(cents(fee))
   }
 }

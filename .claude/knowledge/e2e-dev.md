@@ -20,8 +20,10 @@ What this playbook knows, by section. **Generated** from the entry headings and 
   - 2026-12-05 · Reconcile and cleanup are global jobs — always scope them with `?siteId=` — payment, reservation · track 036
 - **Rail: Viva stub** (1)
   - 2026-12-05 · Viva stub — magic amounts, and what it cannot simulate — payment · track 036
-- **Rail: Mollie** (1)
+- **Rail: Mollie** (3)
   - 2026-12-06 · The Mollie e2e partner — which organisation, and how it gets (re)connected — partnerAccount, payment · track 036
+  - 2026-12-06 · Mollie test checkout — the page facts the driver depends on — payment · track 036
+  - 2026-12-06 · Adding a rail = driver + thin spec files; readiness decides whether it runs — payment · track 036
 - **Rail: Stripe** (1)
   - 2026-12-06 · Stripe refuses platform-liable accounts — the e2e account is Accounts v2, Stripe-managed risk — partnerAccount, payment · track 036
 - **Flakes & fixes** — _none yet_
@@ -138,6 +140,37 @@ while the partner app is STOPPED (the callback URL then stays unconsumed), captu
 path with a one-shot HTTPS listener on :3001, start the app, and replay the path with the jar.
 The callback's auto-bootstrap enables card / iDEAL / Bancontact / bank transfer / Apple Pay on the
 organisation's profile.
+
+### 2026-12-06: Mollie test checkout — the page facts the driver depends on
+tags: entities=payment · files=e2e/support/providers/mollie.ts,e2e/support/providers/mollie-api.ts,e2e/support/providers/rail.ts · track=036
+**Problem:** Mollie's hosted test checkout does not behave like the Viva stub: most "outcomes" on
+its status picker are not final, and the redirect back cannot be intercepted.
+**Solution:** Checkout URL `https://www.mollie.com/checkout/select-method/<id>` (payment id
+without `tr_`). The driver always picks **Bancontact**: it goes straight to the status picker
+(`…/checkout/test-mode?method=mistercash`, radios `input[name="final_state"]`, submit
+`button[name="submit"]`) with no card form. Only **paid** is final there — failed / canceled /
+expired return the guest to the method list with the payment still `open`. The one guest-made
+final non-paid state is `canceled`, via "‹ Previous page" on the method list (`RailDriver.fail`).
+The redirect back is a hop of a form POST Playwright cannot route: for "guest never returns" the
+driver sends the POST itself (`route.fetch({ maxRedirects: 0 })`) and gives the browser a blank page.
+**Prevention:** A hosted payment expires 15 min after creation and cannot be canceled by API, so
+the 15-minute cleanup SKIPS an abandoned open checkout and reaps it once Mollie reports it dead
+(`openCheckoutSurvivesCleanup`); a late payment in that window is honoured, not refunded. A refund
+is listed at once as `pending` while the payment stays `paid` with `amountRefunded` 0.00 — count
+listed refunds; the webhook's `refunded` status never occurs. `applicationFee` = the guest fee on
+the four sale types, absent on a table deposit. Without a webhook the return page's poll confirms.
+
+### 2026-12-06: Adding a rail = driver + thin spec files; readiness decides whether it runs
+tags: entities=payment · files=e2e/support/providers/rail.ts,e2e/tests/online/README.md,e2e/support/seed.ts,e2e/global-setup.ts · track=036
+**Problem:** Happy-path specs were written against the Viva stub helpers, so a second rail meant
+copying every spec.
+**Solution:** Flows are declared once in `e2e/tests/online/<order-type>.ts` and take the rail;
+`tests/<rail>/*.spec.ts` are thin callers. A new rail: add it to `Rail`, `ALL_RAILS`, `DRIVERS` in
+`rail.ts`, write the driver, add the thin files. `railReadiness(rail)` (partner connected?) decides
+`RAILS` synchronously — an unready rail skips with the setup-script hint; `E2E_RAILS=viva` forces a
+subset. `seedPartner('mollie' | 'stripe')` only verifies the row and upserts the subscription.
+**Prevention:** Where a scenario cannot exist on a rail, skip it for that rail with a one-line
+reason in the shared spec (driver capability flags), never by forking the spec.
 
 ## Rail: Stripe
 

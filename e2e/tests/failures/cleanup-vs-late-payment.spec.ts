@@ -32,7 +32,12 @@ for (const rail of RAILS) {
     }) => {
       // BASELINE — green today, and it must stay green after M2: a checkout the guest walked away
       // from (never paid) has to be reaped, or the seat is blocked for ever.
-      const { site, seats, reservationId, from, to } = await reservationToCheckout(page, context, rail, 'f1-abandon')
+      const { site, seats, reservationId, from, to, checkout } = await reservationToCheckout(
+        page,
+        context,
+        rail,
+        'f1-abandon',
+      )
       const seat = seats[0]!.id
       const taken = async () => (await publicAvailability(site.id, from, to)).find((a) => a.itemId === seat)?.available
 
@@ -43,7 +48,25 @@ for (const rail of RAILS) {
       // The guest closes the tab and never pays; 16 minutes pass.
       await page.goto('about:blank')
       backdate('Reservation', reservationId, { createdAt: true, updatedAt: true }, 16)
-      const swept = await runCleanup(site.id)
+      let swept = await runCleanup(site.id)
+
+      if (driver.openCheckoutSurvivesCleanup) {
+        // This provider cannot close a hosted checkout (Mollie: `isCancelable: false`), so while it
+        // still reports the payment OPEN the booking must be kept — deleting it would lose a late
+        // payment's booking. It is reaped once the provider says the payment is dead.
+        expect(swept, `cleanup while the provider says open: ${JSON.stringify(swept)}`).toMatchObject({
+          deleted: 0,
+          skipped: 1,
+          siteId: site.id,
+        })
+        expect((await prisma.reservation.findUnique({ where: { id: reservationId } }))?.status).toBe('processing')
+        expect(await taken(), 'the seat stays held while the checkout can still be paid').toBe(false)
+        // The payment dies at the provider. (Mollie expires it 15 minutes after creation; a test
+        // cannot wait for that, so the guest backing out stands in for the expiry.) No webhook.
+        await driver.open(page, checkout.paymentRef)
+        await driver.fail(page, { returns: false })
+        swept = await runCleanup(site.id)
+      }
 
       expect(swept, `cleanup: ${JSON.stringify(swept)}`).toMatchObject({ deleted: 1, siteId: site.id })
       expect(await prisma.reservation.findUnique({ where: { id: reservationId } }), 'the stale row is gone').toBeNull()

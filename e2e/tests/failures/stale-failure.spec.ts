@@ -38,7 +38,7 @@ for (const rail of RAILS) {
       const tab = () => prisma.tableTab.findUniqueOrThrow({ where: { id: at.tabId } })
 
       // Attempt A: the card is declined on the hosted page; the failure event reopens the tab.
-      const [a] = await createCheckouts(context, at.createBody)
+      const [a] = await createCheckouts(context, rail, at.createBody)
       expect(a, `create A: ${JSON.stringify(a)}`).toMatchObject({ http: 200 })
       await page.goto(a!.checkoutUrl!)
       await driver.onCheckout(page)
@@ -51,7 +51,7 @@ for (const rail of RAILS) {
       })
 
       // Attempt B: the party pays again and is on the hosted page.
-      const [b] = await createCheckouts(context, at.createBody)
+      const [b] = await createCheckouts(context, rail, at.createBody)
       expect(b, `create B: ${JSON.stringify(b)}`).toMatchObject({ http: 200 })
       expect(b!.paymentRef).not.toBe(a!.paymentRef)
       expect(await tab()).toMatchObject({ status: 'pending_payment', paymentRef: b!.paymentRef })
@@ -89,7 +89,7 @@ for (const rail of RAILS) {
       const at = await reservationToPayStep(page, context, rail, 'f4-stale')
       const reservation = () => prisma.reservation.findUniqueOrThrow({ where: { id: at.reservationId } })
 
-      const results = await createCheckouts(context, at.createBody, 2)
+      const results = await createCheckouts(context, rail, at.createBody, 2)
       const refs = [...new Set(results.filter((r) => r.http === 200).map((r) => r.paymentRef!))]
       const live = (await reservation()).paymentRef!
       const orphan = refs.find((r) => r !== live)

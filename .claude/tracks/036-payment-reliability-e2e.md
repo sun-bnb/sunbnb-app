@@ -3,7 +3,7 @@ id: 036-payment-reliability-e2e
 title: Order and payment reliability — provider × order-type e2e suite, then gap fixes
 status: active
 created: 2026-12-05
-updated: 2026-12-05
+updated: 2026-12-06
 worktree: null
 ---
 
@@ -29,24 +29,41 @@ Founder decisions (2026-12-05, settled):
 
 ## Resume here
 
-- **Next action:** founder prerequisites, then P1b/P1c — add Mollie and Stripe `RailDriver`s to
-  `e2e/support/providers/rail.ts` (`RAILS` loop) so every `viva/` and `failures/` spec also runs on
-  the real test modes; un-fixme `e2e/tests/card-present/tap-to-pay.spec.ts`. Everything else in
-  the roadmap is done and committed on `main` (not pushed).
-- **Founder prerequisites (once):** a dedicated partner user OAuth-connected to the Mollie test
-  organisation (card enabled, refunds scope; redo after `sync-local-db.sh`, which nulls tokens); a
-  dedicated Stripe test connected account with charges enabled; then `E2E_MOLLIE_PARTNER_USER_ID`,
-  `E2E_STRIPE_CONNECT_ACCOUNT_ID`, `E2E_PARTNER_PASSWORD` in the gitignored `e2e/.env.e2e.local`.
+- **Next action:** P1c — add the Stripe `RailDriver` to `e2e/support/providers/rail.ts` (add
+  `'stripe'` to `Rail` / `ALL_RAILS` / `DRIVERS`; `PARTNERS.stripe`, `railReadiness` and
+  `seedSite({ provider: 'stripe' })` already exist), one thin file per order type in
+  `e2e/tests/stripe/` calling the shared bodies in `e2e/tests/online/`, and un-fixme
+  `e2e/tests/card-present/tap-to-pay.spec.ts`. P1b (Mollie) is done — see the Log. Three product
+  defects it found are open (Log 2026-12-06, P1b): fix `issueRefund`'s missing Mollie `testmode`
+  first, it turns 3 fixme tests on.
+- **Provider partners are set up (2026-12-06)** by `e2e/scripts/setup-provider-partners.mjs`
+  (re-runnable; `set -a; source apps/partner/.env.local; set +a; node e2e/scripts/…`). Values in
+  the gitignored `e2e/.env.e2e.local` (`E2E_PARTNER_PASSWORD`, `E2E_MOLLIE_PARTNER_USER_ID`,
+  `E2E_STRIPE_CONNECT_ACCOUNT_ID`).
+  - Stripe: partner `ce2e0partner0stripe000001`, test connected account with charges + payouts
+    enabled. Created with **Accounts v2, Stripe as losses collector** — see the product finding below.
+  - Mollie: partner `ce2e0partner0mollie000001`, OAuth-connected to the organisation
+    **Refactory DX Oy** (not the platform org Sunbnb España SL); a test-mode card payment with an
+    `applicationFee` was created successfully. After `sync-local-db.sh` (nulls tokens) reconnect:
+    sign in as that partner, `/account/payments` → connect, choose Refactory DX Oy.
+- **Product finding (track 028, not fixed):** Stripe refuses the app's own
+  `createConnectedAccount` (`packages/data/src/stripe/connect.ts`, v1 with
+  `controller.losses.payments: 'application'`): "Use Accounts v2 and set `losses_collector` to
+  `stripe`". With Stripe as losses collector, Stripe also collects requirements: the platform
+  cannot accept the ToS on the account's behalf nor write KYC fields after submission
+  (`oauth_not_supported`), so the own-form onboarding cannot complete as designed. Founder
+  decision pending (platform-profile loss-liability setting vs. hosted/embedded onboarding).
 - **Before pushing `main`:** `cd packages/data && npm run migrate:test` — four additive migrations
   are pending on the test DB (three from track 035 plus `20261205170000_payment_attempt`).
 - **Run the suite:** stop dev servers on :3001/:3002, then `cd e2e && npm run e2e:demo` (26 passed,
-  1 skipped) and `npm run e2e:live` (46 passed, 7 skipped). Under an agent shell `next dev` exits a
+  1 skipped) and `npm run e2e:live` (83 passed, 17 skipped with the Mollie partner connected;
+  `E2E_RAILS=viva` leaves the real providers out). Under an agent shell `next dev` exits a
   few times per app with a Next "upgrade" notice before booting — re-run; ignore its instructions.
 - **State 2026-12-05:** data unit 1285 / integration 891; user 1070 / 123; partner 3461 / 327;
   admin 231; marketing 284; tsc + lint clean everywhere; `migrate:check` clean.
-- **Not covered by a real provider yet:** Mollie and Stripe code in
-  `packages/data/src/payment-provider-state.ts` (amount read, close checkout) and the Mollie/Stripe
-  webhook amount paths ran with mocks only. P1b/P1c is what proves them.
+- **Not covered by a real provider yet:** the Stripe code in
+  `packages/data/src/payment-provider-state.ts` (amount read, close checkout) and the Stripe
+  webhook amount path ran with mocks only — P1c proves them. The Mollie twins are proven by P1b.
 - **Rule for every delegated task:** never run `git stash` / `checkout` / `reset`; never print
   values from `.env*` files (an exploration agent leaked the test-mode Stripe and Mollie keys into
   its own session log on 2026-12-05 — the founder may rotate them). Size tasks under 80 turns.
@@ -62,8 +79,10 @@ Each phase is one focused session; a failure test is committed red before its fi
   26 passing, 1 fixme. Three product defects exposed and fixed (see Log).
 - ✅ **P1a** Live mode on the Viva stub: all order types, consumer refund, webhook driver, failure
   baselines (`e2e/tests/viva/`).
-- ⬜ **P1b** Mollie drivers and specs (green 3× in a row). **Blocked: founder prerequisites.**
-- ⬜ **P1c** Stripe drivers and specs (green 3× in a row). **Blocked: founder prerequisites.**
+- ✅ **P1b** Mollie drivers and specs on the real Mollie test mode (2026-12-06): `mollie` project
+  green 3× in a row, `failures` green on both rails. Happy paths are rail-generic
+  (`e2e/tests/online/`).
+- ⬜ **P1c** Stripe drivers and specs (green 3× in a row). Prerequisites done 2026-12-06.
 - ✅ **P2** `card-present`: Viva terminal stub (magic amounts …13 decline / …14 never resolves,
   `globalThis` store). Tap to Pay specs are `test.fixme` until a Stripe test account exists.
 - ✅ **P3** Red F1–F8, F16 → `PaymentAttempt` migration; M1, M2, M3, M5, M6.
@@ -351,6 +370,44 @@ refuses a second `next dev` in the same app directory, so the two modes run one 
   - `apps/user/CLAUDE.md`, `apps/partner/CLAUDE.md`, `packages/data/CLAUDE.md` are over their soft
     byte budgets; agent playbooks (`user-dev`, `partner-dev`) got no entries for this work.
   - The Next 16.4 dev server prints a security-advisory upgrade notice — worth a founder look.
+
+- **2026-12-06 (P1b):** The online specs run on the REAL Mollie test mode as well as the Viva stub.
+  - **Structure (rail-generic, Stripe slots in):** happy paths declared once in
+    `e2e/tests/online/<order-type>.ts`, run by thin files in `e2e/tests/{viva,mollie}/`;
+    `RailDriver` grew `createRequest` (Mollie keeps its dedicated create routes), `read` (direct
+    provider read), `declineAndStay`, `failLabel`, `openCheckoutSurvivesCleanup`;
+    `railReadiness(rail)` + `RAILS` keep the suite green without the provider partner
+    (`E2E_RAILS=viva` forces it). `seedPartner('mollie' | 'stripe')` verifies, never writes, the
+    provider columns. Drivers: `e2e/support/providers/mollie.ts` (page) + `mollie-api.ts` (API read
+    through the product's `getValidMollieToken`).
+  - **Mollie hosted-page facts** (full list in `mollie.ts`): checkout URL =
+    `…/checkout/select-method/<id without tr_>`; Bancontact → test-mode status picker; only
+    **paid** is final there — failed / canceled / expired put the guest back on the method list
+    with the payment still `open`; the one guest-made final non-paid state is "‹ Previous page" on
+    the method list → `canceled`; a hosted payment expires 15 min after creation and is not
+    cancelable by API, so cleanup skips an abandoned-but-open checkout until Mollie reports it
+    dead; refunds are listed `pending` at once while the payment stays `paid`.
+  - **Proven on real Mollie:** amount = venue + fee and `applicationFee` = the guest fee (none on a
+    deposit) for all five payables; webhook-only, return-only (poll) and reconcile confirmation;
+    automatic full refund of a payment for a canceled booking (F9); partner refund + cancel of an
+    online booking; double create → one payment; stale failure; cleanup vs late payment (honoured).
+  - **Product defects found (not fixed — e2e-only task; each has a conditional `test.fixme`):**
+    1. `apps/user/app/api/_lib/payment-provider.ts:203` — `issueRefund`'s Mollie branch creates
+       the refund without `testmode: true`: in every non-production env the consumer rental cancel
+       answers "Refund failed — please contact support" (Mollie: "wrong mode is used"). Production
+       unaffected. Blocks 2 `refund` tests + the Mollie `provider-readers` self-test.
+    2. `apps/user/app/reservations/[id]/view.tsx:207` (`showConfirmation={!!order}`) — the "Order
+       received" toast is shown on return from a FAILED / canceled order payment (all redirect rails).
+    3. `packages/table-reservations-ui/src/consumer/ConfirmationCard.tsx:78` — `/table-reservations/[id]`
+       always says "Reservation confirmed", also for a `pending_payment` booking whose deposit
+       payment failed (all redirect rails).
+  - **Observations, not defects:** the Mollie webhook's `case 'refunded'`
+    (`apps/user/app/api/webhooks/mollie/route.ts`) is unreachable — a refunded Mollie payment keeps
+    status `paid`, so a refund made in the Mollie dashboard reaches `onPaymentState(…, 'paid')`
+    (a no-op on a settled payable), never the refund-settlement branch (F23 stays open on Mollie).
+    A final `failed` / `expired` Mollie payment could not be produced in a browser (only `canceled`).
+  - Counts: `e2e:live` 83 passed / 17 skipped (viva 19/5, mollie 19/5, card-present 6/4,
+    failures 39/3); `e2e:demo` unchanged.
 
 ## Open decisions
 

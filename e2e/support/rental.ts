@@ -36,3 +36,46 @@ export async function rentItemsAndPayNow(
   await form.locator('#guest-email').fill(email)
   await form.getByRole('button', { name: 'Pay now', exact: true }).click()
 }
+
+/**
+ * "Cancel booking" on a rental's page (`cancelRentalBooking`). `canceled` = the page shows the
+ * group canceled; `refund_failed` = the action answered "Refund failed — please contact support"
+ * (the provider refused the refund: nothing was canceled).
+ */
+export async function cancelRentalOnItsPage(
+  page: Page,
+  bookingId: string,
+  anonId: string,
+): Promise<'canceled' | 'refund_failed'> {
+  await page.goto(`/reservations/rental/${bookingId}?anonId=${anonId}`)
+  const cancel = page.getByRole('button', { name: 'Cancel booking' })
+  await expect(cancel).toBeVisible({ timeout: 45_000 })
+  await hydrated(cancel)
+  await cancel.click()
+  const canceled = page.getByText('Canceled', { exact: true })
+  const refundFailed = page.getByText('Refund failed — please contact support')
+  await expect(canceled.or(refundFailed).first()).toBeVisible({ timeout: 30_000 })
+  if (await refundFailed.isVisible()) return 'refund_failed'
+  await expect(cancel).toHaveCount(0)
+  return 'canceled'
+}
+
+/**
+ * PRODUCT DEFECT (found by track 036 P1b, 2026-12-06; not fixed — product code is out of the e2e
+ * scope). apps/user/app/api/_lib/payment-provider.ts:203-206 — `issueRefund`'s Mollie branch calls
+ * `client.paymentRefunds.create({ paymentId, amount })` WITHOUT `testmode: true`, although the
+ * payment is fetched with it one line earlier (`getMolliePaymentForRefund`, _lib/mollie.ts:152).
+ * With an OAuth token Mollie then answers "Payment tr_… exists, but the wrong mode is used. Try
+ * switching live / test API keys." So in every NON-production environment (local, preview,
+ * test.sunbnb.app — all Mollie test mode) a consumer-side full refund on the Mollie rail fails:
+ * `cancelRentalBooking` returns "Refund failed — please contact support" and the booking stays
+ * `complete`. Production (live mode, no flag needed) is not affected. The data-layer twin
+ * (`refundMolliePayment`, packages/data/src/refund.ts:166) and the partner twin
+ * (apps/partner/app/api/_lib/mollie.ts:524) both pass the flag.
+ * Expected: the refund is created and the group is canceled. Fix: add
+ * `...(isTestMode() && { testmode: true })` to that call.
+ */
+export const MOLLIE_CONSUMER_REFUND_TESTMODE_DEFECT =
+  'PRODUCT DEFECT apps/user/app/api/_lib/payment-provider.ts:203 — issueRefund (Mollie) creates the refund without ' +
+  '`testmode: true`: in Mollie test mode the consumer cancel answers "Refund failed — please contact support" ' +
+  '(see MOLLIE_CONSUMER_REFUND_TESTMODE_DEFECT in support/rental.ts)'

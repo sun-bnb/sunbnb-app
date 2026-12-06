@@ -59,15 +59,18 @@ for (const rail of RAILS) {
     const afterPaid = await group()
     const revived = afterPaid.every((b) => b.status === 'complete')
 
-    // Did the money go back? The group still holds the ref, so the provider's own "reversal"
-    // event reaches it: the webhook writes `refunded` only when the RE-FETCHED payment is refunded.
+    // Did the money go back? Where the provider can be asked, ask it. Otherwise (the stub): the
+    // group still holds the ref, so the provider's own "reversal" event reaches it — the webhook
+    // writes `refunded` only when the RE-FETCHED payment is refunded.
     if (providerPaid) expect(await driver.deliver(checkout.paymentRef, 'refunded')).toEqual([200])
     const final = await group()
-    const refunded = providerPaid && final.every((b) => b.status === 'refunded')
+    const refunded =
+      providerPaid &&
+      (driver.read ? (await driver.read(checkout.paymentRef)).refunded : final.every((b) => b.status === 'refunded'))
     const invoices = await prisma.invoice.findMany({ where: { paymentRef: checkout.paymentRef } })
     const observed =
       `provider paid: ${providerPaid}; after the paid event: [${afterPaid.map((b) => b.status).join(', ')}]; ` +
-      `after the reversal event: [${final.map((b) => b.status).join(', ')}]; invoices under the ref: ${invoices.length}; ` +
+      `after the reversal event: [${final.map((b) => b.status).join(', ')}]; refunded at the provider: ${refunded}; invoices under the ref: ${invoices.length}; ` +
       `stock [kayak, board]: ${JSON.stringify(await stock())}; confirmation emails: ${emailsTo(email, RENTAL_CONFIRMATION_SUBJECT).length}`
     console.log(`[F9 ${rail}] ${observed}`)
 

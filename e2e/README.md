@@ -32,8 +32,10 @@ runs as two separate passes, each booting its own servers:
 | `live` | `viva`, `card-present` (2) · `mollie`, `stripe`, `failures` (1) | as shown |
 
 A project is a directory; a directory that does not exist yet just has no tests (today: `smoke`,
-`demo`, `free`, `cash` in demo mode; `viva`, `card-present`, `failures` in live mode — `mollie`,
-`stripe` are still to come). Criticality is the `@critical` tag. The old `tests/layer-N/` scaffolds
+`demo`, `free`, `cash` in demo mode; `viva`, `card-present`, `mollie`, `failures` in live mode —
+`stripe` is still to come). The online happy paths are written ONCE, rail-generic, in
+`tests/online/*.ts`; `tests/viva/` and `tests/mollie/` hold one thin file per order type that
+calls them with the rail. Criticality is the `@critical` tag. The old `tests/layer-N/` scaffolds
 (`test.fixme` placeholders, [LAYERS.md](./LAYERS.md)) belong to no project and are not run; they
 are folded into this grouping as the track proceeds.
 
@@ -48,6 +50,8 @@ npm run e2e:critical        # @critical tests, demo mode
 npm run e2e:smoke           # boot smoke only
 E2E_MODE=demo npx playwright test --project=demo     # one project
 E2E_MODE=live npx playwright test --project=viva --project=card-present   # live mode, stub rails only
+E2E_MODE=live npx playwright test --project=mollie                        # the real Mollie test mode
+E2E_RAILS=viva npm run e2e:live                                           # live pass without the real providers
 npm run e2e:headed / :ui / :report
 ```
 
@@ -74,9 +78,11 @@ cd apps/user && bash -c "set -a; source .env.local; source ../../e2e/env/demo.en
   `VIVA_MODE=stub`, dummy cron / reconcile / Stripe-webhook secrets, `EMAIL_OUTBOX_FILE`; live
   adds `VIVA_STUB_AUTO_PAY=false` (the stub checkout waits for the test) and
   `VIVA_STUB_RESOLVE_AFTER_MS=2000` (the terminal stub's approve delay). Real provider
-  prerequisites (from P1b) go in the gitignored `e2e/.env.e2e.local`.
+  prerequisites are the persistent provider partners in the dev DB plus the gitignored
+  `e2e/.env.e2e.local` — see "Real provider test modes" below.
 - **`global-setup.ts`** — dev DB reachable → mode probe on both apps → sweep leftovers → upsert the
-  persistent e2e partner(s) of the mode (demo: `demo`; live: `viva`) → empty the email outbox → warm up the heavy routes (Turbopack's
+  persistent e2e partner(s) of the mode (demo: `demo`; live: `viva`, and — verified, never written —
+  every real-provider partner that is connected; a rail that is not ready is reported and skipped) → empty the email outbox → warm up the heavy routes (Turbopack's
   first compile is not charged to a test). **`global-teardown.ts`** sweeps again (`E2E_KEEP=1`
   keeps the rows of a failed run).
 - **Dev database, self-cleaning.** The suite runs on the developer's local dev DB (never
@@ -110,7 +116,8 @@ support/
   env.ts               # mode, app URLs, overlay parser, outbox path
   prisma.ts            # PrismaClient bound to the dev DB (not @repo/data); db.ts = raw psql()
   ids.ts               # e2eId() / guestEmail()
-  seed.ts              # seedPartner('demo' | 'viva'), seedSite({ provider, paid, price, fee, code, slug,
+  seed.ts              # seedPartner('demo' | 'viva' | 'mollie' | 'stripe'), providerPartnerState,
+                       # seedSite({ provider, paid, price, fee, code, slug,
                        # features, fees… }), seedSeats, seedProducts, seedRentalItems, seedRestaurant
                        # (tables, menu, hours, deposit), seedReservation, seedEmployee, seedManageToken,
                        # seedVivaTerminal
@@ -129,9 +136,12 @@ support/
   cron.ts              # runReconcile(siteId), runCleanup(siteId), runCollectReconcile(siteId) — all
                        # REQUIRE an e2e site id (`?siteId=` scope); backdate (e2e-owned rows only)
   payables.ts          # the five online payables driven to the pay step / the hosted checkout, per
-                       # rail; createCheckouts (concurrent POST /api/payment/create)
-  providers/rail.ts    # RailDriver: one interface per online rail (today: viva) — failure specs
-                       # loop over RAILS
+                       # rail; createCheckouts(context, rail, body, times) — concurrent creates on the
+                       # rail's own route; expectProviderCharge
+  providers/rail.ts    # RailDriver: one interface per online rail (viva, mollie); railReadiness(rail);
+                       # RAILS = the rails that can run here — failure specs loop over it
+  providers/mollie.ts  # the real Mollie TEST hosted page (every Mollie selector), webhook delivery
+  providers/mollie-api.ts # read a payment / its refunds straight from the Mollie API
   outbox.ts            # read the JSONL email outbox
   invariants.ts        # assertSettled(payable), assertNoOrphans(siteId), public availability reads
 tests/
@@ -149,17 +159,19 @@ tests/
   cash/walk-in.spec.ts      # manage grid cash walk-in; refund (till void + credit note)
   cash/rental.spec.ts       # cash walk-in rental
   cash/tab.spec.ts          # staff settle a dine-in tab in cash (kitchen screen)
-  # ── live mode ──
-  viva/sunbed-web.spec.ts       # Pay → return (+ late webhook); webhook only; return only
-  viva/sunbed-qr.spec.ts        # /q/[site]/[unit]
-  viva/fnb-order.spec.ts        # paid order; declined order → payment_failed
-  viva/dine-in-tab.spec.ts      # two rounds, claim, pay, receipt (+ expected fail: paid screen after return)
-  viva/rental.spec.ts           # two items, one payment (+ expected fail: anonymous landing page)
-  viva/table-deposit.spec.ts    # deposit held, no fee (isvAmount 0), no invoice
-  viva/refund.spec.ts           # rental "Cancel booking" → full refund, GUEST credit note
-                                # (+ expected fail: stock not freed, G8; 2 fixme)
-  viva/failure-baseline.spec.ts # declined (poll / webhook only), forged webhook, duplicate webhook ×3,
-                                # 3 concurrent webhooks (+ expected fail: duplicate emails, G14)
+  # ── live mode: online happy paths, one body per order type, run per rail ──
+  online/sunbed-web.ts          # Pay → return (+ late webhook); webhook only; return only
+  online/sunbed-qr.ts           # /q/[site]/[unit]
+  online/fnb-order.ts           # paid order; declined order → payment_failed
+  online/dine-in-tab.ts         # two rounds, claim, pay, receipt; the paid screen after the return
+  online/rental.ts              # two items, one payment; the anonymous landing page
+  online/table-deposit.ts       # deposit held, no fee (no platform cut on the payment), no invoice
+  online/refund.ts              # rental "Cancel booking" → full refund, GUEST credit note, stock freed;
+                                # partner refund of an online sunbed booking (real rails only); 1 fixme
+  online/failure-baseline.ts    # failed / canceled (poll / webhook only), declined-then-retried (Mollie), forged
+                                # webhook, duplicate webhook ×3, 3 concurrent webhooks
+  viva/<order-type>.spec.ts     # thin: `<fn>('viva')`   — the in-repo Viva stub
+  mollie/<order-type>.spec.ts   # thin: `<fn>('mollie')` — the real Mollie test mode (1 worker, 1 retry)
   card-present/viva-terminal.spec.ts # approve, decline (…13), never resolves (…14) + cancel, wrong
                                      # terminal, the manage-grid modal (+ expected fail: partner refund)
   card-present/tap-to-pay.spec.ts    # all fixme — needs E2E_STRIPE_CONNECT_ACCOUNT_ID
@@ -193,7 +205,68 @@ write failing right after a provider call) are `it.fails` in
   endpoint: "paid" = the test pressed Pay (`tryPay` is `false` when the page no longer lets the
   guest pay), "refunded" = `orphanRefunded` (a probe row + a reversal event, only for a ref no
   payable holds) or, when a payable holds the ref, a reversal event and that payable's status.
-- **Rails.** Specs loop over `RAILS` (`providers/rail.ts`); add the Mollie / Stripe drivers there.
+- **Rails.** Specs loop over `RAILS` (`providers/rail.ts`): `viva` always, `mollie` when its
+  partner is connected. On a real rail "paid" / "refunded" are direct reads of the provider
+  (`RailDriver.read`, `orphanRefunded`); add the Stripe driver there.
+
+### Real provider test modes (`mollie`; `stripe` from P1c)
+
+The `mollie` project and the `mollie` leg of `failures` run against the REAL Mollie test mode
+(the app uses Mollie test mode whenever its env is not production).
+
+- **Prerequisite — a connected e2e partner.** `e2e/scripts/setup-provider-partners.mjs` creates the
+  persistent partners `ce2e0partner0mollie000001` / `ce2e0partner0stripe000001` and reports their
+  state (`set -a; source apps/partner/.env.local; set +a; node e2e/scripts/setup-provider-partners.mjs`
+  from the repo root). The Mollie OAuth grant needs a human once: sign in to the partner app as
+  `mollie@partner.e2e.sunbnb.invalid` (password in `e2e/.env.e2e.local`) and connect at
+  `/account/payments`. `sync-local-db.sh` nulls the tokens — reconnect after it.
+- **The suite never writes those partners' provider columns.** `seedPartner('mollie' | 'stripe')`
+  only verifies the row (`providerPartnerState`: booleans, a token never leaves the DB) and upserts
+  the PRO subscription. Sites are created under the partner with `Site.paymentProvider` set; the
+  sweep deletes their sites and invoices like any other e2e partner's, never the partner row.
+- **No partner, no failure.** `railReadiness('mollie')` is false when the row is missing or not
+  connected: every `tests/mollie/*` file is skipped with the reason, `RAILS` leaves the rail out and
+  global setup prints one line. `E2E_RAILS=viva` forces that. A partner that looks connected but
+  whose token Mollie rejects aborts the run in global setup with the reconnect hint.
+- **The hosted page** (all selectors and the full description in `support/providers/mollie.ts`):
+  the create routes return `https://www.mollie.com/checkout/select-method/<id>` — `<id>` is the
+  payment id without `tr_`. The driver picks **Bancontact**, which goes straight to the test-mode
+  status picker (radios `final_state` = open / paid / failed / canceled / expired, then
+  "Continue"); Card would ask for card data, iDEAL for a bank first.
+  - **Paid** is final and redirects the browser to the payment's `redirectUrl`.
+  - **failed / canceled / expired on the picker are NOT final**: Mollie puts the guest back on the
+    method list and the payment stays `open` (`declineAndStay`). A final `failed` / `expired`
+    cannot be produced from the hosted page.
+  - The one final non-paid outcome a guest can produce is backing out — **"‹ Previous page" on
+    the method list → `canceled`**, and the browser is redirected to the `redirectUrl` too. That
+    is `RailDriver.fail` on this rail (the product treats canceled / failed / expired alike).
+  - `{ returns: false }` (the guest never comes back): the redirect is a hop of a form POST, which
+    Playwright cannot route, so the driver sends the POST itself without following the redirect
+    and hands the browser a blank page.
+  - A hosted payment **expires 15 minutes after creation** and **cannot be canceled through the
+    API** (`isCancelable: false`): the 15-minute cleanup skips a booking whose payment Mollie
+    still reports open and reaps it on a later run (`openCheckoutSurvivesCleanup`); "the product
+    closed the checkout" never happens on this rail — a payment for something no longer payable
+    is taken and refunded automatically.
+- **Webhooks are delivered by the test** (Mollie cannot reach `local.sunbnb.app`): a form POST
+  `id=tr_…` to `/api/webhooks/mollie`. The handler re-fetches the payment, so the state must
+  really exist at Mollie first; `deliver(ref, 'paid' | 'failed' | 'refunded')` — the event name is
+  only a label on this rail. Without a webhook the return page's status poll confirms the payment.
+- **Reading Mollie** (`support/providers/mollie-api.ts`): status, amount, `applicationFee` (= the
+  guest service fee; none on a table deposit) and refunds of a payment, with the partner's OAuth
+  token obtained through the product's own `getValidMollieToken` (refresh under its advisory
+  lock). Refunds are real test-mode API calls: a refund is listed at once as `pending` while the
+  payment stays `paid` with `amountRefunded` 0.00 until Mollie processes it, so "refunded" counts
+  the listed refunds.
+- One worker and `retries: 1` (shared provider account, a third-party page); `failures` never retries.
+- **Conditional `test.fixme` for product defects** (2026-12-06): the test runs up to the exact
+  symptom and only then marks itself fixme with the file:line, so it runs to the end as soon as
+  the product is fixed. Today: the consumer rental cancel on Mollie test mode ("Refund failed" —
+  `issueRefund` omits `testmode`, see `MOLLIE_CONSUMER_REFUND_TESTMODE_DEFECT` in
+  `support/rental.ts`; 2 tests in `online/refund.ts` + the Mollie leg of
+  `failures/provider-readers`), and on every rail the "Order received" toast and the
+  "Reservation confirmed" heading shown after a payment that failed (`online/fnb-order.ts`,
+  `online/table-deposit.ts`).
 
 ### Live mode on the Viva stub (`viva`, `card-present`)
 

@@ -18,8 +18,19 @@ import { e2eId } from './ids'
  * synthetic, "verified" Viva merchant — what `createOnlineCheckout` (`vivaMerchantId` +
  * `vivaVerificationStatus === 'verified'`), the readiness rules (`vivaAccountId` too) and the
  * card-present `collect.start` (`vivaMerchantId`) read. No real Viva account exists behind it.
+ *
+ * `mollie` / `stripe` = live mode on the provider's REAL test mode. These two partners are NOT
+ * created here: `e2e/scripts/setup-provider-partners.mjs` creates them and a human connects the
+ * provider (Mollie OAuth at /account/payments; a Stripe test connected account). The suite never
+ * writes their provider columns — see `PROVIDER_PARTNERS` / `providerPartnerState`.
  */
-export type PartnerKind = 'demo' | 'viva'
+export type PartnerKind = 'demo' | 'viva' | 'mollie' | 'stripe'
+
+/** The kinds whose partner row is connected to a real provider account (never upserted by the suite). */
+export type ProviderPartnerKind = 'mollie' | 'stripe'
+export const PROVIDER_PARTNERS: readonly ProviderPartnerKind[] = ['mollie', 'stripe']
+export const isProviderPartner = (kind: PartnerKind): kind is ProviderPartnerKind =>
+  (PROVIDER_PARTNERS as readonly string[]).includes(kind)
 
 export interface PartnerHandle {
   kind: PartnerKind
@@ -44,10 +55,23 @@ export const PARTNERS: Record<PartnerKind, PartnerHandle> = {
     email: 'viva@partner.e2e.sunbnb.invalid',
     company: 'E2E Viva Beach SL',
   },
+  // Keep in step with PARTNERS in scripts/setup-provider-partners.mjs.
+  mollie: {
+    kind: 'mollie',
+    userId: 'ce2e0partner0mollie000001',
+    email: 'mollie@partner.e2e.sunbnb.invalid',
+    company: 'E2E Mollie Beach SL',
+  },
+  stripe: {
+    kind: 'stripe',
+    userId: 'ce2e0partner0stripe000001',
+    email: 'stripe@partner.e2e.sunbnb.invalid',
+    company: 'E2E Stripe Beach SL',
+  },
 }
 
 /** Provider columns of the persistent partner of a rail (`PartnerAccount`). */
-const PARTNER_PROVIDER_COLUMNS: Record<PartnerKind, Record<string, unknown>> = {
+const PARTNER_PROVIDER_COLUMNS: Record<Exclude<PartnerKind, ProviderPartnerKind>, Record<string, unknown>> = {
   demo: {},
   viva: {
     paymentProvider: 'viva',
@@ -60,7 +84,61 @@ const PARTNER_PROVIDER_COLUMNS: Record<PartnerKind, Record<string, unknown>> = {
 export const E2E_VAT = 21
 export const DEFAULT_FEE = 0.49
 
-/** Upsert the persistent partner of a rail. Called once per run from global setup (not per worker). */
+// ─── Real-provider partners: verified, never written ─────────────────────────
+
+export const PROVIDER_SETUP_HINT =
+  'run `set -a; source apps/partner/.env.local; set +a; node e2e/scripts/setup-provider-partners.mjs` ' +
+  'from the repo root and follow what it prints (Mollie: sign in to the partner app as the Mollie e2e ' +
+  'partner and connect at /account/payments)'
+
+export interface ProviderPartnerState {
+  ready: boolean
+  /** Why not, in one line (empty when ready). */
+  reason: string
+}
+
+/**
+ * What a provider partner's row looks like, as booleans only (a token never leaves the database).
+ * The SQL is shared by the async check (global setup, `seedPartner`) and the synchronous one
+ * (`providers/rail.ts`, which must decide `RAILS` while the spec files are being collected).
+ */
+export const PROVIDER_PARTNER_STATE_SQL = (kind: ProviderPartnerKind): string =>
+  kind === 'mollie'
+    ? `SELECT (payment_provider = 'mollie') AND (mollie_access_token IS NOT NULL) AND (mollie_refresh_token IS NOT NULL)
+              AND (mollie_profile_id IS NOT NULL) AND (mollie_onboarding_status = 'completed')
+         FROM "PartnerAccount" WHERE user_id = '${PARTNERS.mollie.userId}';`
+    : `SELECT (payment_provider = 'stripe') AND (stripe_connect_account_id IS NOT NULL)
+              AND COALESCE(stripe_connect_charges_enabled, false)
+         FROM "PartnerAccount" WHERE user_id = '${PARTNERS.stripe.userId}';`
+
+/** Turn the one-cell answer of `PROVIDER_PARTNER_STATE_SQL` ('t' | 'f' | '') into a state. */
+export function providerPartnerStateOf(kind: ProviderPartnerKind, cell: string): ProviderPartnerState {
+  const answer = cell.trim()
+  if (answer === 't') return { ready: true, reason: '' }
+  const what =
+    answer === ''
+      ? `the ${kind} e2e partner (${PARTNERS[kind].userId}) does not exist in the dev database`
+      : `the ${kind} e2e partner (${PARTNERS[kind].userId}) is not connected to ${kind === 'mollie' ? 'Mollie (OAuth tokens / profile / onboarding)' : 'a charges-enabled Stripe test account'}`
+  return { ready: false, reason: `${what} — ${PROVIDER_SETUP_HINT}` }
+}
+
+export async function providerPartnerState(kind: ProviderPartnerKind): Promise<ProviderPartnerState> {
+  const rows = await prisma.$queryRawUnsafe<Array<Record<string, boolean | null>>>(
+    PROVIDER_PARTNER_STATE_SQL(kind).replace(/;\s*$/, ''),
+  )
+  const value = rows[0] ? Object.values(rows[0])[0] : undefined
+  return providerPartnerStateOf(kind, value === undefined ? '' : value ? 't' : 'f')
+}
+
+/**
+ * Make the persistent partner of a rail usable. Called once per run from global setup.
+ *
+ * `demo` / `viva`: upsert User + PartnerAccount (+ the synthetic provider columns).
+ * `mollie` / `stripe`: the row is connected to a REAL provider account by a human — NOTHING on the
+ * User / PartnerAccount is written here (an upsert must never null or overwrite the Mollie tokens
+ * or the Stripe connect columns). The row is only verified; a missing / disconnected one throws
+ * with the setup hint. Every kind gets its PRO subscription upserted.
+ */
 export async function seedPartner(kind: PartnerKind): Promise<PartnerHandle> {
   const partner = PARTNERS[kind]
   const plan = await prisma.subscriptionPlan.findUnique({ where: { tier: 'PRO' } })
@@ -68,30 +146,35 @@ export async function seedPartner(kind: PartnerKind): Promise<PartnerHandle> {
     throw new Error('No SubscriptionPlan row with tier PRO in the dev database — seed the plans first.')
   }
 
-  await prisma.user.upsert({
-    where: { id: partner.userId },
-    update: {},
-    create: { id: partner.userId, email: partner.email, name: `E2E ${kind} partner` },
-  })
-  await prisma.partnerAccount.upsert({
-    where: { userId: partner.userId },
-    update: { isTestAccount: true, ...PARTNER_PROVIDER_COLUMNS[kind] },
-    create: {
-      userId: partner.userId,
-      firstName: 'E2E',
-      lastName: kind,
-      email: partner.email,
-      phoneNumber: '+34600000000',
-      company: partner.company,
-      address: 'Paseo E2E 1',
-      city: 'Málaga',
-      postalCode: '29001',
-      country: 'ES',
-      businessId: 'ESB00000000',
-      isTestAccount: true,
-      ...PARTNER_PROVIDER_COLUMNS[kind],
-    },
-  })
+  if (isProviderPartner(kind)) {
+    const state = await providerPartnerState(kind)
+    if (!state.ready) throw new Error(`[e2e] ${state.reason}`)
+  } else {
+    await prisma.user.upsert({
+      where: { id: partner.userId },
+      update: {},
+      create: { id: partner.userId, email: partner.email, name: `E2E ${kind} partner` },
+    })
+    await prisma.partnerAccount.upsert({
+      where: { userId: partner.userId },
+      update: { isTestAccount: true, ...PARTNER_PROVIDER_COLUMNS[kind] },
+      create: {
+        userId: partner.userId,
+        firstName: 'E2E',
+        lastName: kind,
+        email: partner.email,
+        phoneNumber: '+34600000000',
+        company: partner.company,
+        address: 'Paseo E2E 1',
+        city: 'Málaga',
+        postalCode: '29001',
+        country: 'ES',
+        businessId: 'ESB00000000',
+        isTestAccount: true,
+        ...PARTNER_PROVIDER_COLUMNS[kind],
+      },
+    })
+  }
   await prisma.subscription.upsert({
     where: { partnerAccountId: partner.userId },
     update: { planId: plan.id, status: 'ACTIVE' },
@@ -125,7 +208,8 @@ export interface SiteHandle {
 export interface SeedSiteInput {
   /**
    * The rail. `demo` = demo mode (the provider column is irrelevant, left at its default);
-   * `viva` writes `Site.paymentProvider = 'viva'` (the EFFECTIVE provider every route resolves).
+   * `viva` / `mollie` / `stripe` write `Site.paymentProvider` (the EFFECTIVE provider every route
+   * resolves) and file the site under that rail's persistent partner.
    * NOTE the Viva adapter refuses a zero fee on a sale (viva-adapter.ts): seed every fee > 0.
    */
   provider: PartnerKind
@@ -190,7 +274,7 @@ export async function seedSite(input: SeedSiteInput): Promise<SiteHandle> {
       type: input.paid ? 'paid' : 'unpaid',
       price: input.paid ? price : null,
       vat: E2E_VAT,
-      ...(input.provider === 'viva' ? { paymentProvider: 'viva' } : {}),
+      ...(input.provider === 'demo' ? {} : { paymentProvider: input.provider }),
       code,
       slug,
       ...(input.features ? { features: input.features } : {}),

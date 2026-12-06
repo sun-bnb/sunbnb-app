@@ -2,13 +2,20 @@ import { request, type FullConfig } from '@playwright/test'
 import { e2eMode, PARTNER_APP, USER_APP, type E2EMode } from './support/env'
 import { prisma } from './support/prisma'
 import { sweep } from './support/sweep'
-import { ensurePartners } from './support/seed'
+import { PARTNERS, ensurePartners } from './support/seed'
+import { RAILS, railDriver, railReadiness, ALL_RAILS } from './support/providers/rail'
+import { mollieApiReachable } from './support/providers/mollie-api'
 import { clearOutbox } from './support/outbox'
 import { E2E_ID_PREFIX } from './support/ids'
 
 // Runs once, after the webServers are up and before any test (track 036):
 //   1. the dev database answers,
 //   2. leftovers of a crashed run are swept and the persistent e2e partners exist,
+//      PROVIDER PREREQUISITES (live mode) — a real-provider rail (Mollie; Stripe from P1c) runs only
+//      when its persistent partner is connected in the dev database (`railReadiness`); otherwise
+//      its project is skipped with the reason and the rail is left out of `RAILS`. A partner that
+//      looks connected but whose token the provider rejects aborts the run (reconnect, or
+//      `E2E_RAILS=viva`),
 //   3. MODE PROBE — both apps must report this run's mode in `X-E2E-Mode` (set in each
 //      next.config.mjs only when E2E_MODE is in the server's env). A missing header means the
 //      server was not booted through the e2e overlay (a plain `npm run dev`); a different value
@@ -73,6 +80,13 @@ async function warmUp(mode: E2EMode): Promise<void> {
     ...(mode === 'live'
       ? [
           '/api/payment/create',
+          // The dedicated Mollie create routes and the Mollie webhook (GET → 405, but they compile).
+          '/api/payment/mollie/create-payment',
+          '/api/payment/mollie/create-rental-payment',
+          '/api/order-payment/mollie/create-payment',
+          '/api/tab-payment/mollie/create-payment',
+          `/api/table-reservations/${none}/deposit/mollie`,
+          '/api/webhooks/mollie',
           '/payment/viva/stub?ref=1000000000000000',
           '/api/payment/viva/return',
           '/api/webhooks/viva',
@@ -107,6 +121,32 @@ async function warmUp(mode: E2EMode): Promise<void> {
   }
 }
 
+/**
+ * Live mode: the stub partner is upserted; a real-provider partner is only VERIFIED (never written,
+ * see `seedPartner`) and gets its PRO subscription. A rail that is not ready is reported, not fatal.
+ */
+async function ensureLivePartners(): Promise<void> {
+  for (const rail of ALL_RAILS) {
+    const readiness = railReadiness(rail)
+    if (!readiness.ready) {
+      console.warn(`[e2e] rail "${rail}" is SKIPPED (its project and its failure tests): ${readiness.reason}`)
+      continue
+    }
+    await ensurePartners([railDriver(rail).partner])
+  }
+  if (RAILS.includes('mollie')) {
+    const api = await mollieApiReachable()
+    if (!api.ok) {
+      throw new Error(
+        `[e2e] The Mollie e2e partner (${PARTNERS.mollie.userId}) looks connected, but Mollie rejects its token ` +
+          `(${api.reason}). Reconnect it: sign in to the partner app as ${PARTNERS.mollie.email} and connect at ` +
+          `/account/payments — or run without the rail: E2E_RAILS=viva.`,
+      )
+    }
+  }
+  console.log(`[e2e] online rails of this run: ${RAILS.join(', ')}`)
+}
+
 export default async function globalSetup(_config: FullConfig): Promise<void> {
   const mode = e2eMode()
 
@@ -126,7 +166,11 @@ export default async function globalSetup(_config: FullConfig): Promise<void> {
   if (swept.sites || swept.restaurants || swept.guests || swept.invoices || swept.tokens) {
     console.log(`[e2e] swept leftovers of an earlier run: ${JSON.stringify(swept)}`)
   }
-  await ensurePartners(mode === 'demo' ? ['demo'] : ['viva'])
+  if (mode === 'demo') {
+    await ensurePartners(['demo'])
+  } else {
+    await ensureLivePartners()
+  }
   clearOutbox()
 
   await warmUp(mode)

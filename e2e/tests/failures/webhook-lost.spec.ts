@@ -207,7 +207,7 @@ for (const rail of RAILS) {
       })
       expect(await prisma.invoice.count({ where: { tableTabId: at.tabId } })).toBe(0)
       // Retry: a new provider payment can be created for the tab.
-      const [retry] = await createCheckouts(context, at.createBody)
+      const [retry] = await createCheckouts(context, rail, at.createBody)
       expect(retry, `retry: ${JSON.stringify(retry)}`).toMatchObject({ http: 200 })
       expect(retry!.paymentRef).not.toBe(at.checkout.paymentRef)
     })
@@ -250,7 +250,7 @@ for (const rail of RAILS) {
       )
 
       // Can the guest pay again? Is the table offered again?
-      const [retry] = await createCheckouts(context, at.createBody)
+      const [retry] = await createCheckouts(context, rail, at.createBody)
       const slots = await publicTableSlots(at.restaurant.id, at.date, tr.partySize)
       const slot = slots.find((s) => new Date(s.from).getTime() === tr.from.getTime())
       const released = !!slot && !!tr.tableId && slot.availableTableIds.includes(tr.tableId)
