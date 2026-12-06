@@ -9,6 +9,7 @@ import { euro } from '../../support/booking'
 import { expectProviderCharge } from '../../support/payables'
 import { railDriver, railReadiness, type Rail } from '../../support/providers/rail'
 import { assertSettled, publicRentalAvailability } from '../../support/invariants'
+import { webhook } from '../../support/remote'
 
 /**
  * <rail> / rental — online equipment rental from /sites/[id] (days mode), two items in ONE payment
@@ -89,7 +90,7 @@ export function rentalSpecs(rail: Rail): void {
     expect(stock.find((s) => s.rentalItemId === board.id)?.availableQuantity).toBe(1)
 
     // A late webhook changes nothing (no second invoice, no second email).
-    expect(await driver.deliver(checkout.paymentRef, 'paid')).toEqual([200])
+    await webhook(driver, checkout.paymentRef, 'paid')
     await assertSettled(group)
 
     // The fee-carrying booking's page (opened WITH the anonId) shows what the guest paid for the group.

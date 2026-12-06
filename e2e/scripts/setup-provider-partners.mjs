@@ -17,6 +17,17 @@
 //   - Mollie: nothing provider-side. The OAuth grant needs a human: sign in to the partner app as
 //     the Mollie e2e partner and connect at /account/payments. This script reports its state.
 //
+// --target=test (default: local): the same four-column setup in the shared Neon TEST database
+// (POSTGRES_URL_TEST of packages/data/.env.local — read, never printed), for E2E_TARGET=test runs:
+//   - the Stripe partner is attached to the SAME test connected account id as locally
+//     (E2E_STRIPE_CONNECT_ACCOUNT_ID — `stripe_connect_account_id` is unique per DATABASE, so reuse
+//     across databases is fine). Nothing is created or edited at Stripe; the account is only
+//     RETRIEVED, which verifies that this checkout's platform key and the key of the test
+//     environment are the same Stripe test platform (assumption, see README);
+//   - the Mollie partner is created but NOT connected: OAuth tokens belong to the test
+//     environment's own Mollie app, so a human connects it there (the script prints the steps).
+//   Not run by anything automatic; the founder runs it once after the deploy.
+//
 // Refuses a live Stripe key. Re-run after `sync-local-db.sh` (it nulls the Mollie tokens and may
 // drop these rows); the Stripe account id in e2e/.env.e2e.local is re-attached, not re-created.
 
@@ -34,7 +45,25 @@ const Stripe = require('stripe')
 
 const E2E_DIR = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..')
 const LOCAL_ENV = path.join(E2E_DIR, '.env.e2e.local')
-const DEV_DATABASE_URL = 'postgres://postgres:sunbnb@localhost:5432/postgres'
+const TARGET = (process.argv.find((a) => a.startsWith('--target='))?.slice('--target='.length)) ?? 'local'
+if (TARGET !== 'local' && TARGET !== 'test') throw new Error('--target must be "local" or "test"')
+
+/** The database of the chosen target. The test URL is read from packages/data/.env.local and never printed. */
+function databaseUrl() {
+  if (TARGET === 'local') return 'postgres://postgres:sunbnb@localhost:5432/postgres'
+  const text = readFileSync(path.join(E2E_DIR, '..', 'packages', 'data', '.env.local'), 'utf8')
+  const read = (key) => {
+    const line = text.split('\n').find((l) => new RegExp(`^(export )?${key}=`).test(l.trim()))
+    return line?.trim().replace(/^(export )?[A-Z_]+=/, '').replace(/^["']|["']$/g, '')
+  }
+  const url = read('POSTGRES_URL_TEST')
+  if (!url) throw new Error('POSTGRES_URL_TEST is not set in packages/data/.env.local')
+  const sameDb = (a, b) => !!b && new URL(a).host === new URL(b).host && new URL(a).pathname === new URL(b).pathname
+  for (const other of ['POSTGRES_URL_PRODUCTION', 'POSTGRES_URL']) {
+    if (sameDb(url, read(other))) throw new Error(`POSTGRES_URL_TEST is the same database as ${other} — refusing`)
+  }
+  return url
+}
 
 // Keep in step with PARTNERS in support/seed.ts.
 const PARTNERS = {
@@ -78,7 +107,7 @@ function writeLocalEnv(values) {
 async function upsertPartner(prisma, kind, passwordHash) {
   const p = PARTNERS[kind]
   const plan = await prisma.subscriptionPlan.findUnique({ where: { tier: 'PRO' } })
-  if (!plan) throw new Error('No SubscriptionPlan row with tier PRO in the dev database.')
+  if (!plan) throw new Error('No SubscriptionPlan row with tier PRO in the target database.')
   await prisma.user.upsert({
     where: { id: p.userId },
     update: { password: passwordHash },
@@ -86,7 +115,8 @@ async function upsertPartner(prisma, kind, passwordHash) {
   })
   await prisma.partnerAccount.upsert({
     where: { userId: p.userId },
-    update: { isTestAccount: true, paymentProvider: kind },
+    // On the test target an existing row is left as the human connected it (provider columns).
+    update: TARGET === 'test' ? { isTestAccount: true } : { isTestAccount: true, paymentProvider: kind },
     create: {
       userId: p.userId,
       firstName: 'E2E',
@@ -213,9 +243,70 @@ function onboardingStatus(a) {
   return 'in_progress'
 }
 
+// ─── --target=test ──────────────────────────────────────────────────────────
+
+async function attachToTestEnvironment(prisma, env, stripePartner, mollie) {
+  console.log('stripe:')
+  const accountId = env.E2E_STRIPE_CONNECT_ACCOUNT_ID
+  if (!accountId) {
+    throw new Error('E2E_STRIPE_CONNECT_ACCOUNT_ID is not in e2e/.env.e2e.local — run this script for the local target first.')
+  }
+  const stripe = stripeClient()
+  let account
+  try {
+    account = await stripe.accounts.retrieve(accountId)
+  } catch (err) {
+    throw new Error(
+      `Stripe cannot retrieve ${accountId} with this key (${String(err.code ?? err.message).split('\n')[0]}). ` +
+        'Attaching it to the test database would not work: it belongs to a different Stripe platform.',
+    )
+  }
+  if (!account.charges_enabled) throw new Error(`${accountId} has charges disabled — finish its onboarding locally first.`)
+  const row = await prisma.partnerAccount.findUnique({ where: { userId: stripePartner.userId } })
+  const taken = await prisma.partnerAccount.findFirst({
+    where: { stripeConnectAccountId: accountId, userId: { not: stripePartner.userId } },
+    select: { userId: true },
+  })
+  if (taken) throw new Error(`${accountId} is already attached to another partner in the test database (${taken.userId}).`)
+  await prisma.partnerAccount.update({
+    where: { userId: stripePartner.userId },
+    data: {
+      paymentProvider: 'stripe',
+      stripeConnectAccountId: account.id,
+      stripeConnectChargesEnabled: !!account.charges_enabled,
+      stripeConnectPayoutsEnabled: !!account.payouts_enabled,
+      stripeConnectDetailsSubmitted: !!account.details_submitted,
+      stripeConnectOnboardingStatus: onboardingStatus(account),
+      stripeConnectRequirementsDue: [],
+      stripeConnectTosAcceptedAt: row.stripeConnectTosAcceptedAt ?? new Date(),
+      stripeConnectConnectedAt: row.stripeConnectConnectedAt ?? new Date(),
+    },
+  })
+  console.log(`  attached ${account.id} (charges=${account.charges_enabled}) to ${stripePartner.email}`)
+  console.log(
+    '  ASSUMPTION: the test environment uses the same Stripe TEST platform as this checkout\'s key — verify in the\n' +
+      '  Stripe dashboard (Test mode → Connect) that the account is listed there; the suite re-checks at run time.',
+  )
+
+  const m = await prisma.partnerAccount.findUnique({ where: { userId: mollie.userId } })
+  console.log('mollie:')
+  console.log(`  ${mollie.email}: connected=${!!m.mollieRefreshToken} onboarding=${m.mollieOnboardingStatus ?? '—'}`)
+  if (!m.mollieRefreshToken) {
+    console.log(
+      '  → NOT connected, by design: OAuth tokens belong to the test environment\'s own Mollie app. Do this once:\n' +
+        '    1. Open the test environment\'s partner app (https://partnertest.sunbnb.app) and sign in as\n' +
+        `       ${mollie.email} with E2E_PARTNER_PASSWORD from e2e/.env.e2e.local.\n` +
+        '    2. Account → Payments (/account/payments): select Mollie, "Connect Mollie".\n' +
+        '    3. On Mollie\'s authorisation page choose the organisation "Refactory DX Oy" (the e2e Mollie\n' +
+        '       organisation in test mode), approve, and wait for the onboarding status to read completed.\n' +
+        '    4. Re-run this script with --target=test to see connected=true.',
+    )
+  }
+}
+
 // ─── main ────────────────────────────────────────────────────────────────────
 
-const prisma = new PrismaClient({ adapter: new PrismaPg({ connectionString: DEV_DATABASE_URL }) })
+const prisma = new PrismaClient({ adapter: new PrismaPg({ connectionString: databaseUrl() }) })
 
 try {
   const env = readLocalEnv()
@@ -225,10 +316,17 @@ try {
   }
   const passwordHash = await hash(env.E2E_PARTNER_PASSWORD, 12)
 
+  console.log(`target: ${TARGET}`)
   const mollie = await upsertPartner(prisma, 'mollie', passwordHash)
   const stripePartner = await upsertPartner(prisma, 'stripe', passwordHash)
   env.E2E_MOLLIE_PARTNER_USER_ID = mollie.userId
   writeLocalEnv(env)
+
+  if (TARGET === 'test') {
+    await attachToTestEnvironment(prisma, env, stripePartner, mollie)
+    await prisma.$disconnect()
+    process.exit(0)
+  }
 
   // Stripe
   console.log('stripe:')

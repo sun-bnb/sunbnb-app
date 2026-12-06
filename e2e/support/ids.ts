@@ -1,4 +1,5 @@
 import { randomBytes } from 'crypto'
+import { isRemote } from './env'
 
 // e2e row ids: `ce2e` + 21 lowercase alphanumerics = 25 chars, CUID-shaped, because the apps
 // validate entity ids (`isValidEntityId`: /^c[a-z0-9]{24,}$/). The `ce2e` prefix is what the
@@ -27,7 +28,24 @@ export function e2eId(): string {
   return `${E2E_ID_PREFIX}${RUN}${WORKER}${n}${random(7)}`
 }
 
-/** A unique guest email on the sweepable `@e2e.sunbnb.invalid` domain. */
+// On the DEPLOYED test environment the apps really send email through Resend. `@e2e.sunbnb.invalid`
+// would hard-bounce from the platform's own sender domain, so there guests use Resend's documented
+// test inbox (`delivered+<label>@resend.dev`: accepted, delivered nowhere, no bounce). The
+// `delivered+ce2e-` prefix keeps them unmistakably ours for the sweep. `E2E_GUEST_EMAILS=invalid`
+// forces the `.invalid` domain on the test target too.
+const RESEND_TEST_INBOX = isRemote() && process.env.E2E_GUEST_EMAILS !== 'invalid'
+const RESEND_PREFIX = `delivered+${E2E_ID_PREFIX}-`
+
+/** Prisma `where` matching exactly the guest users this suite makes (either address style). */
+export const e2eGuestEmailWhere = {
+  OR: [
+    { email: { endsWith: `@${E2E_GUEST_EMAIL_DOMAIN}` } },
+    { email: { startsWith: RESEND_PREFIX, endsWith: '@resend.dev' } },
+  ],
+}
+
+/** A unique, sweepable guest email (`@e2e.sunbnb.invalid`, or Resend's test inbox on the test target). */
 export function guestEmail(label = 'guest'): string {
-  return `${label}-${RUN}${WORKER}${(seq++).toString(36)}${random(4)}@${E2E_GUEST_EMAIL_DOMAIN}`
+  const local = `${label}-${RUN}${WORKER}${(seq++).toString(36)}${random(4)}`
+  return RESEND_TEST_INBOX ? `${RESEND_PREFIX}${local}@resend.dev` : `${local}@${E2E_GUEST_EMAIL_DOMAIN}`
 }

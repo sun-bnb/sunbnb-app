@@ -8,6 +8,8 @@ import { bookAnonymousPaid, expectPaidTicket, payNowHosted, reservationOfSite } 
 import { expectProviderCharge } from '../../support/payables'
 import { railDriver, railReadiness, type HostedCheckout, type Rail } from '../../support/providers/rail'
 import { assertNoOrphans, assertSettled } from '../../support/invariants'
+import { isRemote, NO_WEBHOOK_DELIVERY } from '../../support/env'
+import { webhook } from '../../support/remote'
 
 /**
  * <rail> / sunbed-web — a paid sunbed booking from /sites/[id] on an online rail: "Pay now" →
@@ -87,8 +89,9 @@ export function sunbedWebSpecs(rail: Rail): void {
       }
     }
 
-    // The webhook arrives after the return already confirmed: a no-op.
-    expect(await driver.deliver(checkout.paymentRef, 'paid')).toEqual([200])
+    // The webhook arrives after the return already confirmed: a no-op. (On the test environment the
+    // REAL provider's webhook is the one that arrives; we wait out its grace period.)
+    await webhook(driver, checkout.paymentRef, 'paid')
     await settled(site, seats, reservation.id, checkout, email)
     expect(pageErrors, `uncaught page errors: ${pageErrors.join(' | ')}`).toEqual([])
   })
@@ -100,13 +103,17 @@ export function sunbedWebSpecs(rail: Rail): void {
 
     // The guest pays, but the browser never comes back (tab closed / connection lost).
     await driver.pay(page, { returns: false })
-    await page.waitForTimeout(1_500)
-    const waiting = await prisma.reservation.findUniqueOrThrow({ where: { id: reservation.id } })
-    expect(waiting.status, 'paid at the provider, nothing confirmed yet').toBe('processing')
-    expect(await prisma.invoice.count({ where: { reservationId: reservation.id } })).toBe(0)
+    // Local only: the suite owns the webhook, so "nothing confirmed yet" is deterministic. On the
+    // test environment the real webhook may land at any moment.
+    if (!isRemote()) {
+      await page.waitForTimeout(1_500)
+      const waiting = await prisma.reservation.findUniqueOrThrow({ where: { id: reservation.id } })
+      expect(waiting.status, 'paid at the provider, nothing confirmed yet').toBe('processing')
+      expect(await prisma.invoice.count({ where: { reservationId: reservation.id } })).toBe(0)
+    }
 
     // The provider's "paid" event is the only confirmation.
-    expect(await driver.deliver(checkout.paymentRef, 'paid')).toEqual([200])
+    await webhook(driver, checkout.paymentRef, 'paid')
     await settled(site, seats, reservation.id, checkout, email)
 
     // Later the guest opens the ticket from another tab.
@@ -115,6 +122,7 @@ export function sunbedWebSpecs(rail: Rail): void {
   })
 
   test('return only: no webhook is ever delivered', async ({ page, context }) => {
+    test.skip(isRemote(), `cannot be isolated: ${NO_WEBHOOK_DELIVERY} (the real webhook always arrives; the return-page path is already covered by the first test)`)
     const { site, seats } = await seedPaid()
     const email = guestEmail(`${rail}-ret`)
     const { reservation, checkout } = await bookToCheckout(page, context, site, email)

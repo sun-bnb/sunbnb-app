@@ -1,7 +1,7 @@
 import type { Page } from '@playwright/test'
 import { psql } from '../db'
 import { expectedProcessingPassThrough } from '../invariants'
-import { e2eMode } from '../env'
+import { capabilities, e2eMode } from '../env'
 import {
   PROVIDER_PARTNER_STATE_SQL,
   isProviderPartner,
@@ -318,6 +318,9 @@ export interface RailReadiness {
 export function railReadiness(rail: Rail): RailReadiness {
   const only = process.env.E2E_RAILS?.split(',').map((r) => r.trim()).filter(Boolean)
   if (only?.length && !only.includes(rail)) return { ready: false, reason: `E2E_RAILS=${process.env.E2E_RAILS} leaves ${rail} out` }
+  if (rail === 'viva' && !capabilities().stubAvailable) {
+    return { ready: false, reason: 'the Viva checkout stub is not available on the test environment (VIVA_MODE there is unknown; the stub store is per app process)' }
+  }
   const partner = DRIVERS[rail].partner
   if (!isProviderPartner(partner)) return { ready: true, reason: '' }
   const cacheKey = `E2E_RAIL_READINESS_${rail.toUpperCase()}`

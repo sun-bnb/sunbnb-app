@@ -1,6 +1,6 @@
 import { readFileSync } from 'fs'
 import path from 'path'
-import { REPO_ROOT } from '../env'
+import { REPO_ROOT, isRemote } from '../env'
 import { DEV_DATABASE_URL } from '../prisma'
 import { PARTNERS } from '../seed'
 
@@ -42,7 +42,9 @@ let tokenManager: Promise<(partnerAccountId: string) => Promise<string>> | null 
 function productTokenManager() {
   tokenManager ??= (async () => {
     // `@repo/data`'s client binds to POSTGRES_URL at import; a refresh needs the OAuth client.
-    process.env.POSTGRES_URL ||= DEV_DATABASE_URL
+    // On the test target the client MUST bind to the target database even if a shell exported another.
+    if (isRemote()) process.env.POSTGRES_URL = DEV_DATABASE_URL
+    else process.env.POSTGRES_URL ||= DEV_DATABASE_URL
     for (const [key, value] of Object.entries(appEnv('user', ['MOLLIE_CLIENT_ID', 'MOLLIE_CLIENT_SECRET']))) {
       process.env[key] ||= value
     }

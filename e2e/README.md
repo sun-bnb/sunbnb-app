@@ -392,6 +392,82 @@ every test gets the cookie-banner dismiss and the `pageErrors` collector for fre
 that creates a payable ends in `assertSettled`** (status, payment ref, invoices, availability
 through the public route and exactly one confirmation email must agree).
 
+## Running against the test environment (`E2E_TARGET=test`)
+
+A second **target**: the deployed test environment (user app `https://test.sunbnb.app`, partner app
+`https://partnertest.sunbnb.app`, overridable with `E2E_USER_URL` / `E2E_PARTNER_URL`) on the shared
+Neon TEST database, with the providers' real test modes. `E2E_TARGET=local` (default) is everything
+described above and is unchanged. Founder decisions (2026-12-06): the suite may seed and sweep its own
+`ce2e…` rows in the shared TEST database; **happy paths + refunds only** — no failure / recovery
+specs, no cron triggering.
+
+```bash
+npm run e2e:test-env -w @repo/e2e            # = E2E_TARGET=test playwright test
+E2E_TARGET=test npx playwright test --list    # the remote set; boots nothing, writes nothing
+npm run e2e:selftest -w @repo/e2e             # harness self-test of the conservative sweep (LOCAL db)
+```
+
+**Runs:** projects `mollie` and `stripe` (every `tests/online/` happy path and the refund leg; not
+`failure-baseline`) and `free`. No `webServer`. Not present: `viva` (the Viva stub is unavailable —
+`VIVA_MODE` there is unknown, `stubAvailable=false`), `failures`, `card-present`, `cash`, `demo`,
+`onboarding`. The failure-flavoured tests inside the online files (payment canceled / expired,
+"return only") are `test.skip`ped with a reason on this target, so the reporter lists them as skipped.
+
+**Prerequisites (all checked by global setup, with a message when missing):**
+1. Both apps answer; `POSTGRES_URL_TEST` is in `packages/data/.env.local` (read in code, never printed;
+   refused if it names the same database as production or local).
+2. The TEST database carries every migration of this checkout (`_prisma_migrations` vs
+   `packages/data/prisma/migrations`) — i.e. the deploy happened (`./promote-to-test.sh` migrates it).
+   The suite never migrates a shared database.
+3. The persistent partners exist in the TEST database: run `node e2e/scripts/setup-provider-partners.mjs
+   --target=test` once (with `apps/partner/.env.local` sourced for the Stripe key). It attaches the SAME
+   Stripe test connected account id as locally (the column is unique per database) and verifies it by
+   retrieving it — **assumption:** the test environment's Vercel project uses the same Stripe test
+   platform; global setup re-checks with `accounts.retrieve`. The Mollie partner is created but NOT
+   connected: sign in at partnertest.sunbnb.app as `mollie@partner.e2e.sunbnb.invalid`
+   (`E2E_PARTNER_PASSWORD` in `e2e/.env.e2e.local`), /account/payments → Mollie → choose the organisation
+   **Refactory DX Oy**. A rail whose partner is not connected is skipped, as locally; with neither
+   connected the run aborts.
+4. Real webhooks: Mollie (the webhook URL is per payment, built from the app URL) works as is; for Stripe
+   a **Connect** webhook endpoint for the test environment's URL must exist on the platform
+   (`checkout.session.completed`, `charge.refunded`) — without it only the return-page path confirms and
+   the "webhook only" test times out after 90 s.
+
+**What differs, per capability (`support/env.ts` `capabilities()`):**
+
+| Capability | local | test | Consequence on `test` |
+|---|---|---|---|
+| `selfDeliverWebhooks` | yes | no | `webhook()` (`support/remote.ts`) waits (90 s) for the REAL webhook's effect, then 8 s of grace; the HTTP-200 / duplicate-delivery assertions are recorded as `not-asserted` annotations. The "return only" test is skipped (the real webhook always arrives). |
+| `emailOutbox` | yes | no | "exactly one confirmation / cancellation email" is not asserted (annotation); `readOutbox()` throws on this target so a missing capability can never pass vacuously. |
+| `canRunCrons` | yes | no | no reconcile / cleanup is triggered (they are global jobs on a shared DB). |
+| `stubAvailable` | yes | no | no Viva rail. |
+| `mayDeleteInvoices` | yes | no | conservative sweep, below. |
+
+Still asserted on `test`: everything `assertSettled` checks in the database (status, `paymentRef` prefix,
+`paymentAmount` = venue price, `guestServiceFee` snapshot, PARTNER + GUEST invoice counts/totals/numbers,
+processing pass-through, availability through the public route), the provider's own view (charge = venue +
+fee, platform fee, refunded in full), and the browser flow through the hosted pages.
+
+**Guest emails** really go out through Resend there. `@e2e.sunbnb.invalid` would hard-bounce from the
+platform's own sender domain, so on this target guests are `delivered+ce2e-<label>…@resend.dev`
+(Resend's test inbox: accepted, delivered nowhere). `E2E_GUEST_EMAILS=invalid` forces the old domain.
+The sweep matches both.
+
+**What a run leaves behind** (conservative sweep, `support/sweep.ts`): it creates and deletes only `ce2e`
+rows, and never deletes an invoice, a Veri*factu record or a numbering/chain row, never rewinds a chain
+head (PLATFORM invoice numbers keep rising; e2e invoices stay under the persistent e2e partners, which are
+`isTestAccount`). A site nothing invoiced points at is deleted with its seats / reservations / orders / rentals.
+A site an invoice points at (`Invoice.reservationId` / `orderId` / `tableReservationId` / `tableTabId`, or
+a payable carrying an invoiced `paymentRef`, rentals included) is **retired** — `Site.status = 'inactive'`
+(its public pages 404), a linked restaurant `publicOnStandaloneApp = false` — and keeps all its rows,
+because deleting it would SET NULL the invoices' links. Remaining after every run: those inactive sites and
+their payables, all invoices + credit notes + Veri*factu records, the guest users that own those payables,
+their payment attempts, the four persistent partners (+ subscriptions). Every paid test therefore adds
+3 invoices (Stripe: 4) forever. Deliberately not done: any cleanup at the providers (test-mode objects).
+
+Not provable read-only before the first run: whether demo mode is compiled into the test deployment
+(the happy paths assert the provider ref prefix and fail at once on `pi_demo_*`).
+
 ## Growing the suite
 
 One spec file per order type inside a project (`sunbed-web`, `sunbed-qr`, `fnb-order`,

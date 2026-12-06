@@ -7,6 +7,7 @@ import { placeRound } from '../../support/dine'
 import { expectProviderCharge } from '../../support/payables'
 import { railDriver, railReadiness, type Rail } from '../../support/providers/rail'
 import { assertSettled } from '../../support/invariants'
+import { webhook } from '../../support/remote'
 
 /**
  * <rail> / dine-in-tab — the table QR `/tables/[tableId]`: two rounds on one tab, "Close & pay" →
@@ -100,7 +101,7 @@ export function dineInTabSpecs(rail: Rail): void {
       refPrefix: driver.refPrefix,
     }
     await assertSettled({ kind: 'tab', id: tab.id, rounds: 2, paid })
-    expect(await driver.deliver(checkout.paymentRef, 'paid')).toEqual([200])
+    await webhook(driver, checkout.paymentRef, 'paid')
     await assertSettled({ kind: 'tab', id: tab.id, rounds: 2, paid })
     expect(pageErrors, `uncaught page errors: ${pageErrors.join(' | ')}`).toEqual([])
   })

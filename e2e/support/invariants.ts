@@ -8,6 +8,7 @@ import {
   providerReadiness,
   toReadinessAccount,
 } from '@repo/data/payment-providers/readiness'
+import { outboxAvailable } from './remote'
 import { CONFIRMATION_SUBJECT, RENTAL_CONFIRMATION_SUBJECT, emailsTo } from './outbox'
 
 // The settled-state contract of a payable (track 036): status, payment ref, invoices,
@@ -594,11 +595,16 @@ async function assertReservationSettled(p: SettledReservation): Promise<void> {
     expect(r.guestEmail, 'no guest address on the booking (nothing to email)').toBeNull()
     return
   }
+  if (!outboxAvailable('exactly one confirmation email')) {
+    expect(r.guestEmail, 'the booking carries the guest address the email goes to').toBe(p.guestEmail)
+    return
+  }
   await expectOneEmail(p.guestEmail, CONFIRMATION_SUBJECT)
 }
 
 /** Exactly ONE email matching `subject` reaches `to` (and no duplicate shortly after). */
 export async function expectOneEmail(to: string, subject: RegExp): Promise<void> {
+  if (!outboxAvailable(`exactly one email ${subject} to the guest`)) return
   await expect
     .poll(() => emailsTo(to, subject).length, {
       message: `an email ${subject} to ${to} reaches the outbox`,

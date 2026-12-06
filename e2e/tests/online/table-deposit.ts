@@ -7,6 +7,8 @@ import { hydrated } from '../../support/pos'
 import { depositToCheckout, expectProviderCharge } from '../../support/payables'
 import { railDriver, railReadiness, type Rail } from '../../support/providers/rail'
 import { assertSettled } from '../../support/invariants'
+import { isRemote } from '../../support/env'
+import { webhook } from '../../support/remote'
 
 /**
  * <rail> / table-deposit — a table booked from /sites/[id]/table with a refundable deposit, paid
@@ -101,7 +103,11 @@ export function tableDepositSpecs(rail: Rail): void {
     }
     await assertSettled(settled)
     // A late webhook changes nothing (the confirmation is sent on the PENDING → HELD transition only).
-    expect(await driver.deliver(checkout.paymentRef, 'paid', { times: 2 })).toEqual([200, 200])
+    await webhook(driver, checkout.paymentRef, 'paid', {
+      times: 2,
+      // A deposit has no invoice: the booking being confirmed is the visible effect.
+      until: async () => (await prisma.tableReservation.findUnique({ where: { id: pending.id } }))?.status === 'confirmed',
+    })
     await assertSettled(settled)
     expect(pageErrors, `uncaught page errors: ${pageErrors.join(' | ')}`).toEqual([])
   })
@@ -110,6 +116,7 @@ export function tableDepositSpecs(rail: Rail): void {
     page,
     context,
   }) => {
+    test.skip(isRemote(), 'failure path: the test environment runs happy paths + refunds only (and the suite cannot deliver the provider failed event there)')
     const at = await depositToCheckout(page, context, rail, `${rail}-table-fail`)
 
     await driver.fail(page)

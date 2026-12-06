@@ -1,5 +1,7 @@
 import { request, type FullConfig } from '@playwright/test'
-import { e2eMode, isOnboardingRun, overlay, PARTNER_APP, USER_APP, type E2EMode } from './support/env'
+import { readdirSync } from 'fs'
+import path from 'path'
+import { REPO_ROOT, e2eMode, isOnboardingRun, isRemote, overlay, PARTNER_APP, USER_APP, type E2EMode } from './support/env'
 import { FAKE_MOLLIE_ORIGIN, startFakeMollie } from './support/fake-mollie'
 import { prisma } from './support/prisma'
 import { sweep } from './support/sweep'
@@ -8,6 +10,7 @@ import { RAILS, READY_RAILS, railDriver, railReadiness, ALL_RAILS } from './supp
 import { mollieApiReachable } from './support/providers/mollie-api'
 import { clearOutbox } from './support/outbox'
 import { E2E_ID_PREFIX } from './support/ids'
+import { stripeAccountId, stripeClient } from './support/providers/stripe-api'
 
 // Runs once, after the webServers are up and before any test (track 036):
 //   1. the dev database answers,
@@ -164,8 +167,84 @@ async function onboardingSetup(): Promise<() => Promise<void>> {
   return () => fake.close()
 }
 
+/**
+ * E2E_TARGET=test: the apps are already deployed and the database is the shared Neon TEST one.
+ * Nothing here boots anything, probes an X-E2E-Mode header (the deployed apps have none) or warms
+ * routes; it checks that everything the run depends on is really there and says what is not.
+ */
+async function remoteSetup(): Promise<void> {
+  console.log(`[e2e] TARGET test: user app ${USER_APP}, partner app ${PARTNER_APP}, shared TEST database`)
+
+  // 1. Reachability (read-only GETs; 5xx or no answer aborts).
+  const api = await request.newContext({ ignoreHTTPSErrors: false })
+  try {
+    for (const [name, url] of [['user', USER_APP], ['partner', PARTNER_APP]] as const) {
+      try {
+        const res = await api.get(`${url}/`, { maxRedirects: 3, timeout: 60_000 })
+        if (res.status() >= 500) throw new Error(`HTTP ${res.status()}`)
+      } catch (err) {
+        throw new Error(`[e2e] the ${name} app of the test environment is not reachable at ${url}: ${(err as Error).message}`)
+      }
+    }
+    // Informational: is the Viva checkout stub compiled in / enabled there? (Never used on this target.)
+    const stub = await api.get(`${USER_APP}/payment/viva/stub?ref=1000000000000000`, { maxRedirects: 0, timeout: 30_000 }).catch(() => null)
+    console.log(`[e2e] Viva stub page on the test environment answers HTTP ${stub?.status() ?? 'n/a'} (informational; the stub rail is not part of this run)`)
+  } finally {
+    await api.dispose()
+  }
+
+  // 2. The database answers and carries every migration of THIS checkout (a missing one means the
+  //    environment was not promoted yet: the seeds would fail on a missing column).
+  try {
+    await prisma.$queryRaw`SELECT 1`
+  } catch (err) {
+    throw new Error(`[e2e] the TEST database is not reachable: ${(err as Error).message.split('\n')[0]}`)
+  }
+  const local = readdirSync(path.join(REPO_ROOT, 'packages', 'data', 'prisma', 'migrations'), { withFileTypes: true })
+    .filter((d) => d.isDirectory())
+    .map((d) => d.name)
+  const applied = new Set(
+    (await prisma.$queryRaw<Array<{ migration_name: string }>>`SELECT migration_name FROM _prisma_migrations WHERE finished_at IS NOT NULL`).map(
+      (r) => r.migration_name,
+    ),
+  )
+  const missing = local.filter((m) => !applied.has(m))
+  if (missing.length) {
+    throw new Error(
+      `[e2e] the TEST database lacks ${missing.length} migration(s) of this checkout (first: ${missing[0]}). ` +
+        `Promote first (./promote-to-test.sh migrates it); the suite never migrates a shared database.`,
+    )
+  }
+
+  // 3. Sweep leftovers of an earlier run (CONSERVATIVE: never invoices, never chain heads), then
+  //    the persistent partners: demo (the `free` project) upserted, mollie / stripe only VERIFIED.
+  const swept = await sweep()
+  console.log(`[e2e] swept leftovers (conservative): ${JSON.stringify(swept)}`)
+  await ensurePartners(['demo'])
+  await ensureLivePartners()
+  if (READY_RAILS.filter((r) => r !== 'viva').length === 0) {
+    throw new Error('[e2e] neither the Mollie nor the Stripe e2e partner is connected in the TEST database — nothing to run (see the messages above).')
+  }
+  if (RAILS.includes('stripe')) {
+    // The connected account belongs to the Stripe test platform of THIS checkout's key. The test
+    // environment must use the same platform (assumption, verified here as far as we can).
+    try {
+      const account = await stripeClient().accounts.retrieve(await stripeAccountId())
+      if (!account.charges_enabled) throw new Error('charges are not enabled')
+    } catch (err) {
+      throw new Error(`[e2e] the Stripe e2e partner's connected account cannot be retrieved with this checkout's platform key (${(err as Error).message.split('\n')[0]}) — is the test environment on a different Stripe platform?`)
+    }
+  }
+}
+
 export default async function globalSetup(_config: FullConfig): Promise<void | (() => Promise<void>)> {
   const mode = e2eMode()
+
+  if (isRemote()) {
+    await remoteSetup()
+    await prisma.$disconnect()
+    return
+  }
 
   if (isOnboardingRun()) {
     await prisma.$queryRaw`SELECT 1`

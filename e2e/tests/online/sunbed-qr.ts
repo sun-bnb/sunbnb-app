@@ -7,6 +7,7 @@ import { expectSeatPageReady } from '../../support/pos'
 import { expectProviderCharge } from '../../support/payables'
 import { railDriver, railReadiness, type Rail } from '../../support/providers/rail'
 import { assertNoOrphans, assertSettled } from '../../support/invariants'
+import { webhook } from '../../support/remote'
 
 /**
  * <rail> / sunbed-qr — the canonical seat QR `/q/[site]/[unit]` (the card on a lounger) on an
@@ -62,7 +63,7 @@ export function sunbedQrSpecs(rail: Rail): void {
       seatIds: seats.map((s) => s.id),
     }
     await assertSettled(settled)
-    expect(await driver.deliver(checkout.paymentRef, 'paid')).toEqual([200])
+    await webhook(driver, checkout.paymentRef, 'paid')
     await assertSettled(settled)
     await assertNoOrphans(site.id)
     // PARTNER + GUEST, nothing more — except Stripe's processing pass-through invoice to the venue.

@@ -8,6 +8,8 @@ import { euro } from '../../support/booking'
 import { expectProviderCharge } from '../../support/payables'
 import { railDriver, railReadiness, type Rail } from '../../support/providers/rail'
 import { assertSettled } from '../../support/invariants'
+import { isRemote } from '../../support/env'
+import { webhook } from '../../support/remote'
 
 /**
  * <rail> / fnb-order — F&B ordered from a reservation (/reservations/[id]) and paid on an online
@@ -117,12 +119,13 @@ export function fnbOrderSpecs(rail: Rail): void {
     }
     await assertSettled({ kind: 'order', id: order.id, paid })
     // A late duplicate webhook changes nothing.
-    expect(await driver.deliver(checkout.paymentRef, 'paid', { times: 2 })).toEqual([200, 200])
+    await webhook(driver, checkout.paymentRef, 'paid', { times: 2 })
     await assertSettled({ kind: 'order', id: order.id, paid })
     expect(pageErrors, `uncaught page errors: ${pageErrors.join(' | ')}`).toEqual([])
   })
 
   test(`order payment ${driver.failLabel}: payment_failed, no invoice`, async ({ page, context }) => {
+    test.skip(isRemote(), 'failure path: the test environment runs happy paths + refunds only (and the suite cannot deliver the provider failed event there)')
     const { order, checkout } = await orderToCheckout(page, context)
 
     await driver.fail(page, { returns: false })
@@ -138,6 +141,7 @@ export function fnbOrderSpecs(rail: Rail): void {
     page,
     context,
   }) => {
+    test.skip(isRemote(), 'failure path: the test environment runs happy paths + refunds only (and the suite cannot deliver the provider failed event there)')
     const { reservation, order } = await orderToCheckout(page, context)
 
     await driver.fail(page)

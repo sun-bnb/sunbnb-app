@@ -8,6 +8,8 @@
     "e2e:demo": "E2E_MODE=demo playwright test",
     "e2e:live": "E2E_MODE=live playwright test --pass-with-no-tests",
     "e2e:onboarding": "E2E_MODE=live E2E_ONBOARDING=1 playwright test --project=onboarding",
+    "e2e:test-env": "E2E_TARGET=test playwright test",
+    "e2e:selftest": "playwright test -c playwright.selftest.config.ts",
     "e2e:all": "npm run e2e:demo && npm run e2e:live",
     "e2e:critical": "E2E_MODE=demo playwright test --grep @critical",
     "e2e:smoke": "E2E_MODE=demo playwright test --project=smoke",

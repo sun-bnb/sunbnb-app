@@ -187,6 +187,9 @@ export async function ensurePartners(kinds: PartnerKind[]): Promise<void> {
   for (const kind of kinds) await seedPartner(kind)
 }
 
+/** The demo partner, for the harness self-tests that run without global setup. */
+export const ensurePartnersForSelftest = (): Promise<void> => ensurePartners(['demo'])
+
 // ─── Site ────────────────────────────────────────────────────────────────────
 
 export interface SiteHandle {

@@ -10,6 +10,7 @@ import {
 } from '../../support/rental'
 import { bookAnonymousPaid, expectPaidTicket, payNowHosted, reservationOfSite } from '../../support/booking'
 import { emailsTo } from '../../support/outbox'
+import { outboxAvailable, webhook } from '../../support/remote'
 import { railDriver, railReadiness, type Rail } from '../../support/providers/rail'
 import { cancelReservation, refundReservation } from '../../support/providers/terminal'
 import { assertSettled, publicAvailability, publicRentalAvailability } from '../../support/invariants'
@@ -109,9 +110,12 @@ export function refundSpecs(rail: Rail): void {
     expect(new Set(numbers).size, 'invoice numbers are unique').toBe(numbers.length)
 
     // ── One cancellation email ────────────────────────────────────────────────
-    await expect
-      .poll(() => emailsTo(email, /^Rental Cancelled/).length, { message: 'a cancellation email', timeout: 15_000 })
-      .toBe(1)
+    const outbox = outboxAvailable('one "Rental Cancelled" email')
+    if (outbox) {
+      await expect
+        .poll(() => emailsTo(email, /^Rental Cancelled/).length, { message: 'a cancellation email', timeout: 15_000 })
+        .toBe(1)
+    }
 
     // ── The money really went back at the provider ────────────────────────────
     if (driver.read) {
@@ -120,7 +124,7 @@ export function refundSpecs(rail: Rail): void {
       expect(cents(provider.amount), 'the provider charged venue total + fee').toBe(cents(VENUE_TOTAL + FEE))
       expect(provider.refunded, 'the provider reports the payment refunded in full').toBe(true)
       // The provider then notifies the product of the refund (the same webhook as every change).
-      expect(await driver.deliver(checkout.paymentRef, 'refunded')).toEqual([200])
+      await webhook(driver, checkout.paymentRef, 'refunded')
       const notified = await prisma.rentalBooking.findMany({ where: { id: { in: ids } } })
       for (const b of notified) {
         expect(['canceled', 'refunded'], `rental ${b.id} stays canceled / refunded, never revived`).toContain(b.status)
@@ -130,7 +134,7 @@ export function refundSpecs(rail: Rail): void {
       // No read endpoint (the stub): the webhook route acts only on the RE-FETCHED transaction
       // state, so a "Reversal Created" event moves the group to `refunded` only if the provider
       // reports the transaction refunded.
-      expect(await driver.deliver(checkout.paymentRef, 'refunded')).toEqual([200])
+      await webhook(driver, checkout.paymentRef, 'refunded')
       const reversed = await prisma.rentalBooking.findMany({ where: { id: { in: ids } } })
       for (const b of reversed) expect(b.status, 'the provider reports the payment refunded').toBe('refunded')
     }
@@ -142,7 +146,7 @@ export function refundSpecs(rail: Rail): void {
       await prisma.invoice.count({ where: { paymentRef: checkout.paymentRef } }),
       'no invoice added by the refund notification',
     ).toBe(invoices.length)
-    expect(emailsTo(email, /^Rental Cancelled/).length, 'still one cancellation email').toBe(1)
+    if (outbox) expect(emailsTo(email, /^Rental Cancelled/).length, 'still one cancellation email').toBe(1)
   })
 
   test('a canceled (refunded) rental frees its stock', async ({ page, context }) => {
@@ -213,7 +217,7 @@ export function refundSpecs(rail: Rail): void {
     expect(availability.find((a) => a.itemId === seats[0]!.id)?.available, 'the seat is bookable again').toBe(true)
 
     // The provider's refund notification changes nothing: no revival, no second credit note.
-    expect(await driver.deliver(checkout.paymentRef, 'refunded')).toEqual([200])
+    await webhook(driver, checkout.paymentRef, 'refunded')
     const after = await prisma.reservation.findUniqueOrThrow({ where: { id: reservation.id }, include: { invoices: true } })
     expect(after.status, 'still refunded after the notification').toBe('refunded')
     expect(after.invoices.length, 'no invoice added by the notification').toBe(r.invoices.length)

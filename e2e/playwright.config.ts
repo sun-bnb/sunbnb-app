@@ -1,5 +1,5 @@
 import { defineConfig, devices, type Project } from '@playwright/test'
-import { e2eMode, isOnboardingRun, PARTNER_APP, USER_APP } from './support/env'
+import { e2eMode, e2eTarget, isOnboardingRun, PARTNER_APP, USER_APP } from './support/env'
 
 // E2E layer for the Sunbnb apps (track 036). Manual / on-demand only — NOT wired into turbo, CI,
 // the pre-push hook, or the promote/deploy scripts (see README.md).
@@ -19,11 +19,18 @@ import { e2eMode, isOnboardingRun, PARTNER_APP, USER_APP } from './support/env'
 // partner is not connected skips itself (support/providers/rail.ts `railReadiness`). The legacy tests/layer-N/
 // scaffolds (`test.fixme` placeholders, see LAYERS.md) belong to no project and are not run.
 //
+// A SECOND TARGET, E2E_TARGET=test (npm run e2e:test-env): the DEPLOYED test environment
+// (test.sunbnb.app / partnertest.sunbnb.app) on the shared TEST database, real provider test modes,
+// happy paths + refunds only. No webServer; projects are the `remote` set below (mollie, stripe
+// without the failure baseline, plus free); failures / card-present / cash / demo / onboarding / viva
+// do not exist there. The default target is `local` and behaves exactly as described above.
+//
 // Both apps are booted by Playwright with the mode's env overlay sourced on top of .env.local.
 // Ports are fixed, so stop your dev servers first; `E2E_REUSE=1` reuses running servers instead —
 // global setup then refuses them unless they report this run's mode (X-E2E-Mode header).
 
 const mode = e2eMode()
+if (e2eTarget() === 'test' && isOnboardingRun()) throw new Error('E2E_TARGET=test has no onboarding run')
 const chrome = { ...devices['Desktop Chrome'], viewport: { width: 1100, height: 900 } }
 
 const dir = (name: string, extra: Partial<Project> = {}): Project => ({
@@ -57,6 +64,21 @@ const onboarding = isOnboardingRun()
 if (onboarding && mode !== 'live') throw new Error('E2E_ONBOARDING=1 needs E2E_MODE=live')
 const onboardingProjects: Project[] = [dir('onboarding', { ...serial, retries: 0 })]
 
+// The remote set: the happy paths and the refund leg of the two real rails, one worker (shared
+// provider accounts, one shared database), generous timeouts (the providers deliver the webhooks).
+// `failure-baseline` is a failure/duplicate-delivery spec and stays local.
+const remote = e2eTarget() === 'test'
+const remoteDir = (name: string): Project => ({
+  name,
+  testDir: `./tests/${name}`,
+  testIgnore: /failure-baseline\.spec\.ts/,
+  use: chrome,
+  ...serial,
+  retries: 1,
+  timeout: 240_000,
+})
+const remoteProjects: Project[] = [remoteDir('mollie'), remoteDir('stripe'), dir('free', serial)]
+
 const server = (app: 'user' | 'partner', url: string) => ({
   // `set -a` exports everything sourced: .env.local first, then the overlay, which wins.
   command: `bash -c "set -a; source .env.local; source ../../e2e/env/${mode}.env; ${
@@ -76,7 +98,7 @@ export default defineConfig({
   fullyParallel: true,
   forbidOnly: !!process.env.CI,
   retries: 0,
-  workers: onboarding ? 1 : 2, // the onboarding run shares ONE fake Mollie server: strictly serial
+  workers: onboarding || remote ? 1 : 2, // the onboarding run shares ONE fake Mollie server: strictly serial
   timeout: 90_000,
   expect: { timeout: 15_000 },
   reporter: [['list'], ['html', { open: 'never' }]],
@@ -91,7 +113,12 @@ export default defineConfig({
     screenshot: 'only-on-failure',
   },
 
-  projects: onboarding ? onboardingProjects : mode === 'demo' ? demoProjects : liveProjects,
+  projects: remote ? remoteProjects : onboarding ? onboardingProjects : mode === 'demo' ? demoProjects : liveProjects,
 
-  webServer: onboarding ? [server('partner', PARTNER_APP)] : [server('user', USER_APP), server('partner', PARTNER_APP)],
+  // The test environment is already deployed: nothing to boot.
+  webServer: remote
+    ? undefined
+    : onboarding
+      ? [server('partner', PARTNER_APP)]
+      : [server('user', USER_APP), server('partner', PARTNER_APP)],
 })

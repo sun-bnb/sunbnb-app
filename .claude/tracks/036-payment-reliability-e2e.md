@@ -89,6 +89,10 @@ Each phase is one focused session; a failure test is committed red before its fi
 - ✅ **P4** F9–F15, F19–F23 → M4 (guarded confirm + automatic refund), M5, M7, M8.
 - ✅ **P5 (partly)** M9 for reservations, rentals and deposits; rules + wiki updated. Open: see
   "Left open" in the Log.
+- 🟡 **T1** Second target — the deployed test environment (`E2E_TARGET=test`, founder 2026-12-06):
+  happy paths + refunds on real Mollie / Stripe, shared Neon TEST DB, conservative sweep. Built and
+  validated locally; first remote run waits for the founder's deploy + `setup-provider-partners.mjs
+  --target=test` + Mollie connect (see Log 2026-12-06 T1, README "Running against the test environment").
 
 ## Design
 
@@ -408,6 +412,24 @@ refuses a second `next dev` in the same app directory, so the two modes run one 
     A final `failed` / `expired` Mollie payment could not be produced in a browser (only `canceled`).
   - Counts: `e2e:live` 83 passed / 17 skipped (viva 19/5, mollie 19/5, card-present 6/4,
     failures 39/3); `e2e:demo` unchanged.
+
+- **2026-12-06 (T1 — second target `E2E_TARGET=test`):** nothing was executed against the remote target
+  except reachability GETs and one read-only SELECT (partner readiness booleans, run by `--list`).
+  - `support/env.ts`: `e2eTarget()`, `USER_APP`/`PARTNER_APP` (`https://test.sunbnb.app`,
+    `https://partnertest.sunbnb.app` — the latter from track 029's log; both answer 200),
+    `capabilities()`, `databaseUrl()` (`POSTGRES_URL_TEST` of `packages/data/.env.local`, refused when it
+    equals production/local). `playwright.config.ts`: no `webServer`, projects `mollie` + `stripe`
+    (without `failure-baseline`) + `free`, 1 worker, retries 1, 240 s timeout. `global-setup.ts`
+    `remoteSetup`: reachability, migrations of this checkout applied in the TEST DB, conservative sweep,
+    partner readiness, Stripe account retrievable with this platform key.
+  - Specs: `support/remote.ts` `webhook()` / `outboxAvailable()` / `skipAssertion()`; failure-flavoured
+    tests inside `online/` and the "return only" test skip on remote; outbox asserts become
+    `not-asserted` annotations. Guests are `delivered+ce2e-…@resend.dev` there.
+  - Sweep: conservative mode (never invoices / verifactu / chain heads; invoiced sites retired);
+    self-test `npm run e2e:selftest`. `setup-provider-partners.mjs --target=test` (NOT run).
+  - Validated locally: `--list` on the remote set; stripe / mollie / failures / demo runs, tsc, selftest.
+  - **Open for the founder before the first remote run:** see the final report of this task (Stripe
+    platform + Connect webhook endpoint on the test env, Mollie connect, demo flag, Resend inbox choice).
 
 ## Open decisions
 
