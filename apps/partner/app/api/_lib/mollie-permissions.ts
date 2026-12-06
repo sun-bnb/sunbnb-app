@@ -21,6 +21,7 @@
  */
 
 import prisma from '@repo/data/PrismaCient'
+import { mollieEndpoints } from './mollie-endpoints'
 
 /**
  * Every scope our integration needs. Single source of truth for BOTH the
@@ -39,7 +40,6 @@ export const OAUTH_SCOPE_LIST = [
   'onboarding.write',
 ]
 
-const MOLLIE_PERMISSIONS_URL = 'https://api.mollie.com/v2/permissions'
 
 /**
  * Bound the call: this runs inside the sign-in path, and a slow or unreachable
@@ -58,7 +58,7 @@ export async function fetchMollieGrantedScopes(
   accessToken: string,
   timeoutMs: number = PERMISSIONS_TIMEOUT_MS,
 ): Promise<string[]> {
-  const res = await fetch(MOLLIE_PERMISSIONS_URL, {
+  const res = await fetch(`${mollieEndpoints().apiBase}/permissions`, {
     headers: { Authorization: `Bearer ${accessToken}` },
     signal: AbortSignal.timeout(timeoutMs),
   })

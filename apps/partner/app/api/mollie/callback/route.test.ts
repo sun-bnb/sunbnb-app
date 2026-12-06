@@ -51,6 +51,7 @@ function makeRequest(params: {
   state?: string
   error?: string
   cookieState?: string  // if undefined → no cookie is sent (no prior authorize call)
+  returnCookie?: string
 }): NextRequest {
   const url = new URL('/api/mollie/callback', 'http://localhost')
   if (params.code) url.searchParams.set('code', params.code)
@@ -58,9 +59,10 @@ function makeRequest(params: {
   if (params.error) url.searchParams.set('error', params.error)
 
   const headers: Record<string, string> = {}
-  if (params.cookieState !== undefined) {
-    headers['cookie'] = `mollie_oauth_state=${params.cookieState}`
-  }
+  const cookies: string[] = []
+  if (params.cookieState !== undefined) cookies.push(`mollie_oauth_state=${params.cookieState}`)
+  if (params.returnCookie !== undefined) cookies.push(`mollie_oauth_return=${encodeURIComponent(params.returnCookie)}`)
+  if (cookies.length) headers['cookie'] = cookies.join('; ')
 
   return new NextRequest(url.toString(), { headers })
 }
@@ -286,4 +288,83 @@ describe('GET /api/mollie/callback', () => {
     expect(response.headers.get('location')).toContain('error=token_exchange_failed')
     expect(mockAccountUpdate).not.toHaveBeenCalled()
   })
+
+  // ── Onboarding-matrix additions ──────────────────────────────────────────────
+
+  const signedIn = () => mockAuth.mockResolvedValue({ user: { id: 'user-1', email: 'o@x.com' } } as any)
+
+  it('denied consent writes nothing and never syncs the provider', async () => {
+    signedIn()
+    const res = await GET(makeRequest({ error: 'access_denied', state: VALID_STATE, cookieState: VALID_STATE }))
+    expect(res.headers.get('location')).toContain('error=access_denied')
+    expect(mockFetchProfile).not.toHaveBeenCalled()
+    expect(mockAccountUpdate).not.toHaveBeenCalled()
+    expect(mockSync).not.toHaveBeenCalled()
+  })
+
+  it('a state mismatch never reaches the token exchange or the database', async () => {
+    signedIn()
+    const res = await GET(makeRequest({ code: 'c', state: 'forged', cookieState: VALID_STATE }))
+    expect(res.headers.get('location')).toContain('error=invalid_state')
+    expect(mockExchangeCode).not.toHaveBeenCalled()
+    expect(mockAccountUpdate).not.toHaveBeenCalled()
+    expect(mockSync).not.toHaveBeenCalled()
+  })
+
+  it('exchanges the code with the redirect_uri the authorize route sent', async () => {
+    signedIn()
+    await GET(makeRequest({ code: 'the-code', state: VALID_STATE, cookieState: VALID_STATE }))
+    expect(mockExchangeCode).toHaveBeenCalledWith('the-code', 'http://localhost/api/mollie/callback')
+  })
+
+  it('a profile fetch failure fails the connect without half-writing tokens', async () => {
+    signedIn()
+    mockFetchProfile.mockRejectedValue(new Error('mollie 500'))
+    const res = await GET(makeRequest({ code: 'c', state: VALID_STATE, cookieState: VALID_STATE }))
+    expect(res.headers.get('location')).toContain('error=token_exchange_failed')
+    expect(mockAccountUpdate).not.toHaveBeenCalled()
+    expect(mockSync).not.toHaveBeenCalled()
+  })
+
+  it('a failed bootstrap still leaves the stored tokens and syncs the provider', async () => {
+    signedIn()
+    mockBootstrap.mockRejectedValue(new Error('boom'))
+    await GET(makeRequest({ code: 'c', state: VALID_STATE, cookieState: VALID_STATE }))
+    expect(mockAccountUpdate).toHaveBeenCalledTimes(1)
+    expect(mockAccountUpdate.mock.calls[0][0].data).toMatchObject({ mollieAccessToken: 'access_new_token' })
+    expect(mockSync).toHaveBeenCalledWith('user-1')
+  })
+
+  it('persists the post-bootstrap onboarding status over the pre-bootstrap one', async () => {
+    signedIn()
+    mockFetchProfile.mockResolvedValue({ profileId: 'pfl_1', onboardingStatus: 'needs-data' })
+    mockBootstrap.mockResolvedValue({
+      onboardingStatus: 'in-review', onboardingSubmitted: true, profileId: 'pfl_1', profileResolved: false, methods: {},
+    })
+    await GET(makeRequest({ code: 'c', state: VALID_STATE, cookieState: VALID_STATE }))
+    expect(mockAccountUpdate).toHaveBeenCalledTimes(2)
+    expect(mockAccountUpdate.mock.calls[1][0].data).toMatchObject({ mollieOnboardingStatus: 'in-review' })
+  })
+
+  it('returns to a same-origin returnTo and clears both one-shot cookies', async () => {
+    signedIn()
+    const res = await GET(
+      makeRequest({ code: 'c', state: VALID_STATE, cookieState: VALID_STATE, returnCookie: '/manage/abc?k=1' }),
+    )
+    expect(res.headers.get('location')).toBe('http://localhost/manage/abc?k=1')
+    const setCookie = res.headers.get('set-cookie') ?? ''
+    expect(setCookie).toContain('mollie_oauth_state=;')
+    expect(setCookie).toContain('mollie_oauth_return=;')
+  })
+
+  it.each(['//evil.example/x', 'https://evil.example/x', 'javascript://x'])(
+    'ignores a hostile returnTo cookie (%s) and lands on the account page',
+    async (bad) => {
+      signedIn()
+      const res = await GET(
+        makeRequest({ code: 'c', state: VALID_STATE, cookieState: VALID_STATE, returnCookie: bad }),
+      )
+      expect(res.headers.get('location')).toBe('http://localhost/account/mollie?success=true')
+    },
+  )
 })

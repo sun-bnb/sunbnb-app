@@ -401,3 +401,116 @@ describe('disconnectStripe', () => {
     expect(retrieveAccountSnapshot).not.toHaveBeenCalled()
   })
 })
+
+describe('startStripeOnboarding — onboarding matrix additions', () => {
+  it('no email on the account falls back to the session email', async () => {
+    signIn()
+    findUnique.mockResolvedValue({ stripeConnectAccountId: null, country: 'ES', email: null } as any)
+    vi.mocked(createConnectedAccount).mockResolvedValue({ accountId: 'acct_1' })
+    await startStripeOnboarding('individual')
+    expect(vi.mocked(createConnectedAccount).mock.calls[0][0]).toMatchObject({ email: 's@x.co' })
+  })
+
+  it('no email anywhere refuses without creating', async () => {
+    mockAuth.mockResolvedValue({ user: { id: 'u1' } } as any)
+    findUnique.mockResolvedValue({ stripeConnectAccountId: null, country: 'ES', email: '' } as any)
+    expect(await startStripeOnboarding('company')).toEqual({ status: 'error', errors: ['An email address is required'] })
+    expect(createConnectedAccount).not.toHaveBeenCalled()
+    expect(update).not.toHaveBeenCalled()
+  })
+
+  it('no partner account refuses without creating', async () => {
+    signIn()
+    findUnique.mockResolvedValue(null)
+    expect(await startStripeOnboarding('company')).toEqual({ status: 'error', errors: ['No partner account found'] })
+    expect(createConnectedAccount).not.toHaveBeenCalled()
+  })
+
+  it('an invalid business type is refused before any DB read', async () => {
+    signIn()
+    expect(await startStripeOnboarding('partnership' as any)).toEqual({ status: 'error', errors: ['Invalid business type'] })
+    expect(findUnique).not.toHaveBeenCalled()
+    expect(createConnectedAccount).not.toHaveBeenCalled()
+  })
+
+  it('a double start creates exactly one Stripe account (second click sees the stored id)', async () => {
+    signIn()
+    vi.mocked(createConnectedAccount).mockResolvedValue({ accountId: 'acct_1' })
+    findUnique.mockResolvedValueOnce({ stripeConnectAccountId: null, country: 'ES', email: 'p@x.co' } as any)
+    await startStripeOnboarding('company')
+    findUnique.mockResolvedValueOnce({ stripeConnectAccountId: 'acct_1', country: 'ES', email: 'p@x.co' } as any)
+    await startStripeOnboarding('company')
+    expect(createConnectedAccount).toHaveBeenCalledTimes(1)
+  })
+
+  it('a Stripe create failure persists nothing and does not sync', async () => {
+    signIn()
+    findUnique.mockResolvedValue({ stripeConnectAccountId: null, country: 'ES', email: 'p@x.co' } as any)
+    vi.mocked(createConnectedAccount).mockRejectedValue(new Error('stripe 400'))
+    const res = await startStripeOnboarding('company')
+    expect(res.status).toBe('error')
+    expect(update).not.toHaveBeenCalled()
+    expect(syncEffectiveProvider).not.toHaveBeenCalled()
+  })
+
+  it('FINDING: account created but snapshot read fails -> id is not stored (a retry creates a second account)', async () => {
+    signIn()
+    findUnique.mockResolvedValue({ stripeConnectAccountId: null, country: 'ES', email: 'p@x.co' } as any)
+    vi.mocked(createConnectedAccount).mockResolvedValue({ accountId: 'acct_orphan' })
+    vi.mocked(retrieveAccountSnapshot).mockRejectedValue(new Error('stripe 500'))
+    const res = await startStripeOnboarding('company')
+    expect(res.status).toBe('error')
+    expect(update).not.toHaveBeenCalled() // documents today's behaviour: orphaned acct_orphan
+  })
+
+  it('a stored id wins over a missing country (resume must not require country again)', async () => {
+    signIn()
+    findUnique.mockResolvedValue({ stripeConnectAccountId: 'acct_1', country: null, email: null } as any)
+    expect((await startStripeOnboarding('company')).status).toBe('ok')
+    expect(createConnectedAccount).not.toHaveBeenCalled()
+  })
+})
+
+describe('Stripe status persistence per onboarding status', () => {
+  it.each([
+    ['not_started', false, false, false, ['business_profile.url']],
+    ['in_progress', false, false, true, ['external_account']],
+    ['pending_verification', false, false, true, []],
+    ['restricted', false, false, true, ['x']],
+    ['complete', true, true, true, []],
+  ] as const)('refresh stores the %s snapshot columns', async (status, charges, payouts, details, due) => {
+    signIn()
+    findUnique.mockResolvedValue({ stripeConnectAccountId: 'acct_1' } as any)
+    vi.mocked(retrieveAccountSnapshot).mockResolvedValue({
+      ...SNAP, status, chargesEnabled: charges, payoutsEnabled: payouts, detailsSubmitted: details,
+      currentlyDue: [...due], pastDue: [], eventuallyDue: [],
+    })
+    const res = await refreshStripeStatus()
+    expect(res.status).toBe('ok')
+    expect(update.mock.calls[0][0].data).toMatchObject({
+      stripeConnectChargesEnabled: charges,
+      stripeConnectPayoutsEnabled: payouts,
+      stripeConnectDetailsSubmitted: details,
+      stripeConnectOnboardingStatus: status,
+      stripeConnectRequirementsDue: due,
+    })
+    expect(syncEffectiveProvider).toHaveBeenCalledWith('u1')
+  })
+
+  it('a Stripe failure on refresh leaves the stored columns alone', async () => {
+    signIn()
+    findUnique.mockResolvedValue({ stripeConnectAccountId: 'acct_1' } as any)
+    vi.mocked(retrieveAccountSnapshot).mockRejectedValue(new Error('stripe 500'))
+    expect((await refreshStripeStatus()).status).toBe('error')
+    expect(update).not.toHaveBeenCalled()
+    expect(syncEffectiveProvider).not.toHaveBeenCalled()
+  })
+
+  it('requirementsDue merges currentlyDue and pastDue without duplicates', async () => {
+    signIn()
+    findUnique.mockResolvedValue({ stripeConnectAccountId: 'acct_1' } as any)
+    vi.mocked(retrieveAccountSnapshot).mockResolvedValue({ ...SNAP, currentlyDue: ['a', 'b'], pastDue: ['b', 'c'] })
+    await refreshStripeStatus()
+    expect((update.mock.calls[0][0].data as any).stripeConnectRequirementsDue).toEqual(['a', 'b', 'c'])
+  })
+})

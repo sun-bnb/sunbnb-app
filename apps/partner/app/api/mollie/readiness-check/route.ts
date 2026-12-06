@@ -13,6 +13,7 @@ import { NextResponse } from 'next/server'
 import { auth } from '@/app/auth'
 import prisma from '@repo/data/PrismaCient'
 import createMollieClient from '@mollie/api-client'
+import { mollieEndpoints, mollieClientOptions } from '@/app/api/_lib/mollie-endpoints'
 import { syncEffectiveProviderSafe } from '@/app/api/_lib/sync-effective-provider'
 
 export interface ReadinessReport {
@@ -52,7 +53,7 @@ export async function GET() {
     ready: false,
   }
 
-  const mollie = createMollieClient({ accessToken: account.mollieAccessToken })
+  const mollie = createMollieClient(mollieClientOptions(account.mollieAccessToken))
 
   // ── Check 1: Token validity (try fetching profiles) ─────────────────────
 
@@ -105,7 +106,7 @@ export async function GET() {
   if (report.profileId) {
     try {
       const res = await fetch(
-        `https://api.mollie.com/v2/methods/all?profileId=${report.profileId}`,
+        `${mollieEndpoints().apiBase}/methods/all?profileId=${report.profileId}`,
         { headers: { Authorization: `Bearer ${account.mollieAccessToken}` } },
       )
       console.log(`[Mollie Readiness] methods/all response: ${res.status}`)

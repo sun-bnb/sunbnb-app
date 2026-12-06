@@ -76,6 +76,7 @@ shows only `PARTNER`. `buildCommissionInvoice` returns null for both "not yours"
 `/api/onboarding-status` returns the neutral fields `provider` (effective), `selected`,
 `readiness`/`selectedReadiness`, `selectedDiffersFromEffective`; Mollie-era fields stay one
 release. The Connect webhook verifies `STRIPE_CONNECT_ACCOUNT_WEBHOOK_SECRET` (503 unset).
+Mollie hosts resolve via `mollieEndpoints()` (`api/_lib/mollie-endpoints.ts`); non-production only, env `MOLLIE_AUTHORIZE_URL` / `MOLLIE_TOKEN_URL` / `MOLLIE_API_BASE_URL` (incl. `/v2`) point e2e at a fake Mollie; ignored in production.
 
 ## Server Actions
 

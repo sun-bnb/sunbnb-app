@@ -335,3 +335,106 @@ describe('disconnectViva', () => {
     expect(revalidatePath).toHaveBeenCalledWith('/account/viva')
   })
 })
+
+// ─── onboarding matrix additions ──────────────────────────────────────────────
+
+const signedIn = () => mockAuth.mockResolvedValue({ user: { id: OWNER_ID } } as any)
+
+describe('Viva onboarding — extra state logic', () => {
+  it('a second connectViva after the first never creates a second merchant', async () => {
+    signedIn()
+    vi.mocked(prisma.partnerAccount.update).mockResolvedValue({} as any)
+    mockClient.createConnectedAccount.mockResolvedValue({
+      accountId: ACCOUNT_ID, invitation: { redirectUrl: 'https://viva.test/invite' }, raw: {},
+    })
+    mockClient.getConnectedAccount.mockResolvedValue({ accountId: ACCOUNT_ID, verificationStatus: 'pending', raw: {} })
+
+    vi.mocked(prisma.partnerAccount.findUnique).mockResolvedValueOnce({ email: 'p@x.com', vivaAccountId: null } as any)
+    const first = await connectViva()
+    expect(first).toEqual({ status: 'ok', redirectUrl: 'https://viva.test/invite', alreadyConnected: false })
+
+    // the second click sees the id the first one persisted
+    vi.mocked(prisma.partnerAccount.findUnique).mockResolvedValueOnce({ email: 'p@x.com', vivaAccountId: ACCOUNT_ID } as any)
+    const second = await connectViva()
+    expect(second).toEqual({ status: 'ok', redirectUrl: null, alreadyConnected: true })
+    expect(mockClient.createConnectedAccount).toHaveBeenCalledTimes(1)
+  })
+
+  it.each(['pending', 'verified', 'rejected', 'unknown'] as const)(
+    'refreshVivaStatus persists the %s status verbatim and syncs the provider',
+    async (verificationStatus) => {
+      signedIn()
+      vi.mocked(prisma.partnerAccount.findUnique).mockResolvedValue({ vivaAccountId: ACCOUNT_ID } as any)
+      vi.mocked(prisma.partnerAccount.update).mockResolvedValue({} as any)
+      mockClient.getConnectedAccount.mockResolvedValue({
+        accountId: ACCOUNT_ID, verificationStatus, merchantId: verificationStatus === 'verified' ? 'm_1' : undefined, raw: {},
+      })
+      const res = await refreshVivaStatus()
+      expect(res).toMatchObject({ status: 'ok', verificationStatus })
+      expect(prisma.partnerAccount.update).toHaveBeenCalledWith({
+        where: { userId: OWNER_ID },
+        data: { vivaVerificationStatus: verificationStatus, vivaMerchantId: verificationStatus === 'verified' ? 'm_1' : null },
+      })
+      expect(mockSync).toHaveBeenCalledWith(OWNER_ID)
+    },
+  )
+
+  it('a verified -> pending regression clears the stored merchant id', async () => {
+    signedIn()
+    vi.mocked(prisma.partnerAccount.findUnique).mockResolvedValue({ vivaAccountId: ACCOUNT_ID } as any)
+    vi.mocked(prisma.partnerAccount.update).mockResolvedValue({} as any)
+    mockClient.getConnectedAccount.mockResolvedValue({ accountId: ACCOUNT_ID, verificationStatus: 'pending', raw: {} })
+    await refreshVivaStatus()
+    expect(vi.mocked(prisma.partnerAccount.update).mock.calls[0][0].data).toEqual({
+      vivaVerificationStatus: 'pending', vivaMerchantId: null,
+    })
+  })
+
+  it('connect on an already-connected account: a Viva lookup failure is an error and writes nothing', async () => {
+    signedIn()
+    vi.mocked(prisma.partnerAccount.findUnique).mockResolvedValue({ email: 'p@x.com', vivaAccountId: ACCOUNT_ID } as any)
+    mockClient.getConnectedAccount.mockRejectedValue(new Error('viva 500'))
+    const res = await connectViva()
+    expect(res.status).toBe('error')
+    expect(mockClient.createConnectedAccount).not.toHaveBeenCalled()
+    expect(prisma.partnerAccount.update).not.toHaveBeenCalled()
+    expect(mockSync).not.toHaveBeenCalled()
+  })
+
+  it('a failed refresh never syncs the provider or revalidates', async () => {
+    signedIn()
+    vi.mocked(prisma.partnerAccount.findUnique).mockResolvedValue({ vivaAccountId: ACCOUNT_ID } as any)
+    mockClient.getConnectedAccount.mockRejectedValue(new Error('viva 500'))
+    await refreshVivaStatus()
+    expect(mockSync).not.toHaveBeenCalled()
+    expect(revalidatePath).not.toHaveBeenCalled()
+  })
+
+  it('the create call carries the partner email and a return URL on this app', async () => {
+    signedIn()
+    vi.mocked(prisma.partnerAccount.findUnique).mockResolvedValue({ email: 'venue@x.com', vivaAccountId: null } as any)
+    vi.mocked(prisma.partnerAccount.update).mockResolvedValue({} as any)
+    mockClient.createConnectedAccount.mockResolvedValue({ accountId: 'a', invitation: { redirectUrl: 'u' }, raw: {} })
+    await connectViva()
+    expect(mockClient.createConnectedAccount).toHaveBeenCalledWith(
+      expect.objectContaining({ email: 'venue@x.com', returnUrl: 'https://local.sunbnb.app:3001/account/viva?connected=1' }),
+    )
+  })
+
+  it('disconnect when unauthenticated writes nothing', async () => {
+    await disconnectViva()
+    expect(prisma.partnerAccount.update).not.toHaveBeenCalled()
+    expect(mockSync).not.toHaveBeenCalled()
+  })
+
+  it('FINDING: create succeeded but persisting the id failed -> error (a retry would create a second merchant)', async () => {
+    signedIn()
+    vi.mocked(prisma.partnerAccount.findUnique).mockResolvedValue({ email: 'p@x.com', vivaAccountId: null } as any)
+    mockClient.createConnectedAccount.mockResolvedValue({ accountId: 'orphan', invitation: { redirectUrl: 'u' }, raw: {} })
+    vi.mocked(prisma.partnerAccount.update).mockRejectedValue(new Error('db down'))
+    const res = await connectViva()
+    expect(res.status).toBe('error')
+    // documents today's behaviour: the Viva account exists but nothing references it
+    expect(mockClient.createConnectedAccount).toHaveBeenCalledTimes(1)
+  })
+})

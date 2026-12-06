@@ -160,7 +160,7 @@ describe('GET /api/mollie/readiness-check', () => {
 
     await GET()
 
-    expect(mockCreateMollieClient).toHaveBeenCalledWith({ accessToken: 'access_test_token_xyz' })
+    expect(mockCreateMollieClient).toHaveBeenCalledWith({ accessToken: 'access_test_token_xyz', apiEndpoint: 'https://api.mollie.com/v2/' })
   })
 
   it('happy path: returns ReadinessReport with tokenValid=true, profileActive=true, ready=true', async () => {

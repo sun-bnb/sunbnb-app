@@ -108,4 +108,30 @@ describe('GET /api/mollie/authorize', () => {
     const state2 = mockBuildAuthorizationUrl.mock.calls[1][0] as string
     expect(state1).not.toBe(state2)
   })
+
+  // ── returnTo ─────────────────────────────────────────────────────────────────
+
+  it('stores a same-origin returnTo in an httpOnly cookie and never forwards it to Mollie', async () => {
+    mockAuth.mockResolvedValue({ user: { id: 'user-1' } } as any)
+    const res = await GET(new NextRequest('http://localhost/api/mollie/authorize?returnTo=%2Fmanage%2Fabc%3Fk%3D1'))
+    const cookie = res.cookies.get('mollie_oauth_return')
+    expect(cookie?.value).toBe('/manage/abc?k=1')
+    expect(res.headers.get('set-cookie')).toMatch(/mollie_oauth_return=[^;]*;.*HttpOnly/i)
+    expect(res.headers.get('location')).toBe(MOCK_AUTH_URL)
+  })
+
+  it.each(['//evil.example', 'https://evil.example', '/ok://x', 'relative'])(
+    'drops a hostile returnTo (%s) — no cookie is set',
+    async (bad) => {
+      mockAuth.mockResolvedValue({ user: { id: 'user-1' } } as any)
+      const res = await GET(new NextRequest(`http://localhost/api/mollie/authorize?returnTo=${encodeURIComponent(bad)}`))
+      expect(res.cookies.get('mollie_oauth_return')).toBeUndefined()
+    },
+  )
+
+  it('builds the redirect_uri from the request origin', async () => {
+    mockAuth.mockResolvedValue({ user: { id: 'user-1' } } as any)
+    await GET(makeRequest())
+    expect(mockBuildAuthorizationUrl.mock.calls[0][1]).toBe('http://localhost/api/mollie/callback')
+  })
 })

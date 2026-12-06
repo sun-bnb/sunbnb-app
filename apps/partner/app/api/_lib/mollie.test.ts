@@ -367,7 +367,7 @@ describe('createClientLink', () => {
 
     const result = await createClientLink(validData)
 
-    expect(mockCreateMollieClient).toHaveBeenCalledWith({ accessToken: 'access_test_org_token' })
+    expect(mockCreateMollieClient).toHaveBeenCalledWith({ accessToken: 'access_test_org_token', apiEndpoint: 'https://api.mollie.com/v2/' })
     expect(mockCreate).toHaveBeenCalledTimes(1)
     expect(result).toBe('https://my.mollie.com/clientlink/abc123')
   })
@@ -544,7 +544,7 @@ describe('refundDepositPayment', () => {
     await refundDepositPayment('tr_abc123', 'partner-account-id')
 
     expect(mockGetValidMollieToken).toHaveBeenCalledWith('partner-account-id')
-    expect(mockCreateMollieClient).toHaveBeenCalledWith({ accessToken: 'access_fresh_token' })
+    expect(mockCreateMollieClient).toHaveBeenCalledWith({ accessToken: 'access_fresh_token', apiEndpoint: 'https://api.mollie.com/v2/' })
     expect(mockPaymentsGet).toHaveBeenCalledWith('tr_abc123', expect.objectContaining({ testmode: true }))
     expect(mockRefundsCreate).toHaveBeenCalledWith(
       expect.objectContaining({

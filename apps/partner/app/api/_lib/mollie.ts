@@ -24,6 +24,7 @@
  */
 
 import { OAUTH_SCOPE_LIST } from './mollie-permissions'
+import { mollieEndpoints, mollieClientOptions } from './mollie-endpoints'
 
 // ── Environment ─────────────────────────────────────────────────────────────
 
@@ -43,8 +44,8 @@ export function getMollieClientSecret() {
 
 // ── OAuth Constants ─────────────────────────────────────────────────────────
 
-const MOLLIE_AUTH_URL = 'https://my.mollie.com/oauth2/authorize'
-const MOLLIE_TOKEN_URL = 'https://api.mollie.com/oauth2/tokens'
+// Hosts come from `mollieEndpoints()` (env overrides honoured outside production only).
+export { mollieEndpoints } from './mollie-endpoints'
 
 /**
  * The required scopes in the `+`-separated form Mollie's authorize endpoint
@@ -71,7 +72,7 @@ export function buildAuthorizationUrl(state: string, redirectUri: string): strin
     // scope (e.g. refunds.write) may be skipped for accounts that connected before.
     approval_prompt: 'force',
   })
-  return `${MOLLIE_AUTH_URL}?${params.toString()}`
+  return `${mollieEndpoints().authorizeUrl}?${params.toString()}`
 }
 
 /**
@@ -104,7 +105,7 @@ export async function exchangeCodeForTokens(
   code: string,
   redirectUri: string,
 ): Promise<MollieTokens> {
-  const res = await fetch(MOLLIE_TOKEN_URL, {
+  const res = await fetch(mollieEndpoints().tokenUrl, {
     method: 'POST',
     headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
     body: new URLSearchParams({
@@ -137,7 +138,7 @@ export async function exchangeCodeForTokens(
  * Called when the current access token has expired.
  */
 export async function refreshAccessToken(refreshToken: string): Promise<MollieTokens> {
-  const res = await fetch(MOLLIE_TOKEN_URL, {
+  const res = await fetch(mollieEndpoints().tokenUrl, {
     method: 'POST',
     headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
     body: new URLSearchParams({
@@ -223,7 +224,7 @@ export async function createClientLink(data: ClientLinkData): Promise<string> {
     )
   }
 
-  const mollieClient = createMollieClient({ accessToken: orgToken })
+  const mollieClient = createMollieClient(mollieClientOptions(orgToken))
 
   const params: Parameters<typeof mollieClient.clientLinks.create>[0] = {
     owner: {
@@ -306,7 +307,7 @@ export async function bootstrapMollieAccount(
   console.log('[Mollie Bootstrap] Access token prefix:', accessToken.substring(0, 12) + '…')
   console.log('[Mollie Bootstrap] Provided profileId:', opts?.profileId ?? '(none)')
 
-  const mollie = createMollieClient({ accessToken })
+  const mollie = createMollieClient(mollieClientOptions(accessToken))
   const result: BootstrapResult = {
     onboardingStatus: null,
     onboardingSubmitted: false,
@@ -355,7 +356,7 @@ export async function bootstrapMollieAccount(
 
       // The SDK fails on onboarding.submit() because Mollie returns 204 No Content
       // which the SDK can't parse as JSON. Use raw fetch instead.
-      const submitRes = await fetch('https://api.mollie.com/v2/onboarding/me', {
+      const submitRes = await fetch(`${mollieEndpoints().apiBase}/onboarding/me`, {
         method: 'POST',
         headers: {
           Authorization: `Bearer ${accessToken}`,
@@ -474,7 +475,7 @@ export async function fetchMollieProfile(accessToken: string): Promise<{
   onboardingStatus: string
 }> {
   // Get the current organization's onboarding status
-  const onboardingRes = await fetch('https://api.mollie.com/v2/onboarding/me', {
+  const onboardingRes = await fetch(`${mollieEndpoints().apiBase}/onboarding/me`, {
     headers: { Authorization: `Bearer ${accessToken}` },
   })
 
@@ -485,7 +486,7 @@ export async function fetchMollieProfile(accessToken: string): Promise<{
   }
 
   // Get the first profile (most merchants have one)
-  const profilesRes = await fetch('https://api.mollie.com/v2/profiles?limit=1', {
+  const profilesRes = await fetch(`${mollieEndpoints().apiBase}/profiles?limit=1`, {
     headers: { Authorization: `Bearer ${accessToken}` },
   })
 
@@ -516,7 +517,7 @@ export async function refundDepositPayment(
   // Funnel through the centralized manager so an expired access token is
   // refreshed (and a dead one surfaces a reconnect) instead of 401-ing here.
   const accessToken = await getValidMollieToken(partnerAccountId)
-  const client = createMollieClient({ accessToken })
+  const client = createMollieClient(mollieClientOptions(accessToken))
   const payment = await client.payments.get(paymentRef, { testmode: isTestMode() } as any)
   await client.paymentRefunds.create({
     paymentId: paymentRef,

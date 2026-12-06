@@ -100,3 +100,128 @@ describe('POST /api/stripe-connect/webhook', () => {
     expect((await POST(req())).status).toBe(500)
   })
 })
+
+// ── L2: one account walked through its onboarding lifecycle ───────────────────
+
+describe('account.updated lifecycle (one account, successive events)', () => {
+  const base = { id: 'acct_1', business_type: 'company', charges_enabled: false, payouts_enabled: false, details_submitted: false }
+  const stages = {
+    requirementsDue: {
+      ...base,
+      requirements: { currently_due: ['company.tax_id'], eventually_due: [], past_due: [], errors: [] },
+    },
+    pendingVerification: {
+      ...base,
+      details_submitted: true,
+      requirements: { currently_due: [], eventually_due: [], past_due: [], errors: [] },
+    },
+    enabled: { ...base, charges_enabled: true, payouts_enabled: true, details_submitted: true,
+      requirements: { currently_due: [], eventually_due: [], past_due: [], errors: [] } },
+    restricted: {
+      ...base, details_submitted: true,
+      requirements: { currently_due: ['external_account'], eventually_due: [], past_due: ['external_account'], disabled_reason: 'requirements.past_due', errors: [] },
+    },
+  }
+
+  async function deliver(obj: object) {
+    constructEvent.mockReturnValue({ type: 'account.updated', account: 'acct_1', created: 1, data: { object: obj } })
+    findUnique.mockResolvedValue({ userId: 'u1' } as any)
+    return POST(req())
+  }
+  const lastData = () => update.mock.calls[update.mock.calls.length - 1][0].data as any
+
+  it('requirements due -> pending verification -> enabled -> restricted, persisting each and syncing each time', async () => {
+    await deliver(stages.requirementsDue)
+    expect(lastData()).toMatchObject({
+      stripeConnectOnboardingStatus: 'in_progress',
+      stripeConnectChargesEnabled: false,
+      stripeConnectDetailsSubmitted: false,
+      stripeConnectRequirementsDue: ['company.tax_id'],
+    })
+
+    await deliver(stages.pendingVerification)
+    expect(lastData()).toMatchObject({
+      stripeConnectOnboardingStatus: 'pending_verification',
+      stripeConnectDetailsSubmitted: true,
+      stripeConnectChargesEnabled: false,
+      stripeConnectRequirementsDue: [],
+    })
+
+    await deliver(stages.enabled)
+    expect(lastData()).toMatchObject({
+      stripeConnectOnboardingStatus: 'complete',
+      stripeConnectChargesEnabled: true,
+      stripeConnectPayoutsEnabled: true,
+      stripeConnectRequirementsDue: [],
+    })
+
+    await deliver(stages.restricted)
+    expect(lastData()).toMatchObject({
+      stripeConnectOnboardingStatus: 'restricted',
+      stripeConnectRequirementsDue: ['external_account'],
+    })
+
+    expect(update).toHaveBeenCalledTimes(4)
+    expect(vi.mocked(syncEffectiveProvider)).toHaveBeenCalledTimes(4)
+    for (const call of vi.mocked(syncEffectiveProvider).mock.calls) expect(call[0]).toBe('u1')
+  })
+
+  it('a restriction after completion writes the lost charge capability (charges flip back to false)', async () => {
+    await deliver(stages.enabled)
+    await deliver({ ...stages.restricted, charges_enabled: false })
+    expect(lastData()).toMatchObject({ stripeConnectChargesEnabled: false, stripeConnectOnboardingStatus: 'restricted' })
+  })
+
+  it('a replayed event is idempotent: same columns written, nothing but the same state results', async () => {
+    await deliver(stages.enabled)
+    const first = lastData()
+    const res = await deliver(stages.enabled)
+    expect(res.status).toBe(200)
+    expect(lastData()).toEqual(first)
+    expect(update).toHaveBeenCalledTimes(2)
+  })
+
+  it('the write is only ever the five snapshot columns (never ids or connectedAt)', async () => {
+    await deliver(stages.enabled)
+    expect(Object.keys(lastData()).sort()).toEqual([
+      'stripeConnectChargesEnabled', 'stripeConnectDetailsSubmitted', 'stripeConnectOnboardingStatus',
+      'stripeConnectPayoutsEnabled', 'stripeConnectRequirementsDue',
+    ])
+  })
+
+  it('FINDING: no ordering protection — a late-delivered OLDER event regresses a complete account', async () => {
+    await deliver({ ...stages.enabled })
+    // Stripe delivered an earlier (created: 0) pending event after the newer enabled one
+    constructEvent.mockReturnValue({
+      type: 'account.updated', account: 'acct_1', created: 0, data: { object: stages.pendingVerification },
+    })
+    await POST(req())
+    // Documents today's behaviour (last write wins). If ordering protection is added
+    // (compare event.created, or re-retrieve the account), flip this to expect 'complete'.
+    expect(lastData().stripeConnectOnboardingStatus).toBe('pending_verification')
+    expect(lastData().stripeConnectChargesEnabled).toBe(false)
+  })
+
+  it('capability.updated is immune to stale payloads: it re-retrieves the live account', async () => {
+    constructEvent.mockReturnValue({ type: 'capability.updated', account: 'acct_1', created: 0, data: { object: { id: 'card_payments' } } })
+    findUnique.mockResolvedValue({ userId: 'u1' } as any)
+    retrieve.mockResolvedValue(stages.enabled)
+    await POST(req())
+    expect(lastData().stripeConnectOnboardingStatus).toBe('complete')
+  })
+
+  it('a failing provider sync does not fail the delivery', async () => {
+    vi.mocked(syncEffectiveProvider).mockRejectedValueOnce(new Error('sync down'))
+    expect((await deliver(stages.enabled)).status).toBe(200)
+    expect(update).toHaveBeenCalledTimes(1)
+  })
+
+  it('an unknown account writes nothing and never syncs (account ids are matched, not trusted)', async () => {
+    constructEvent.mockReturnValue({ type: 'account.updated', account: 'acct_other', data: { object: { ...stages.enabled, id: 'acct_other' } } })
+    findUnique.mockResolvedValue(null)
+    const res = await POST(req())
+    expect(await res.json()).toEqual({ received: true, ignored: true })
+    expect(update).not.toHaveBeenCalled()
+    expect(vi.mocked(syncEffectiveProvider)).not.toHaveBeenCalled()
+  })
+})
