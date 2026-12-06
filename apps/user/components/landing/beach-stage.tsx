@@ -23,6 +23,8 @@
 import { useEffect, useRef, useState, type ReactNode } from 'react'
 import dynamic from 'next/dynamic'
 import Image from 'next/image'
+// SCENE ONLY — never a page screenshot: the poster stays under the canvas while the scene fades in,
+// so any UI baked into it shows as a ghost. Regenerate with e2e/scripts/capture-beach-poster.cjs.
 import poster from '@/app/beach-scene-poster.jpg'
 
 const BeachScene = dynamic(() => import('./beach-scene'), { ssr: false })
