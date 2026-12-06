@@ -184,3 +184,30 @@ export function signedStripeEvent(
   const header = stripeClient().webhooks.generateTestHeaderString({ payload, secret })
   return { payload, header }
 }
+
+export interface StripeIntentRead {
+  id: string
+  status: Stripe.PaymentIntent.Status
+  /** What the intent charges, in EUR. */
+  amount: number
+  /** The platform's `application_fee_amount`, in EUR (0 when none). */
+  applicationFee: number
+  currency: string
+  /** The intent exists on the e2e partner's connected account (a direct charge). */
+  paymentMethodTypes: string[]
+}
+
+/** A bare PaymentIntent (Tap to Pay: no Checkout session) of the e2e partner's connected account. */
+export async function stripeIntent(paymentIntentId: string): Promise<StripeIntentRead> {
+  const pi = await stripeClient().paymentIntents.retrieve(paymentIntentId, undefined, {
+    stripeAccount: await stripeAccountId(),
+  })
+  return {
+    id: pi.id,
+    status: pi.status,
+    amount: pi.amount / 100,
+    applicationFee: (pi.application_fee_amount ?? 0) / 100,
+    currency: pi.currency,
+    paymentMethodTypes: pi.payment_method_types,
+  }
+}

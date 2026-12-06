@@ -267,7 +267,7 @@ const stripe: RailDriver = {
   refPattern: STRIPE_REF,
   refPrefix: 'stripe_cs_',
   openCheckoutSurvivesCleanup: false,
-  inFailureSpecs: false,
+  inFailureSpecs: true,
   failLabel: 'expired at Stripe',
   createRequest: (body, redirectUrl) => ({ path: '/api/payment/create', data: { ...body, redirectUrl } }),
   refOfCheckoutUrl: refOfStripeCheckoutUrl,

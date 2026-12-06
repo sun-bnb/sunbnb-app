@@ -29,8 +29,10 @@ What this playbook knows, by section. **Generated** from the entry headings and 
   - 2026-12-06 · Stripe Checkout test page — the facts the driver depends on — payment · track 036
   - 2026-12-06 · Stripe payables carry a third invoice, and an open session hides its fee — payment, invoice, service-fee · track 036
 - **Flakes & fixes** — _none yet_
-- **Rejected approaches** (1)
+- **Rejected approaches** (3)
   - 2026-12-05 · Fake provider servers for Mollie and Stripe — payment · track 036
+  - 2026-12-06 · Stripe failure specs needed no spec change; the harness startup retry is the only flake source — payment · track 036
+  - 2026-12-06 · Tap to Pay can be tested on the server leg only — payment · track 036
 <!-- nav:end -->
 
 ## Harness & modes
@@ -243,3 +245,15 @@ tags: entities=payment · track=036
 the providers cannot reach `local.sunbnb.app`.
 **Prevention:** The one sanctioned fake is the Mollie AUTHORIZATION server for the onboarding
 tests (`.claude/tracks/036-onboarding-tests.md`) — onboarding has no provider sandbox UI we automate.
+
+### 2026-12-06: Stripe failure specs needed no spec change; the harness startup retry is the only flake source
+tags: entities=payment · files=e2e/support/providers/rail.ts,e2e/tests/failures/stale-failure.spec.ts · track=036
+**Problem:** A 90 s timeout on `stale-failure` (viva tab) in a full `failures` run looked like a product regression after same-day product changes.
+**Solution:** Run the one spec alone 3× (2.7 s each) and re-run the full project: it was a cold-compile flake of a freshly booted dev server. A rail joins the failure specs by `inFailureSpecs: true` once its driver carries the capability flags (`openCheckoutSurvivesCleanup`, `fail`, `read` with `expectedProcessingPassThrough`) — Stripe needed zero spec edits.
+**Prevention:** Decide flake vs regression by isolated reruns before touching a test. Wrap `playwright test` in a retry loop on "not able to start" / "is not reachable" (the Next upgrade notice); `sed -i` without `''` fails on macOS — use python for edits in scripts.
+
+### 2026-12-06: Tap to Pay can be tested on the server leg only
+tags: entities=payment · files=e2e/tests/card-present/tap-to-pay.spec.ts,e2e/support/providers/stripe-api.ts · track=036
+**Problem:** Tap to Pay was all `test.fixme`; success needs a card read on the phone.
+**Solution:** `collectReservationPayment({method:'tap-to-pay'})` creates a real `requires_payment_method` PaymentIntent on the connected account (`stripe_pi_<pi>` ref, amount = venue + fee, `application_fee_amount` = fee + pass-through), `cancelCollection` cancels it, and collect-reconcile leaves an unpaid intent alone (`undecided`). Read it with `stripeIntent()`. Success stays fixme: `presentPaymentMethod` only works on server-driven readers.
+**Prevention:** Settlement of a paid terminal intent is covered by `packages/data/src/stripe-collect.integration.test.ts`; do not invent a mock reader in the e2e.

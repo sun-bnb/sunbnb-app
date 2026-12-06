@@ -140,7 +140,7 @@ support/
                        # rail; createCheckouts(context, rail, body, times) — concurrent creates on the
                        # rail's own route; expectProviderCharge
   providers/rail.ts    # RailDriver: one interface per online rail (viva, mollie, stripe); railReadiness(rail);
-                       # RAILS = the rails the failure specs loop over (stripe: not yet, inFailureSpecs);
+                       # RAILS = the rails the failure specs loop over (viva, mollie, stripe; inFailureSpecs);
                        # READY_RAILS = every rail that can run here
   providers/mollie.ts  # the real Mollie TEST hosted page (every Mollie selector), webhook delivery
   providers/mollie-api.ts # read a payment / its refunds straight from the Mollie API
@@ -179,7 +179,7 @@ tests/
   stripe/<order-type>.spec.ts   # thin: `<fn>('stripe')` — the real Stripe test mode (1 worker, 1 retry)
   card-present/viva-terminal.spec.ts # approve, decline (…13), never resolves (…14) + cancel, wrong
                                      # terminal, the manage-grid modal (+ expected fail: partner refund)
-  card-present/tap-to-pay.spec.ts    # all fixme — needs E2E_STRIPE_CONNECT_ACCOUNT_ID
+  card-present/tap-to-pay.spec.ts    # Stripe Tap to Pay server leg on the real test mode (create/cancel/abandon); success = fixme (n/a)
   # ── live mode, `failures` project (1 worker, no retries) — track 036 Part C ──
   failures/cleanup-vs-late-payment.spec.ts # F1/F2: abandoned checkout reaped (baseline); cleanup then a
                                            # late payment (expected fail, G1)
