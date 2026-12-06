@@ -1,20 +1,66 @@
 /**
- * Stripe Connect account lifecycle (track 028, P3a). SERVER-ONLY.
+ * Stripe Connect account lifecycle (track 028 P3a; Stripe-managed risk since 2026-12, track 036).
+ * SERVER-ONLY.
  *
- * Accounts are created with `controller` properties (not a legacy account `type`):
- * the platform owns requirement collection (we embed onboarding), loss liability and
- * the fee payer, and the connected account has NO Stripe dashboard. Consumer charges
- * are DIRECT charges on the connected account (track 003) — see `checkout.ts`.
+ * NEW accounts are created through Accounts v2 with STRIPE as losses collector (Stripe refuses new
+ * platform-liable v1 accounts for this platform), the platform stays fees collector, and there is no
+ * Stripe dashboard. Stripe therefore collects requirements: the holder completes Stripe's embedded
+ * `account_onboarding` component. The platform can only PREFILL (v1 update / persons) until the
+ * holder submits it; after that Stripe answers `oauth_not_supported` -> `StripeManagedAccountError`.
+ * LEGACY accounts (`requirement_collection: 'application'`) keep the own-form flow unchanged.
+ * Consumer charges are DIRECT charges on the connected account (track 003) — see `checkout.ts`.
  */
 import type Stripe from 'stripe'
 import { getStripeConnectClient } from './client'
 
-export const CONNECT_CONTROLLER = {
-  requirement_collection: 'application',
-  losses: { payments: 'application' },
-  fees: { payer: 'application' },
-  stripe_dashboard: { type: 'none' },
+/** Responsibilities every NEW connected account is created with (Accounts v2 `defaults`). */
+export const CONNECT_RESPONSIBILITIES = {
+  fees_collector: 'application',
+  losses_collector: 'stripe',
 } as const
+
+/** Who collects onboarding requirements: `stripe` (new, embedded onboarding) | `application` (legacy). */
+export type RequirementCollection = 'stripe' | 'application'
+
+const MANAGED_MESSAGE = 'Account details are managed by Stripe'
+
+/**
+ * The platform may not write this (ToS, or details after the holder submitted Stripe's onboarding).
+ * Callers show the embedded onboarding component instead of a generic failure.
+ */
+export class StripeManagedAccountError extends Error {
+  readonly code = 'stripe_managed_account'
+  constructor(
+    readonly reason: 'tos' | 'details',
+    message = MANAGED_MESSAGE,
+  ) {
+    super(message)
+    this.name = 'StripeManagedAccountError'
+  }
+}
+
+export function isStripeManagedAccountError(e: unknown): e is StripeManagedAccountError {
+  return e instanceof StripeManagedAccountError
+}
+
+function isStripePermissionError(e: unknown): boolean {
+  const err = e as { code?: string; raw?: { code?: string }; message?: string } | null
+  if (!err || typeof err !== 'object') return false
+  return (
+    err.code === 'oauth_not_supported' ||
+    err.raw?.code === 'oauth_not_supported' ||
+    /does not have the required permissions/i.test(err.message ?? '')
+  )
+}
+
+async function mapManaged<T>(fn: () => Promise<T>): Promise<T> {
+  try {
+    return await fn()
+  } catch (e) {
+    if (isStripePermissionError(e)) throw new StripeManagedAccountError('details')
+    throw e
+  }
+}
 
 export type ConnectOnboardingStatus =
   | 'not_started'
@@ -34,6 +80,8 @@ export interface AccountSnapshot {
   disabledReason: string | null
   errors: { requirement: string; reason: string }[]
   status: ConnectOnboardingStatus
+  /** `stripe` = Stripe-managed (embedded onboarding only); `application` = legacy own forms. */
+  requirementCollection: RequirementCollection
 }
 
 export interface CreateConnectedAccountInput {
@@ -41,6 +89,10 @@ export interface CreateConnectedAccountInput {
   country: string
   email: string
   businessType: 'company' | 'individual'
+  /** Best-effort prefill (a failure never fails creation). */
+  displayName?: string
+  company?: { name?: string; phone?: string; address?: AddressInput }
+  url?: string
 }
 
 export interface AddressInput {
@@ -124,6 +176,8 @@ export function snapshotFromAccount(a: Stripe.Account): AccountSnapshot {
     disabledReason,
     errors: (req?.errors ?? []).map((e) => ({ requirement: e.requirement, reason: e.reason })),
     status,
+    requirementCollection:
+      a.controller?.requirement_collection === 'stripe' ? 'stripe' : 'application',
   }
 }
 
@@ -145,21 +199,48 @@ export async function retrieveAccountSnapshot(accountId: string): Promise<Accoun
 export async function createConnectedAccount(
   input: CreateConnectedAccountInput,
 ): Promise<{ accountId: string }> {
-  const account = await getStripeConnectClient().accounts.create({
-    country: input.country,
-    email: input.email,
-    business_type: input.businessType,
-    controller: CONNECT_CONTROLLER,
-    capabilities: { card_payments: { requested: true }, transfers: { requested: true } },
+  const stripe = getStripeConnectClient()
+  const created = await stripe.v2.core.accounts.create({
+    contact_email: input.email,
+    display_name: input.displayName ?? input.company?.name ?? input.email,
+    dashboard: 'none',
+    identity: { country: input.country.toLowerCase(), entity_type: input.businessType },
+    configuration: { merchant: { capabilities: { card_payments: { requested: true } } } },
+    defaults: { responsibilities: CONNECT_RESPONSIBILITIES },
     metadata: { partnerAccountId: input.partnerAccountId },
-  })
-  return { accountId: account.id }
+  } as Stripe.V2.Core.AccountCreateParams)
+
+  // Prefill is best-effort: the holder can always type it into Stripe's onboarding.
+  if (input.company || input.url) {
+    try {
+      await stripe.accounts.update(created.id, {
+        ...(input.company && input.businessType === 'company'
+          ? {
+              company: {
+                ...(input.company.name ? { name: input.company.name } : {}),
+                ...(input.company.phone ? { phone: input.company.phone } : {}),
+                ...(input.company.address ? { address: input.company.address } : {}),
+              },
+            }
+          : {}),
+        ...(input.url ? { business_profile: { url: input.url } } : {}),
+      })
+    } catch {
+      /* ignored on purpose */
+    }
+  }
+  return { accountId: created.id }
 }
 
 export async function updateBusinessProfile(
   accountId: string,
   input: BusinessProfileInput,
 ): Promise<AccountSnapshot> {
+  await mapManaged(() => writeBusinessProfile(accountId, input))
+  return retrieveAccountSnapshot(accountId)
+}
+
+async function writeBusinessProfile(accountId: string, input: BusinessProfileInput): Promise<void> {
   const stripe = getStripeConnectClient()
   await stripe.accounts.update(accountId, {
     business_type: input.businessType,
@@ -213,8 +294,6 @@ export async function updateBusinessProfile(
       })
     }
   }
-
-  return retrieveAccountSnapshot(accountId)
 }
 
 export async function attachExternalAccount(
@@ -231,7 +310,7 @@ export async function attachExternalAccount(
           account_number: ext.iban,
           account_holder_name: ext.accountHolderName,
         }
-  await getStripeConnectClient().accounts.update(accountId, { external_account })
+  await mapManaged(() => getStripeConnectClient().accounts.update(accountId, { external_account }))
   return retrieveAccountSnapshot(accountId)
 }
 
@@ -239,25 +318,39 @@ export async function acceptTos(
   accountId: string,
   tos: { date: number; ip: string; userAgent: string },
 ): Promise<AccountSnapshot> {
+  // Stripe-managed accounts: Stripe's onboarding records the acceptance; never call Stripe.
+  const current = await retrieveAccountSnapshot(accountId)
+  if (current.requirementCollection === 'stripe') throw new StripeManagedAccountError('tos')
   await getStripeConnectClient().accounts.update(accountId, {
     tos_acceptance: { date: tos.date, ip: tos.ip, user_agent: tos.userAgent },
   })
   return retrieveAccountSnapshot(accountId)
 }
 
-/** Embedded-component session for the partner's onboarding / payouts UI. */
-export async function createAccountSession(accountId: string): Promise<{ clientSecret: string }> {
+/**
+ * Embedded-component session. `disable_stripe_user_authentication` is only valid where the platform
+ * owns requirement collection (legacy accounts) — Stripe refuses it otherwise. Pass `kind` (e.g. from
+ * a snapshot you already hold) to skip the extra `accounts.retrieve`; omitted -> we retrieve.
+ */
+export async function createAccountSession(
+  accountId: string,
+  kind?: RequirementCollection,
+): Promise<{ clientSecret: string }> {
+  const collection = kind ?? (await retrieveAccountSnapshot(accountId)).requirementCollection
+  const legacy = collection === 'application'
+  const noAuth = legacy ? { disable_stripe_user_authentication: true } : {}
   const session = await getStripeConnectClient().accountSessions.create({
     account: accountId,
     components: {
+      account_onboarding: { enabled: true, features: { external_account_collection: true } },
       account_management: {
         enabled: true,
-        features: { external_account_collection: true, disable_stripe_user_authentication: true },
+        features: { external_account_collection: true, ...noAuth },
       },
       payouts: {
         enabled: true,
         features: {
-          disable_stripe_user_authentication: true,
+          ...noAuth,
           instant_payouts: false,
           standard_payouts: true,
           edit_payout_schedule: true,
@@ -271,7 +364,7 @@ export async function createAccountSession(accountId: string): Promise<{ clientS
       balances: {
         enabled: true,
         features: {
-          disable_stripe_user_authentication: true,
+          ...noAuth,
           instant_payouts: false,
           standard_payouts: true,
           edit_payout_schedule: true,
@@ -280,7 +373,7 @@ export async function createAccountSession(accountId: string): Promise<{ clientS
       },
       notification_banner: {
         enabled: true,
-        features: { disable_stripe_user_authentication: true, external_account_collection: true },
+        features: { ...noAuth, external_account_collection: true },
       },
     },
   })

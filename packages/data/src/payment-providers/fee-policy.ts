@@ -1,7 +1,8 @@
 /**
  * Stripe application-fee policy (track 028, P3a). PURE.
  *
- * Connected accounts are created with `controller.fees.payer = 'application'`, so Stripe
+ * Connected accounts have `controller.fees.payer = 'application'` (fees_collector, unchanged by
+ * Stripe-managed risk — only losses moved to Stripe), so Stripe
  * bills the PLATFORM for card processing. Under 'commission-plus-processing' we recover
  * that cost by adding an estimate to the `application_fee_amount`, and the PLATFORM
  * invoice (payment.ts `platformPassThroughFor`) bills it to the partner as a VAT-exempt

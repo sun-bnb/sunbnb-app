@@ -11,11 +11,14 @@ const stripe = vi.hoisted(() => ({
     createPerson: vi.fn(),
   },
   accountSessions: { create: vi.fn() },
+  v2: { core: { accounts: { create: vi.fn() } } },
 }))
 vi.mock('./client', () => ({ getStripeConnectClient: () => stripe, getStripeClient: () => { throw new Error('Connect code must not use the subscription client') } }))
 
 import {
-  CONNECT_CONTROLLER,
+  CONNECT_RESPONSIBILITIES,
+  StripeManagedAccountError,
+  isStripeManagedAccountError,
   createConnectedAccount,
   updateBusinessProfile,
   attachExternalAccount,
@@ -40,29 +43,65 @@ const ADDR = { line1: 'a', city: 'c', postal_code: '1', country: 'ES' }
 const PERSON = { first_name: 'A', last_name: 'B', email: 'a@b.c', phone: '+34600000000', dob: { day: 1, month: 2, year: 1990 }, address: ADDR }
 
 beforeEach(() => {
-  vi.clearAllMocks()
+  vi.resetAllMocks()
   stripe.accounts.retrieve.mockResolvedValue(acct())
 })
 
+const MANAGED = { controller: { requirement_collection: 'stripe' } }
+const permErr = () => Object.assign(new Error('This application does not have the required permissions for this endpoint'), { code: 'oauth_not_supported' })
+
 describe('createConnectedAccount', () => {
-  it('uses the exact controller block and capabilities (platform owns onboarding, losses and fees)', async () => {
-    stripe.accounts.create.mockResolvedValue({ id: 'acct_new' })
-    const r = await createConnectedAccount({ partnerAccountId: 'pa-1', country: 'ES', email: 'p@x.es', businessType: 'company' })
+  it('creates through Accounts v2 with Stripe as losses collector and the platform as fees collector', async () => {
+    stripe.v2.core.accounts.create.mockResolvedValue({ id: 'acct_new' })
+    const r = await createConnectedAccount({ partnerAccountId: 'pa-1', country: 'ES', email: 'p@x.es', businessType: 'company', displayName: 'Chiringuito' })
     expect(r).toEqual({ accountId: 'acct_new' })
-    expect(stripe.accounts.create).toHaveBeenCalledWith({
-      country: 'ES',
-      email: 'p@x.es',
-      business_type: 'company',
-      controller: {
-        requirement_collection: 'application',
-        losses: { payments: 'application' },
-        fees: { payer: 'application' },
-        stripe_dashboard: { type: 'none' },
-      },
-      capabilities: { card_payments: { requested: true }, transfers: { requested: true } },
+    expect(stripe.accounts.create).not.toHaveBeenCalled()
+    expect(stripe.v2.core.accounts.create).toHaveBeenCalledWith({
+      contact_email: 'p@x.es',
+      display_name: 'Chiringuito',
+      dashboard: 'none',
+      identity: { country: 'es', entity_type: 'company' },
+      configuration: { merchant: { capabilities: { card_payments: { requested: true } } } },
+      defaults: { responsibilities: { fees_collector: 'application', losses_collector: 'stripe' } },
       metadata: { partnerAccountId: 'pa-1' },
     })
-    expect(CONNECT_CONTROLLER.fees.payer).toBe('application')
+    expect(CONNECT_RESPONSIBILITIES).toEqual({ fees_collector: 'application', losses_collector: 'stripe' })
+  })
+
+  it('prefills company/url best-effort and a prefill failure does not fail creation', async () => {
+    stripe.v2.core.accounts.create.mockResolvedValue({ id: 'acct_new' })
+    stripe.accounts.update.mockRejectedValueOnce(permErr())
+    const r = await createConnectedAccount({
+      partnerAccountId: 'pa-1', country: 'ES', email: 'p@x.es', businessType: 'company',
+      company: { name: 'Co', phone: '+34600000000', address: ADDR }, url: 'https://co.es',
+    })
+    expect(r).toEqual({ accountId: 'acct_new' })
+    expect(stripe.accounts.update).toHaveBeenCalledWith('acct_new', {
+      company: { name: 'Co', phone: '+34600000000', address: ADDR },
+      business_profile: { url: 'https://co.es' },
+    })
+  })
+
+  it('does no prefill call when nothing to prefill', async () => {
+    stripe.v2.core.accounts.create.mockResolvedValue({ id: 'acct_new' })
+    await createConnectedAccount({ partnerAccountId: 'p', country: 'ES', email: 'e@x.es', businessType: 'individual' })
+    expect(stripe.accounts.update).not.toHaveBeenCalled()
+  })
+})
+
+describe('snapshot requirementCollection', () => {
+  it('is stripe for Stripe-managed accounts', () => {
+    expect(snapshotFromAccount(acct(MANAGED)).requirementCollection).toBe('stripe')
+  })
+  it('defaults to application for the legacy shape (explicit or missing controller)', () => {
+    expect(snapshotFromAccount(acct({ controller: { requirement_collection: 'application' } })).requirementCollection).toBe('application')
+    expect(snapshotFromAccount(acct()).requirementCollection).toBe('application')
+  })
+  it('snapshotToColumns needs no new column', () => {
+    expect(Object.keys(snapshotToColumns(snapshotFromAccount(acct(MANAGED)))).sort()).toEqual([
+      'stripeConnectChargesEnabled', 'stripeConnectDetailsSubmitted', 'stripeConnectOnboardingStatus',
+      'stripeConnectPayoutsEnabled', 'stripeConnectRequirementsDue',
+    ])
   })
 })
 
@@ -109,7 +148,7 @@ describe('snapshotToColumns', () => {
   it('maps flags and status; requirementsDue is the de-duplicated union of currentlyDue and pastDue', () => {
     const cols = snapshotToColumns({
       accountId: 'a', chargesEnabled: true, payoutsEnabled: false, detailsSubmitted: true,
-      currentlyDue: ['x', 'y'], eventuallyDue: ['z'], pastDue: ['y', 'w'], disabledReason: null, errors: [], status: 'restricted',
+      currentlyDue: ['x', 'y'], eventuallyDue: ['z'], pastDue: ['y', 'w'], disabledReason: null, errors: [], status: 'restricted', requirementCollection: 'stripe',
     })
     expect(cols).toEqual({
       stripeConnectChargesEnabled: true,
@@ -240,13 +279,65 @@ describe('attachExternalAccount / acceptTos', () => {
   })
 })
 
+describe('Stripe-managed accounts', () => {
+  it('acceptTos fails fast with a typed error and never calls Stripe update', async () => {
+    stripe.accounts.retrieve.mockResolvedValue(acct(MANAGED))
+    const p = acceptTos('acct_1', { date: 1, ip: 'i', userAgent: 'u' })
+    await expect(p).rejects.toBeInstanceOf(StripeManagedAccountError)
+    await expect(p).rejects.toThrow(/managed by Stripe/)
+    expect(stripe.accounts.update).not.toHaveBeenCalled()
+  })
+  it('maps oauth_not_supported on attachExternalAccount / updateBusinessProfile to the typed error', async () => {
+    stripe.accounts.update.mockRejectedValueOnce(permErr()).mockRejectedValueOnce(permErr())
+    const e1 = await attachExternalAccount('acct_1', { token: 't' }).catch((e) => e)
+    expect(isStripeManagedAccountError(e1)).toBe(true)
+    const e2 = await updateBusinessProfile('acct_1', { businessType: 'individual', individual: PERSON }).catch((e) => e)
+    expect(isStripeManagedAccountError(e2)).toBe(true)
+  })
+  it('maps the permission message even without a code; other errors pass through untouched', async () => {
+    stripe.accounts.update.mockRejectedValueOnce(new Error('does not have the required permissions for the parameters x'))
+    expect(isStripeManagedAccountError(await attachExternalAccount('a', { token: 't' }).catch((e) => e))).toBe(true)
+    const boom = new Error('card_declined')
+    stripe.accounts.update.mockRejectedValueOnce(boom)
+    expect(await attachExternalAccount('a', { token: 't' }).catch((e) => e)).toBe(boom)
+  })
+})
+
 describe('createAccountSession', () => {
+  const sess = async (acctOver: Record<string, unknown>, kind?: 'stripe' | 'application') => {
+    stripe.accountSessions.create.mockResolvedValue({ client_secret: 's' })
+    stripe.accounts.retrieve.mockResolvedValue(acct(acctOver))
+    await createAccountSession('acct_1', kind)
+    return stripe.accountSessions.create.mock.calls.at(-1)![0].components
+  }
+  it('Stripe-managed: onboarding enabled and NO disable_stripe_user_authentication anywhere', async () => {
+    const c = await sess(MANAGED)
+    expect(c.account_onboarding).toEqual({ enabled: true, features: { external_account_collection: true } })
+    expect(JSON.stringify(c)).not.toContain('disable_stripe_user_authentication')
+  })
+  it('legacy: keeps disable_stripe_user_authentication on every component that had it, plus onboarding', async () => {
+    const c = await sess({})
+    expect(c.account_onboarding.enabled).toBe(true)
+    for (const k of ['account_management', 'payouts', 'balances', 'notification_banner']) {
+      expect(c[k].features.disable_stripe_user_authentication).toBe(true)
+    }
+  })
+  it('an explicit kind skips the retrieve and decides the flags', async () => {
+    stripe.accountSessions.create.mockResolvedValue({ client_secret: 's' })
+    await createAccountSession('acct_1', 'application')
+    expect(stripe.accounts.retrieve).not.toHaveBeenCalled()
+    expect(stripe.accountSessions.create.mock.calls[0]![0].components.payouts.features.disable_stripe_user_authentication).toBe(true)
+    await createAccountSession('acct_1', 'stripe')
+    expect(JSON.stringify(stripe.accountSessions.create.mock.calls[1]![0])).not.toContain('disable_stripe_user_authentication')
+    expect(stripe.accounts.retrieve).not.toHaveBeenCalled()
+  })
+
   it('enables the embedded components with the agreed features and returns the client secret', async () => {
     stripe.accountSessions.create.mockResolvedValue({ client_secret: 'secret_1' })
     expect(await createAccountSession('acct_1')).toEqual({ clientSecret: 'secret_1' })
     const body = stripe.accountSessions.create.mock.calls[0]![0]
     expect(body.account).toBe('acct_1')
-    expect(Object.keys(body.components).sort()).toEqual(['account_management', 'balances', 'notification_banner', 'payments', 'payouts'])
+    expect(Object.keys(body.components).sort()).toEqual(['account_management', 'account_onboarding', 'balances', 'notification_banner', 'payments', 'payouts'])
     expect(body.components.payments).toEqual({ enabled: true, features: { refund_management: false, dispute_management: true, capture_payments: false } })
     expect(body.components.payouts.features).toMatchObject({ instant_payouts: false, standard_payouts: true, edit_payout_schedule: true })
     expect(body.components.account_management.features).toEqual({ external_account_collection: true, disable_stripe_user_authentication: true })
@@ -256,12 +347,12 @@ describe('createAccountSession', () => {
 describe('client selection', () => {
   it('every Connect call goes through getStripeConnectClient, never the subscription client', async () => {
     // The ./client mock throws from getStripeClient; reaching here without error proves it.
-    stripe.accounts.create.mockResolvedValue({ id: 'a' })
+    stripe.v2.core.accounts.create.mockResolvedValue({ id: 'a' })
     stripe.accountSessions.create.mockResolvedValue({ client_secret: 's' })
     await createConnectedAccount({ partnerAccountId: 'p', country: 'ES', email: 'e@x.es', businessType: 'individual' })
     await attachExternalAccount('acct_1', { token: 't' })
     await acceptTos('acct_1', { date: 1, ip: 'i', userAgent: 'u' })
     await createAccountSession('acct_1')
-    expect(stripe.accounts.create).toHaveBeenCalled()
+    expect(stripe.v2.core.accounts.create).toHaveBeenCalled()
   })
 })

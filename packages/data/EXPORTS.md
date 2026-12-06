@@ -55,9 +55,11 @@ Design record: `.claude/tracks/028-multi-provider-payments.md`. Narrative: `.cla
 - **`stripe/`** (server-only; the `stripe` SDK is imported only here) — `client`: `getStripeClient()`
   = partner **subscriptions** (`STRIPE_SECRET_KEY`), `getStripeConnectClient()` = **Connect
   platform** (`STRIPE_CONNECT_SECRET_KEY`, falls back to the former); `connect`:
-  `CONNECT_CONTROLLER` (`requirement_collection/losses.payments/fees.payer: 'application'`,
-  `stripe_dashboard: 'none'`), own-form onboarding helpers, `snapshotFromAccount`/
-  `snapshotToColumns`, `createAccountSession`; `checkout`: direct-charge Checkout Sessions
+  new accounts via Accounts v2 (`CONNECT_RESPONSIBILITIES`: Stripe = losses, platform = fees; Stripe
+  collects requirements → embedded `account_onboarding`), legacy v1 accounts keep own-form helpers;
+  `AccountSnapshot.requirementCollection` tells them apart; `StripeManagedAccountError` (`acceptTos`,
+  or `oauth_not_supported` after submission); `snapshotFromAccount`/`snapshotToColumns`,
+  `createAccountSession(id, kind?)` (`disable_stripe_user_authentication` legacy-only); `checkout`: direct-charge Checkout Sessions
   (`{ stripeAccount }`, `application_fee_amount`), state fetch, `refundPaymentIntent`
   (`refund_application_fee`, see § Guest-paid service fee); `terminal`: `ensureTerminalLocation`, `createConnectionToken`,
   `createTerminalPaymentIntent`, `cancelTerminalPaymentIntent`. Every consumer call passes

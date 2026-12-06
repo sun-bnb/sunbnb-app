@@ -171,11 +171,14 @@ Two clients in `@repo/data/stripe/client`: `getStripeClient()` = **partner subsc
 `/api/subscription/webhook`, `STRIPE_SUBSCRIPTION_WEBHOOK_SECRET`) and `getStripeConnectClient()` =
 the **Connect platform** (`STRIPE_CONNECT_SECRET_KEY`; platform = the Sunbnb Test account).
 
-- **Accounts**: created with `CONNECT_CONTROLLER` — `requirement_collection`, `losses.payments` and
-  `fees.payer` = `'application'`, `stripe_dashboard: 'none'`. Onboarding is our **own-form wizard**
-  (`/account/stripe`, Accounts API); management uses embedded components via
-  `/api/stripe-connect/account-session`. Consequence: the platform carries disputes/negative
-  balances and is billed Stripe's processing fee.
+- **Accounts**: new ones are created via **Accounts v2** (`CONNECT_RESPONSIBILITIES`:
+  `fees_collector: application`, `losses_collector: stripe`, `dashboard: none`) — Stripe refuses
+  platform-liable v1 creation. Stripe collects requirements (`snapshot.requirementCollection ===
+  'stripe'`): the holder completes the embedded `account_onboarding`; the platform may only prefill
+  until submission (`StripeManagedAccountError` after; `acceptTos` impossible). Legacy accounts
+  (`'application'`) keep the own-form wizard and `disable_stripe_user_authentication` sessions.
+  Stripe now carries disputes/negative balances; the platform still pays Stripe's processing fee
+  (fees collector), so the pass-through is unchanged.
 - **Charges**: every consumer call passes `{ stripeAccount }` — **direct charges only**, never a
   platform charge ([[track:003-stripe-connect-compliance]]).
 - **Tap to Pay**: `@repo/data/stripe/terminal` (location per site → `Site.stripeTerminalLocationId`,

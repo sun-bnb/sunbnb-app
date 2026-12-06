@@ -39,10 +39,11 @@ What this playbook knows, by section. **Generated** from the entry headings and 
   - 2026-12-05 · PaymentAttempt claim — decide "live" from the payable; claim with createMany skipDuplicates; the ref goes on the attempt first — payment-attempt, checkout, reservation-machine, payment-ref · track 036
 - **Till & receipts** (1)
   - 2026-07-23 · closeEmployeeTill shared writer + today/carryOver window math — till, till-close, employee · track 016
-- **Integration test failures & fixes** (3)
+- **Integration test failures & fixes** (4)
   - 2026-07-11 · till integration test ESLint unused-var trap in destructuring + void binding — till, eslint, integration-test
   - 2026-07-23 · tsc --noEmit in packages/data — TS2209 is fixed; noUncheckedIndexedAccess conventions — typecheck, tsconfig, integration-test
   - 2026-08-30 · Spying on the Viva stub singleton — vi.mock + vi.hoisted one memoized client — viva, vitest, stub-client, integration-test · track 024
+  - 2026-12-06 · Stripe Connect new accounts = Accounts v2, Stripe-managed risk — stripe-connect, onboarding, account-session · track 036
 - **PostGIS notes** — _none yet_
 - **Rejected approaches** — _none yet_
 <!-- nav:end -->
@@ -215,6 +216,11 @@ tags: entities=viva,vitest,stub-client,integration-test · files=packages/data/s
 **Problem:** `getVivaClient()` returns a fresh object per call (the stub's store is module-level by design), so `vi.spyOn` on one instance cannot intercept the executor's own `getVivaClient()` calls.
 **Solution:** `vi.mock('./viva', async (importOriginal) => { const client = actual.createStubVivaClient(); return { ...actual, getVivaClient: () => ({ ...client, createSale: (req) => { spy(req); return client.createSale(req) } }) } })` with `const { spy } = vi.hoisted(...)` — ONE memoized client shared by every call in the file; spread-copying is safe because the stub's methods don't close over `this`.
 **Prevention:** Don't add a dynamic `await import('./viva')` after `vi.mock` to "guarantee" the mocked version — unnecessary (Vitest hoists `vi.mock` above every static import) and it breaks `tsc --noEmit` (`TS1309` top-level await) even though vitest runs it.
+### 2026-12-06: Stripe Connect new accounts = Accounts v2, Stripe-managed risk
+tags: entities=stripe-connect,onboarding,account-session · files=packages/data/src/stripe/connect.ts · track=036
+**Problem:** Stripe refuses v1 `accounts.create` with platform losses; the SDK v2 params type is reached via a cast (`as Stripe.V2.Core.AccountCreateParams`).
+**Solution:** create via `stripe.v2.core.accounts.create` (`CONNECT_RESPONSIBILITIES`); read kind off `controller.requirement_collection` (`AccountSnapshot.requirementCollection`, missing = legacy). `disable_stripe_user_authentication` only for legacy; `acceptTos` throws `StripeManagedAccountError` before calling Stripe; `oauth_not_supported` -> same error. fees_collector stays `application`, so the processing pass-through is unchanged.
+**Prevention:** connect.test.ts uses `vi.resetAllMocks` (a leaked `mockRejectedValue` poisoned later tests). Live check: tsx script must be `.mts` (top-level await).
 
 ## PostGIS notes
 
