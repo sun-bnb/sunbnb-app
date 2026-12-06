@@ -18,6 +18,7 @@
 import { providerFromRef, type PaymentProviderId } from '@repo/data/payment-refs'
 import { isStripeCheckoutRef, stripeIdFromRef } from '@repo/data/payment-refs'
 import prisma from '@repo/data/PrismaCient'
+import { isTestMode } from '@repo/data/env'
 import { getMolliePaymentStatus } from './mollie'
 import { findPaymentEntity } from './payment-events'
 
@@ -204,7 +205,9 @@ export async function issueRefund(
       await client.paymentRefunds.create({
         paymentId: paymentRef,
         amount: full ? payment.amount : { value: opts.amount!.toFixed(2), currency: payment.amount.currency },
-      })
+        // OAuth tokens need testmode outside production, else Mollie: "wrong mode is used".
+        ...(isTestMode() && { testmode: true }),
+      } as Parameters<typeof client.paymentRefunds.create>[0])
       break
     }
     case 'demo':

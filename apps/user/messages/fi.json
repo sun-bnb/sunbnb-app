@@ -387,6 +387,7 @@
     "submitting": "Vahvistetaan…",
     "errorPrefix": "Virhe",
     "confirmedTitle": "Varaus vahvistettu",
+    "pendingPaymentTitle": "Maksua ei suoritettu loppuun",
     "canceledTitle": "Varaus peruutettu",
     "confirmationDate": "Päivä",
     "confirmationTime": "Aika",

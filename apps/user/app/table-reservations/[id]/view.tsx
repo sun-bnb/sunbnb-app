@@ -138,6 +138,7 @@ export default function TableReservationView({
         restaurantName={restaurantName}
         labels={{
           confirmedTitle: t('confirmedTitle'),
+          pendingPaymentTitle: t('pendingPaymentTitle'),
           canceledTitle: t('canceledTitle'),
           dateLabel: t('confirmationDate'),
           timeLabel: t('confirmationTime'),

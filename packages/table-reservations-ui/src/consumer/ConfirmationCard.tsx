@@ -3,10 +3,16 @@
 import Button from '@mui/material/Button'
 import CheckCircleIcon from '@mui/icons-material/CheckCircle'
 import CancelIcon from '@mui/icons-material/Cancel'
+import HourglassEmptyIcon from '@mui/icons-material/HourglassEmpty'
 
 export interface ConfirmationCardLabels {
   confirmedTitle: string
   canceledTitle: string
+  /**
+   * Title while the deposit is still unpaid (`status === 'pending_payment'`): a booking whose
+   * payment failed or was abandoned must not read "confirmed". Falls back to no title text.
+   */
+  pendingPaymentTitle?: string
   dateLabel: string
   timeLabel: string
   partyLabel: string
@@ -52,6 +58,7 @@ export function ConfirmationCard({
   const [confirmOpen, setConfirmOpen] = useState(false)
 
   const isCanceled = reservation.status === 'canceled'
+  const isPendingPayment = reservation.status === 'pending_payment'
   const from = new Date(reservation.from)
   const to = new Date(reservation.to)
 
@@ -71,6 +78,11 @@ export function ConfirmationCard({
           <>
             <CancelIcon className="text-red-600" />
             <h2 className="text-base font-semibold text-gray-900">{labels.canceledTitle}</h2>
+          </>
+        ) : isPendingPayment ? (
+          <>
+            <HourglassEmptyIcon className="text-amber-600" />
+            <h2 className="text-base font-semibold text-gray-900">{labels.pendingPaymentTitle ?? ''}</h2>
           </>
         ) : (
           <>

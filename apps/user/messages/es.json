@@ -387,6 +387,7 @@
     "submitting": "Confirmando…",
     "errorPrefix": "Error",
     "confirmedTitle": "Reserva confirmada",
+    "pendingPaymentTitle": "Pago no completado",
     "canceledTitle": "Reserva cancelada",
     "confirmationDate": "Fecha",
     "confirmationTime": "Hora",

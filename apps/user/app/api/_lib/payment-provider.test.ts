@@ -13,6 +13,8 @@ vi.mock('./mollie', () => ({
     payment: { amount: { value: '10.49', currency: 'EUR' } },
   })),
 }))
+const { mockIsTestMode } = vi.hoisted(() => ({ mockIsTestMode: vi.fn(() => false) }))
+vi.mock('@repo/data/env', () => ({ isTestMode: mockIsTestMode }))
 vi.mock('@repo/data/guest-fee-refund', () => ({
   settleGuestFeeRefund: vi.fn().mockResolvedValue({ status: 'settled' }),
   findGuestFeePayable: mockFindGuestFeePayable,
@@ -305,6 +307,16 @@ describe('issueRefund — guest-paid service fee (track 035)', () => {
       amount: { value: '10.49', currency: 'EUR' },
     })
     expect(settleGuestFeeRefund).toHaveBeenCalledWith('tr_abc', { full: true })
+  })
+
+  it('sends testmode:true on the Mollie refund outside production (else Mollie rejects the mode)', async () => {
+    mockIsTestMode.mockReturnValue(true)
+    try {
+      await issueRefund('tr_abc')
+      expect(mockMollieRefundCreate).toHaveBeenCalledWith(expect.objectContaining({ paymentId: 'tr_abc', testmode: true }))
+    } finally {
+      mockIsTestMode.mockReturnValue(false)
+    }
   })
 
   it('PARTIAL Mollie refund returns the item amount only and never settles the fee (D4)', async () => {

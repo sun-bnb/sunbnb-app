@@ -86,6 +86,10 @@ export default function Menu({
   const [drawerOpen, setDrawerOpen] = useState(false)
   const [drawerContent, setDrawerContent] = useState<'new-order' | 'orders'>('new-order')
   const [openConfirmation, setOpenConfirmation] = useState(showConfirmation ?? false)
+  // The order may become paid after mount (processing -> complete while polling).
+  useEffect(() => {
+    if (showConfirmation) setOpenConfirmation(true)
+  }, [showConfirmation])
   const [currentOrders, setCurrentOrders] = useState(orders ?? [])
   const [placing, setPlacing] = useState(false)
 

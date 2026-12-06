@@ -4,6 +4,7 @@ import { useRef, useState, useEffect } from 'react'
 import { Reservation } from '@/app/sites/types'
 import ReservationConfirmationView from '@/components/reservation/confirmation/view'
 import Menu from './Menu'
+import { isOrderConfirmed } from './orderConfirmation'
 import { Order } from '@/app/types/types'
 import { useGetOrderByIdQuery, useGetReservationByIdQuery } from '@/store/features/api/apiSlice'
 import TermsES from '@/app/tos/reservation/TermsES'
@@ -204,7 +205,7 @@ export default function ReservationView({ serviceFee, siteType, orderPaymentType
               siteType={orderPaymentType ?? siteType}
               paymentProvider={paymentProvider}
               orders={reservation.orders}
-              showConfirmation={!!order}
+              showConfirmation={!!order && isOrderConfirmed(orderStatus)}
             />
           </div>
           <button
