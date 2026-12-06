@@ -215,6 +215,26 @@ write failing right after a provider call) are `it.fails` in
   (`RailDriver.read`, `orphanRefunded`). The `failures` specs do not loop over `stripe` yet
   (`inFailureSpecs: false`, P1c part 2); only the `provider-readers` self-test does.
 
+### Provider contract check
+
+`e2e/scripts/provider-contract-check.mjs` is an on-demand / nightly API-only check of the provider
+sandboxes (no browser, no dev servers; it talks to the provider TEST APIs and the local dev DB):
+
+```bash
+npm run e2e:contract -w @repo/e2e          # sources apps/partner/.env.local itself
+# or: set -a; source apps/partner/.env.local; set +a; node e2e/scripts/provider-contract-check.mjs [--only=stripe|mollie]
+```
+
+One `PASS` / `FAIL` / `INFO` / `SKIP` line per check, the provider's own message on failure, exit
+code 1 when any check fails. Stripe: creates a connected account exactly as `createConnectedAccount`
+does (Accounts v2, Stripe-managed risk), reads it back, checks the account-session contract the
+product's `createAccountSession` branch relies on, then deletes it; the old platform-liable v1 shape
+is an `INFO` line; the e2e partner's account must be healthy. Mollie: the e2e partner's token
+(refreshed and written back like the product), profile, onboarding, `creditcard` + `bancontact`, and
+an open EUR 1.00 test-mode payment with an `applicationFee` (left to expire). Viva: skipped. The
+script mirrors `CONNECT_RESPONSIBILITIES` by hand: change `connect.ts` and the script together.
+Refuses a non-test Stripe key; never prints keys or tokens.
+
 ### Real provider test modes (`mollie`, `stripe`)
 
 The `mollie` project and the `mollie` leg of `failures` run against the REAL Mollie test mode

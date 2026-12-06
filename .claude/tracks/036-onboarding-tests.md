@@ -117,6 +117,8 @@ already creates and that reached `charges_enabled`). Consequences to implement i
 |---|---|---|
 | O1 | L1 gaps + L2 | data + partner suites green |
 | O2 | L4 script (Stripe + Mollie) | runs; Stripe check is red for the known reason |
+
+_O2 status 2026-12-06: DONE. `e2e/scripts/provider-contract-check.mjs` (`npm run e2e:contract -w @repo/e2e`) mirrors the v2 Stripe-managed-risk creation, so the Stripe check is GREEN (O5's product change already landed); the old v1 shape is an INFO line (still refused). Mollie: token, profile, onboarding, methods, 1.00 EUR payment with applicationFee (a 0.01 amount was not tried). All pass; viva SKIP._
 | O3 | L3 provider choice + Viva + Stripe forms (red) | project `onboarding` runs; reds are only the known Stripe one |
 | O4 | L3 Mollie with the fake authorization seam | green |
 | O5 | Stripe-managed risk: v2 account creation + embedded onboarding replacing the own forms; L5 checklist | all green |

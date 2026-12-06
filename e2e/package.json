@@ -12,7 +12,8 @@
     "e2e:smoke": "E2E_MODE=demo playwright test --project=smoke",
     "e2e:ui": "playwright test --ui",
     "e2e:headed": "playwright test --headed",
-    "e2e:report": "playwright show-report"
+    "e2e:report": "playwright show-report",
+    "e2e:contract": "set -a; . ../apps/partner/.env.local; set +a; node scripts/provider-contract-check.mjs"
   },
   "devDependencies": {
     "@playwright/test": "1.64.0"
