@@ -20,6 +20,7 @@ export async function disconnectMollie() {
     data: {
       mollieAccessToken: null,
       mollieRefreshToken: null,
+      mollieTokenExpiresAt: null,
       mollieProfileId: null,
       mollieOnboardingStatus: null,
     },
