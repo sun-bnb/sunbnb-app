@@ -120,21 +120,11 @@ export function tableDepositSpecs(rail: Rail): void {
     expect(tr.depositStatus, 'a deposit that was not paid is never held').not.toBe('held')
     expect(await prisma.invoice.count({ where: { paymentRef: at.checkout.paymentRef } })).toBe(0)
 
-    // PRODUCT DEFECT (found by track 036 P1b, 2026-12-06; every redirect rail).
-    // apps/user/app/table-reservations/[id]/view.tsx:140 hands `confirmedTitle` to `ConfirmationCard`
-    // (packages/table-reservations-ui/src/consumer/ConfirmationCard.tsx:78), which renders it as the
-    // page heading unconditionally — the status is not looked at. Observed: a guest who backed out
-    // of (or failed) the deposit payment lands on "Reservation confirmed" while the booking is
-    // `pending_payment` / canceled. The same heading is up while a paid deposit is still being
-    // confirmed by the poll. Expected: a "confirmed" heading only for a confirmed booking.
-    // (Conditional on exactly that heading, so the test runs to the end once it is fixed.)
+    // The page says the payment is not complete, never "Reservation confirmed" (a defect found by
+    // the first Mollie run — ConfirmationCard rendered the confirmed heading for any status —
+    // fixed 2026-12-06: a pending-payment state with its own heading).
+    await expect(page.getByRole('heading', { name: 'Payment not completed' })).toBeVisible()
     const heading = page.getByRole('heading', { name: 'Reservation confirmed' })
-    const shown = await heading.isVisible().catch(() => false)
-    test.fixme(
-      shown,
-      'PRODUCT DEFECT packages/table-reservations-ui/src/consumer/ConfirmationCard.tsx:78 — /table-reservations/[id] ' +
-        'says "Reservation confirmed" for a booking whose deposit payment failed',
-    )
     await expect(heading).toHaveCount(0)
   })
 }

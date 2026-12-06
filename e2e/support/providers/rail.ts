@@ -1,5 +1,6 @@
 import type { Page } from '@playwright/test'
 import { psql } from '../db'
+import { expectedProcessingPassThrough } from '../invariants'
 import { e2eMode } from '../env'
 import {
   PROVIDER_PARTNER_STATE_SQL,
@@ -21,6 +22,19 @@ import {
 } from './mollie'
 import { molliePayment } from './mollie-api'
 import {
+  STRIPE_REF,
+  deliverStripeEvent,
+  onStripeCheckout,
+  openStripeCheckout,
+  refOfStripeCheckoutUrl,
+  stripeDeclineAndStay,
+  stripeExpire,
+  stripeOrphanRefunded,
+  stripePay,
+  tryStripePay,
+} from './stripe'
+import { stripeCheckout } from './stripe-api'
+import {
   VIVA_EVENT,
   VIVA_REF,
   deliverWebhook,
@@ -39,14 +53,13 @@ import {
 //
 //   viva    the in-repo Viva Smart Checkout STUB (no provider behind it)
 //   mollie  the REAL Mollie test mode, on the persistent Mollie e2e partner
-//   stripe  (P1c) — add the name to `Rail`, a driver to `DRIVERS`; `PARTNERS.stripe` and the
-//           readiness check already exist.
+//   stripe  the REAL Stripe test mode (Checkout, direct charges), on the persistent Stripe partner
 //
 // `ref` is always the product's `paymentRef` (`vso_…`, `tr_…`, `stripe_cs_…`): the driver maps it
 // to whatever the provider keys on.
 
-export type Rail = 'viva' | 'mollie'
-export const ALL_RAILS: readonly Rail[] = ['viva', 'mollie']
+export type Rail = 'viva' | 'mollie' | 'stripe'
+export const ALL_RAILS: readonly Rail[] = ['viva', 'mollie', 'stripe']
 
 export interface HostedCheckout {
   /** The product's ref for this provider payment. */
@@ -75,6 +88,12 @@ export interface ProviderRead {
   amount: number
   /** The whole amount is refunded (or on its way back). */
   refunded: boolean
+  /**
+   * The platform's cut the provider holds on the payment, in EUR, WITHOUT any processing
+   * pass-through (= the guest fee). Present where the provider can be asked once the payment
+   * exists (Stripe: `application_fee_amount`, readable only after the guest paid).
+   */
+  platformFee?: number
 }
 
 export interface RailDriver {
@@ -94,6 +113,12 @@ export interface RailDriver {
    * expires a hosted payment 15 minutes after it was created).
    */
   openCheckoutSurvivesCleanup: boolean
+  /**
+   * `false` = the `failures` project does not loop over this rail yet (its failure / recovery
+   * specs on this rail are a later phase — track 036 P1c part 2). Happy paths and the reader
+   * self-test run regardless.
+   */
+  inFailureSpecs: boolean
   /** What `fail` is on this rail, for test titles: "declined at the provider", "canceled on the hosted page". */
   failLabel: string
   /** `POST` target + JSON body of a checkout create for this rail, as the product's client sends it. */
@@ -154,6 +179,7 @@ const viva: RailDriver = {
   refPattern: VIVA_REF,
   refPrefix: 'vso_',
   openCheckoutSurvivesCleanup: false,
+  inFailureSpecs: true,
   failLabel: 'declined at the provider',
   // The neutral route of the Stripe / Viva rails (apps/user/app/payment/checkout-endpoint.ts).
   createRequest: (body, redirectUrl) => ({ path: '/api/payment/create', data: { ...body, redirectUrl } }),
@@ -183,6 +209,7 @@ const mollie: RailDriver = {
   refPattern: MOLLIE_REF,
   refPrefix: 'tr_',
   openCheckoutSurvivesCleanup: true,
+  inFailureSpecs: true,
   failLabel: 'canceled on the hosted page',
   createRequest(body, redirectUrl) {
     switch (body.kind) {
@@ -231,7 +258,42 @@ const mollie: RailDriver = {
   },
 }
 
-const DRIVERS: Record<Rail, RailDriver> = { viva, mollie }
+// Stripe takes the neutral create route like the Viva stub. The product expires an abandoned
+// session (`expireCheckoutSession`), so — like Viva — the cleanup deletes the booking at once.
+const stripe: RailDriver = {
+  rail: 'stripe',
+  label: 'Stripe',
+  partner: 'stripe',
+  refPattern: STRIPE_REF,
+  refPrefix: 'stripe_cs_',
+  openCheckoutSurvivesCleanup: false,
+  inFailureSpecs: false,
+  failLabel: 'expired at Stripe',
+  createRequest: (body, redirectUrl) => ({ path: '/api/payment/create', data: { ...body, redirectUrl } }),
+  refOfCheckoutUrl: refOfStripeCheckoutUrl,
+  onCheckout: (page) => onStripeCheckout(page),
+  open: (page, ref) => openStripeCheckout(page, ref),
+  pay: (page, opts) => stripePay(page, opts),
+  fail: (page, opts) => stripeExpire(page, opts),
+  declineAndStay: (page) => stripeDeclineAndStay(page),
+  tryPay: (page) => tryStripePay(page),
+  deliver: (ref, event, opts) => deliverStripeEvent(ref, event, opts),
+  orphanRefunded: (ref) => stripeOrphanRefunded(ref),
+  async read(ref) {
+    const s = await stripeCheckout(ref)
+    return {
+      state: s.state === 'expired' ? 'failed' : s.state,
+      amount: s.amount,
+      refunded: s.refunded,
+      // application_fee_amount = the guest fee + the processing pass-through the venue is billed.
+      ...(s.paymentIntentId
+        ? { platformFee: Math.round((s.applicationFee - expectedProcessingPassThrough(ref, s.amount)) * 100) / 100 }
+        : {}),
+    }
+  },
+}
+
+const DRIVERS: Record<Rail, RailDriver> = { viva, mollie, stripe }
 
 export function railDriver(rail: Rail): RailDriver {
   return DRIVERS[rail]
@@ -275,4 +337,9 @@ export function railReadiness(rail: Rail): RailReadiness {
  * The rails the `failures` project (and anything else that loops) runs on: the stub always, a
  * real provider only when its prerequisite holds — the suite stays green without the partners.
  */
-export const RAILS: Rail[] = e2eMode() === 'live' ? ALL_RAILS.filter((rail) => railReadiness(rail).ready) : ['viva']
+export const RAILS: Rail[] =
+  e2eMode() === 'live' ? ALL_RAILS.filter((rail) => DRIVERS[rail].inFailureSpecs && railReadiness(rail).ready) : ['viva']
+
+/** Every rail that can run here (the `failures` self-test of the provider readers covers them all). */
+export const READY_RAILS: Rail[] =
+  e2eMode() === 'live' ? ALL_RAILS.filter((rail) => railReadiness(rail).ready) : ['viva']

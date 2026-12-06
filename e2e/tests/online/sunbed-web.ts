@@ -77,6 +77,15 @@ export function sunbedWebSpecs(rail: Rail): void {
     await driver.pay(page)
     await expectPaidTicket(page, site, reservation.id, PRICE)
     await settled(site, seats, reservation.id, checkout, email)
+    if (driver.read) {
+      const provider = await driver.read(checkout.paymentRef)
+      expect(provider.state, 'the provider says paid').toBe('paid')
+      if (provider.platformFee !== undefined) {
+        expect(Math.round(provider.platformFee * 100), 'the platform fee on the provider payment = the guest fee (cents)').toBe(
+          Math.round(FEE * 100),
+        )
+      }
+    }
 
     // The webhook arrives after the return already confirmed: a no-op.
     expect(await driver.deliver(checkout.paymentRef, 'paid')).toEqual([200])

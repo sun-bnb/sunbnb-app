@@ -32,10 +32,10 @@ runs as two separate passes, each booting its own servers:
 | `live` | `viva`, `card-present` (2) · `mollie`, `stripe`, `failures` (1) | as shown |
 
 A project is a directory; a directory that does not exist yet just has no tests (today: `smoke`,
-`demo`, `free`, `cash` in demo mode; `viva`, `card-present`, `mollie`, `failures` in live mode —
-`stripe` is still to come). The online happy paths are written ONCE, rail-generic, in
-`tests/online/*.ts`; `tests/viva/` and `tests/mollie/` hold one thin file per order type that
-calls them with the rail. Criticality is the `@critical` tag. The old `tests/layer-N/` scaffolds
+`demo`, `free`, `cash` in demo mode; `viva`, `card-present`, `mollie`, `stripe`, `failures` in live
+mode). The online happy paths are written ONCE, rail-generic, in `tests/online/*.ts`;
+`tests/viva/`, `tests/mollie/` and `tests/stripe/` hold one thin file per order type that calls
+them with the rail. Criticality is the `@critical` tag. The old `tests/layer-N/` scaffolds
 (`test.fixme` placeholders, [LAYERS.md](./LAYERS.md)) belong to no project and are not run; they
 are folded into this grouping as the track proceeds.
 
@@ -51,6 +51,7 @@ npm run e2e:smoke           # boot smoke only
 E2E_MODE=demo npx playwright test --project=demo     # one project
 E2E_MODE=live npx playwright test --project=viva --project=card-present   # live mode, stub rails only
 E2E_MODE=live npx playwright test --project=mollie                        # the real Mollie test mode
+E2E_MODE=live npx playwright test --project=stripe                        # the real Stripe test mode
 E2E_RAILS=viva npm run e2e:live                                           # live pass without the real providers
 npm run e2e:headed / :ui / :report
 ```
@@ -138,10 +139,13 @@ support/
   payables.ts          # the five online payables driven to the pay step / the hosted checkout, per
                        # rail; createCheckouts(context, rail, body, times) — concurrent creates on the
                        # rail's own route; expectProviderCharge
-  providers/rail.ts    # RailDriver: one interface per online rail (viva, mollie); railReadiness(rail);
-                       # RAILS = the rails that can run here — failure specs loop over it
+  providers/rail.ts    # RailDriver: one interface per online rail (viva, mollie, stripe); railReadiness(rail);
+                       # RAILS = the rails the failure specs loop over (stripe: not yet, inFailureSpecs);
+                       # READY_RAILS = every rail that can run here
   providers/mollie.ts  # the real Mollie TEST hosted page (every Mollie selector), webhook delivery
   providers/mollie-api.ts # read a payment / its refunds straight from the Mollie API
+  providers/stripe.ts  # the real Stripe TEST Checkout page (every Stripe selector), signed Connect events
+  providers/stripe-api.ts # read a Checkout session / its charge on the connected account; expire a session
   outbox.ts            # read the JSONL email outbox
   invariants.ts        # assertSettled(payable), assertNoOrphans(siteId), public availability reads
 tests/
@@ -172,6 +176,7 @@ tests/
                                 # webhook, duplicate webhook ×3, 3 concurrent webhooks
   viva/<order-type>.spec.ts     # thin: `<fn>('viva')`   — the in-repo Viva stub
   mollie/<order-type>.spec.ts   # thin: `<fn>('mollie')` — the real Mollie test mode (1 worker, 1 retry)
+  stripe/<order-type>.spec.ts   # thin: `<fn>('stripe')` — the real Stripe test mode (1 worker, 1 retry)
   card-present/viva-terminal.spec.ts # approve, decline (…13), never resolves (…14) + cancel, wrong
                                      # terminal, the manage-grid modal (+ expected fail: partner refund)
   card-present/tap-to-pay.spec.ts    # all fixme — needs E2E_STRIPE_CONNECT_ACCOUNT_ID
@@ -207,9 +212,10 @@ write failing right after a provider call) are `it.fails` in
   payable holds) or, when a payable holds the ref, a reversal event and that payable's status.
 - **Rails.** Specs loop over `RAILS` (`providers/rail.ts`): `viva` always, `mollie` when its
   partner is connected. On a real rail "paid" / "refunded" are direct reads of the provider
-  (`RailDriver.read`, `orphanRefunded`); add the Stripe driver there.
+  (`RailDriver.read`, `orphanRefunded`). The `failures` specs do not loop over `stripe` yet
+  (`inFailureSpecs: false`, P1c part 2); only the `provider-readers` self-test does.
 
-### Real provider test modes (`mollie`; `stripe` from P1c)
+### Real provider test modes (`mollie`, `stripe`)
 
 The `mollie` project and the `mollie` leg of `failures` run against the REAL Mollie test mode
 (the app uses Mollie test mode whenever its env is not production).
@@ -259,14 +265,44 @@ The `mollie` project and the `mollie` leg of `failures` run against the REAL Mol
   payment stays `paid` with `amountRefunded` 0.00 until Mollie processes it, so "refunded" counts
   the listed refunds.
 - One worker and `retries: 1` (shared provider account, a third-party page); `failures` never retries.
-- **Conditional `test.fixme` for product defects** (2026-12-06): the test runs up to the exact
-  symptom and only then marks itself fixme with the file:line, so it runs to the end as soon as
-  the product is fixed. Today: the consumer rental cancel on Mollie test mode ("Refund failed" —
-  `issueRefund` omits `testmode`, see `MOLLIE_CONSUMER_REFUND_TESTMODE_DEFECT` in
-  `support/rental.ts`; 2 tests in `online/refund.ts` + the Mollie leg of
-  `failures/provider-readers`), and on every rail the "Order received" toast and the
-  "Reservation confirmed" heading shown after a payment that failed (`online/fnb-order.ts`,
-  `online/table-deposit.ts`).
+- **Product defects found by a real-provider run** are written as the EXPECTED behaviour and
+  parked with `test.fixme` / left red until fixed, then un-parked. The three found by the first
+  Mollie run were fixed 2026-12-06 and their tests now assert the fixed behaviour (consumer
+  refund in Mollie test mode, no "Order received" after a failed order payment, "Payment not
+  completed" instead of "Reservation confirmed" for an unpaid table deposit).
+
+#### Stripe (`stripe`)
+
+Consumer payments are **direct charges on the persistent Stripe partner's connected account**
+(`ce2e0partner0stripe000001`, an Accounts v2 account with Stripe-managed risk), created as Checkout
+Sessions; the ref is `stripe_cs_` + the session id (so `stripe_cs_cs_test_…`). Prerequisite and
+readiness as for Mollie (`railReadiness('stripe')`: provider `stripe`, account id, charges enabled).
+
+- **Platform key.** `STRIPE_CONNECT_SECRET_KEY` from `apps/user/.env.local` (a restricted TEST key;
+  the driver refuses anything but `sk_test_` / `rk_test_` and never prints it). Reads
+  (`support/providers/stripe-api.ts`) pass `{ stripeAccount }` like the product.
+- **The hosted page** (all selectors and facts in `support/providers/stripe.ts`): `checkout.stripe.com`,
+  the whole form in ONE iframe (`Secure embedded form frame`): Email, Card (choose it first), "Card
+  number" / "Expiration" / "Security code" / "Name on card", button `Pay`. `4242 4242 4242 4242`
+  pays; `4000 0000 0000 0002` shows "Your card was declined" and the session stays open
+  (`declineAndStay`). The first "Pay" press is sometimes swallowed — the driver re-presses.
+  - There is no cancel on the page: the "Back to …" link returns to `cancel_url` and leaves the
+    session open. The final non-paid outcome (`RailDriver.fail`) = back link + **expire the session
+    through the API**, which is what the product's own cleanup does (`openCheckoutSurvivesCleanup:
+    false` — like Viva the cleanup deletes an abandoned booking at once).
+  - `{ returns: false }`: the page returns to the product with a plain navigation, so the driver
+    answers navigations to the product origin with a blank page.
+- **Webhooks are delivered by the test**: a Connect event (with `account`) built from the REAL
+  object fetched from Stripe, signed with `generateTestHeaderString` and the dummy
+  `STRIPE_CONNECT_WEBHOOK_SECRET` of `env/live.env`. The handler re-fetches the session, so Stripe's
+  real state decides what happens.
+- **Fees.** `application_fee_amount` = the guest fee + a processing pass-through estimate (1.5% +
+  EUR 0.25 of what the guest paid). An OPEN session has no PaymentIntent, so the fee is read after
+  payment (`read().platformFee`, the guest fee without the pass-through). The venue is billed the
+  pass-through on a third, VAT-exempt PLATFORM invoice (`Invoice.processingFee`) —
+  `assertSettled` expects it on `stripe_` refs (`expectedProcessingPassThrough`).
+- Refunds are real test-mode calls, visible at once on the charge (`amount_refunded`).
+- Not covered yet (P1c part 2): the `failures` project on Stripe, Tap to Pay (`card-present`).
 
 ### Live mode on the Viva stub (`viva`, `card-present`)
 

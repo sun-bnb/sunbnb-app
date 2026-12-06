@@ -5,7 +5,6 @@ import { guestEmail } from '../../support/ids'
 import { prisma } from '../../support/prisma'
 import { PARTNERS, seedManageToken, seedRentalItems, seedSeats, seedSite } from '../../support/seed'
 import {
-  MOLLIE_CONSUMER_REFUND_TESTMODE_DEFECT,
   cancelRentalOnItsPage,
   rentItemsAndPayNow,
 } from '../../support/rental'
@@ -81,8 +80,6 @@ export function refundSpecs(rail: Rail): void {
     })
 
     const outcome = await cancelRentalOnItsPage(page, ids[0]!, anonId)
-    // Conditional on the exact symptom, so the tests run to the end once the product is fixed.
-    test.fixme(outcome === 'refund_failed' && rail === 'mollie', MOLLIE_CONSUMER_REFUND_TESTMODE_DEFECT)
     expect(outcome, 'the booking is canceled (the refund went through)').toBe('canceled')
     return { site, kayak: kayak!, board: board!, email, checkout, bookings, ids }
   }

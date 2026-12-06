@@ -29,7 +29,7 @@ Founder decisions (2026-12-05, settled):
 
 ## Resume here
 
-- **Next action:** P1c — add the Stripe `RailDriver` to `e2e/support/providers/rail.ts` (add
+- **Next action:** P1c part 2 (failures on Stripe: set `inFailureSpecs: true` in rail.ts; Tap to Pay un-fixme; re-run `stripe` 2 more times for 3× green). Superseded text: P1c — add the Stripe `RailDriver` to `e2e/support/providers/rail.ts` (add
   `'stripe'` to `Rail` / `ALL_RAILS` / `DRIVERS`; `PARTNERS.stripe`, `railReadiness` and
   `seedSite({ provider: 'stripe' })` already exist), one thin file per order type in
   `e2e/tests/stripe/` calling the shared bodies in `e2e/tests/online/`, and un-fixme
@@ -82,7 +82,7 @@ Each phase is one focused session; a failure test is committed red before its fi
 - ✅ **P1b** Mollie drivers and specs on the real Mollie test mode (2026-12-06): `mollie` project
   green 3× in a row, `failures` green on both rails. Happy paths are rail-generic
   (`e2e/tests/online/`).
-- ⬜ **P1c** Stripe drivers and specs (green 3× in a row). Prerequisites done 2026-12-06.
+- 🟡 **P1c part 1** Stripe happy paths on real Stripe test mode (2026-12-06): `stripe` project, 8 order types, driver `providers/stripe.ts`; green once after the last fix (3× not completed). Part 2 open: `failures` on Stripe, Tap to Pay.
 - ✅ **P2** `card-present`: Viva terminal stub (magic amounts …13 decline / …14 never resolves,
   `globalThis` store). Tap to Pay specs are `test.fixme` until a Stripe test account exists.
 - ✅ **P3** Red F1–F8, F16 → `PaymentAttempt` migration; M1, M2, M3, M5, M6.
@@ -421,3 +421,10 @@ refuses a second `next dev` in the same app directory, so the two modes run one 
 - [[track:028]] — multi-provider rails; its "no payment ledger" line is amended by `PaymentAttempt`.
 - [[track:018]] — reservation state machine. [[track:024]] — floor app / Viva terminal.
 - Wiki: `subsystems/payments.md`, `flows/reservation-payment.md`, `subsystems/migrations.md`.
+
+- **2026-12-06 (P1c part 1):** Stripe rail on the real Stripe test mode.
+  - Driver `e2e/support/providers/stripe.ts` + `stripe-api.ts`; thin `e2e/tests/stripe/*.spec.ts` (8 order types); project `stripe` (1 worker, retries 1). `RAILS` (failure specs) excludes stripe via `inFailureSpecs: false`; `READY_RAILS` for the reader self-test.
+  - Re-enabled the three tests parked behind the fixed defects (Mollie consumer refund, "Order received", table deposit "Payment not completed"); all pass.
+  - Stripe facts: ref is `stripe_cs_cs_test_…`; open session has no PaymentIntent (fee readable only after payment); every Stripe payable has a 3rd PLATFORM processing invoice (`expectedProcessingPassThrough`); first Pay press sometimes swallowed (driver repeats).
+  - Runs: stripe 23 passed / 1 skipped (1 green run after the final fix); mollie 23/1; viva 21/3; demo 26/1; failures 40 passed / 2 skipped / 1 failed (viva stale-failure tab, 90 s timeout, unexamined, not rerun).
+

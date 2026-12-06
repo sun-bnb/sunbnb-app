@@ -1,7 +1,7 @@
 import { test, expect } from '../../fixtures'
-import { MOLLIE_CONSUMER_REFUND_TESTMODE_DEFECT, cancelRentalOnItsPage } from '../../support/rental'
+import { cancelRentalOnItsPage } from '../../support/rental'
 import { prisma } from '../../support/prisma'
-import { RAILS, railDriver } from '../../support/providers/rail'
+import { READY_RAILS, railDriver } from '../../support/providers/rail'
 import { rentalToCheckout } from '../../support/payables'
 
 /**
@@ -14,7 +14,7 @@ import { rentalToCheckout } from '../../support/payables'
  * a paid rental (→ not refunded), then the same payment after the guest's cancel refunded it.
  */
 
-for (const rail of RAILS) {
+for (const rail of READY_RAILS) {
   const driver = railDriver(rail)
 
   test(`${rail}: orphanRefunded says no for a paid payment and yes once it was refunded`, async ({ page, context }) => {
@@ -39,7 +39,6 @@ for (const rail of RAILS) {
 
     // The guest cancels: the product refunds the payment in full at the provider.
     const outcome = await cancelRentalOnItsPage(page, at.bookingIds[0]!, at.anonId)
-    test.fixme(outcome === 'refund_failed' && rail === 'mollie', MOLLIE_CONSUMER_REFUND_TESTMODE_DEFECT)
     expect(outcome).toBe('canceled')
 
     await detach()

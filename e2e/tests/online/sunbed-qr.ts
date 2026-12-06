@@ -65,6 +65,9 @@ export function sunbedQrSpecs(rail: Rail): void {
     expect(await driver.deliver(checkout.paymentRef, 'paid')).toEqual([200])
     await assertSettled(settled)
     await assertNoOrphans(site.id)
-    expect(await prisma.invoice.count({ where: { reservationId: reservation.id } }), 'PARTNER + GUEST, nothing more').toBe(2)
+    // PARTNER + GUEST, nothing more — except Stripe's processing pass-through invoice to the venue.
+    expect(await prisma.invoice.count({ where: { reservationId: reservation.id } }), 'PARTNER + GUEST (+ Stripe processing)').toBe(
+      rail === 'stripe' ? 3 : 2,
+    )
   })
 }

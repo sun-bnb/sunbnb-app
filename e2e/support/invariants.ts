@@ -172,6 +172,37 @@ interface InvoiceRow {
   invoiceNumber: string | null
   creditsInvoiceId: string | null
   product?: string | null
+  processingFee?: number | null
+}
+
+/**
+ * What a STRIPE payment passes through to the venue: Stripe bills the platform for card
+ * processing, so the product adds an estimate to `application_fee_amount` and bills the same
+ * amount to the venue on a B2B PLATFORM invoice (a VAT-exempt `payment-processing` line,
+ * `Invoice.processingFee`). The estimate is 1.5% + EUR 0.25 of what the guest paid
+ * (packages/data/src/payment-providers/fee-policy.ts; deliberately restated here — an oracle that
+ * imported the product's own constant would never notice it changing). 0 on every other rail.
+ */
+export function expectedProcessingPassThrough(ref: string | null | undefined, guestTotal: number): number {
+  if (!ref?.startsWith('stripe_') || !(guestTotal > 0)) return 0
+  return Math.round(guestTotal * 1.5 + 25) / 100
+}
+
+/** The B2B PLATFORM invoice(s) billed to the venue: none, or the one processing pass-through. */
+function expectVenuePlatformInvoices(
+  otherPlatform: InvoiceRow[],
+  passThrough: number,
+  what: string,
+): void {
+  if (passThrough > 0) {
+    expect(otherPlatform.length, `${what}: exactly one PLATFORM invoice to the venue (Stripe processing pass-through)`).toBe(1)
+    expect(cents(otherPlatform[0]?.processingFee), `${what}: Invoice.processingFee = the pass-through (cents)`).toBe(cents(passThrough))
+    expect(cents(otherPlatform[0]?.totalAmount), `${what}: the venue is billed the pass-through only, no commission (cents)`).toBe(
+      cents(passThrough),
+    )
+  } else {
+    expect(otherPlatform.length, `${what}: no PLATFORM invoice billed to the venue`).toBe(0)
+  }
 }
 
 /**
@@ -179,7 +210,7 @@ interface InvoiceRow {
  * B2C PLATFORM invoice to the GUEST = the fee iff fee > 0; nothing else from the PLATFORM (no
  * commission billed to the venue on the demo / Mollie rails); no credit note; unique numbers.
  */
-function expectOnlineInvoices(all: InvoiceRow[], paid: PaidOnline, what: string): void {
+function expectOnlineInvoices(all: InvoiceRow[], paid: PaidOnline, what: string, ref?: string | null): void {
   const invoices = all.filter((i) => i.creditsInvoiceId === null)
   expect(all.length - invoices.length, `${what}: no credit note on a settled payable`).toBe(0)
   const partner = invoices.filter((i) => i.issuerType === 'PARTNER')
@@ -197,7 +228,11 @@ function expectOnlineInvoices(all: InvoiceRow[], paid: PaidOnline, what: string)
       cents(paid.fee),
     )
   }
-  expect(otherPlatform.length, `${what}: no PLATFORM invoice billed to the venue`).toBe(0)
+  expectVenuePlatformInvoices(
+    otherPlatform,
+    expectedProcessingPassThrough(ref ?? paid.paymentRef, (cents(paid.venueAmount) + cents(paid.fee)) / 100),
+    what,
+  )
   expectUniqueNumbers(invoices, what)
 }
 
@@ -243,7 +278,7 @@ async function assertOrderSettled(p: SettledOrder): Promise<void> {
   expect(o.guestServiceFee, 'guestServiceFee snapshot is written (NULL = legacy path)').not.toBeNull()
   expect(cents(o.guestServiceFee), 'guestServiceFee (cents)').toBe(cents(p.paid.fee))
   expectProviderSide(p.paid, o.paymentRef, 'order')
-  expectOnlineInvoices(o.invoices, p.paid, 'order')
+  expectOnlineInvoices(o.invoices, p.paid, 'order', o.paymentRef)
 }
 
 // ─── Rental group ────────────────────────────────────────────────────────────
@@ -300,7 +335,7 @@ async function assertRentalGroupSettled(p: SettledRentalGroup): Promise<void> {
 
   const invoices = await prisma.invoice.findMany({ where: { paymentRef: first.paymentRef } })
   expectProviderSide(p.paid, first.paymentRef, 'rental group')
-  expectOnlineInvoices(invoices, p.paid, 'rental group')
+  expectOnlineInvoices(invoices, p.paid, 'rental group', first.paymentRef)
 
   // Stock agrees with the status, through the PUBLIC route, for the booked window.
   const from = new Date(Math.min(...group.map((b) => b.from.getTime())))
@@ -347,7 +382,7 @@ async function assertTabSettled(p: SettledTab): Promise<void> {
     expect(tab.guestServiceFee, 'guestServiceFee snapshot is written (NULL = legacy path)').not.toBeNull()
     expect(cents(tab.guestServiceFee), 'guestServiceFee (cents)').toBe(cents(p.paid.fee))
     expectProviderSide(p.paid, tab.paymentRef, 'tab')
-    expectOnlineInvoices(tab.invoices, p.paid, 'tab')
+    expectOnlineInvoices(tab.invoices, p.paid, 'tab', tab.paymentRef)
   } else {
     expect(tab.paymentRef, 'no paymentRef on a cash tab').toBeNull()
     expect(cents(tab.guestServiceFee), 'no guest fee on a cash tab').toBe(0)
@@ -521,9 +556,12 @@ async function assertReservationSettled(p: SettledReservation): Promise<void> {
     if (p.paid.fee > 0) {
       expect(cents(guestFee[0]?.totalAmount), 'GUEST PLATFORM invoice total = fee (cents)').toBe(cents(p.paid.fee))
     }
-    // No commission billed to the venue (demo / Mollie rails; Stripe adds a processing-only
-    // invoice — extend here when the stripe project lands).
-    expect(otherPlatform.length, 'no other PLATFORM invoice').toBe(0)
+    // No commission billed to the venue; on Stripe one processing-only pass-through invoice.
+    expectVenuePlatformInvoices(
+      otherPlatform,
+      expectedProcessingPassThrough(r.paymentRef, (cents(p.paid.venueAmount) + cents(p.paid.fee)) / 100),
+      'reservation',
+    )
   } else {
     expect(r.paymentRef, 'no paymentRef on a pay-at-the-venue booking').toBeNull()
     expect(cents(r.paymentAmount), 'no amount on a pay-at-the-venue booking').toBe(0)

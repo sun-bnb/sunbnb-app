@@ -153,21 +153,10 @@ export function fnbOrderSpecs(rail: Rail): void {
       .toBe('payment_failed')
     expect(await prisma.invoice.count({ where: { orderId: order.id } }), 'no invoice for a failed order').toBe(0)
 
-    // PRODUCT DEFECT (found by track 036 P1b, 2026-12-06; every redirect rail). The success toast is
-    // opened by the mere presence of `?orderId=` in the return URL:
-    // apps/user/app/reservations/[id]/view.tsx:207 passes `showConfirmation={!!order}` and
-    // Menu.tsx:88 opens the green "Order received" toast from it — whatever the order's status.
-    // Observed: a guest whose order payment was declined / canceled lands on their booking and is
-    // told "Order received" (the order is `payment_failed`, nothing reaches the kitchen).
-    // Expected: no success toast unless the order is `complete`.
-    // (Conditional on exactly that toast, so the test runs to the end once it is fixed.)
+    // No success toast for an order whose payment failed: it follows the polled order status
+    // (`isOrderConfirmed`, apps/user/app/reservations/[id]/orderConfirmation.ts) — a defect found
+    // by the first Mollie run (the toast opened on the mere `?orderId=`), fixed 2026-12-06.
     const toast = page.getByRole('status').filter({ hasText: 'Order received' })
-    const shown = await toast.isVisible().catch(() => false)
-    test.fixme(
-      shown,
-      'PRODUCT DEFECT apps/user/app/reservations/[id]/view.tsx:207 (`showConfirmation={!!order}`) — "Order received" ' +
-        'is shown on return although the order payment failed',
-    )
     await expect(toast).toHaveCount(0)
   })
 }

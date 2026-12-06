@@ -24,8 +24,10 @@ What this playbook knows, by section. **Generated** from the entry headings and 
   - 2026-12-06 · The Mollie e2e partner — which organisation, and how it gets (re)connected — partnerAccount, payment · track 036
   - 2026-12-06 · Mollie test checkout — the page facts the driver depends on — payment · track 036
   - 2026-12-06 · Adding a rail = driver + thin spec files; readiness decides whether it runs — payment · track 036
-- **Rail: Stripe** (1)
+- **Rail: Stripe** (3)
   - 2026-12-06 · Stripe refuses platform-liable accounts — the e2e account is Accounts v2, Stripe-managed risk — partnerAccount, payment · track 036
+  - 2026-12-06 · Stripe Checkout test page — the facts the driver depends on — payment · track 036
+  - 2026-12-06 · Stripe payables carry a third invoice, and an open session hides its fee — payment, invoice, service-fee · track 036
 - **Flakes & fixes** — _none yet_
 - **Rejected approaches** (1)
   - 2026-12-05 · Fake provider servers for Mollie and Stripe — payment · track 036
@@ -192,6 +194,38 @@ within a minute of that.
 `.claude/tracks/036-onboarding-tests.md`). Store a newly created account id (DB + `e2e/.env.e2e.local`)
 BEFORE any further step — a crash in between made the script create a duplicate account.
 The Connect key is a restricted TEST key (`rk_test_`); the script refuses anything else.
+
+### 2026-12-06: Stripe Checkout test page — the facts the driver depends on
+tags: entities=payment · files=e2e/support/providers/stripe.ts,e2e/support/providers/stripe-api.ts,e2e/support/providers/rail.ts · track=036
+**Problem:** Stripe's hosted Checkout has no "status picker" like Mollie / the Viva stub: you pay with
+test cards inside an iframe, there is no cancel button, and the redirect back is a client-side
+navigation.
+**Solution:** `checkout.stripe.com/g/pay/<cs_test_…>`; the WHOLE form is one iframe titled "Secure
+embedded form frame" (`page.frameLocator`), roles work inside it. Card is NOT preselected: click the
+"Card" button, then "Card number" / "Expiration (MM/YY)" / "Security code" / "Name on card" (no postal
+code for the default country), then the button named exactly `Pay` (`exact`: "Pay securely with Link"
+also starts with Pay). `4242…` pays (session `complete` in ~2 s, then `success_url`), `4000 0000 0000
+0002` shows "Your card was declined…" and the session stays `open`. The "Back to <business>" link
+leads to `cancel_url` and leaves the session OPEN, so the final non-paid state is made with
+`sessions.expire` (what the product's cleanup does). "Guest never returns" = `page.route` answering
+navigations to the product origin with a blank page. The ref is `stripe_cs_` + the session id, i.e.
+`stripe_cs_cs_test_…` (the double `cs_` is the prefix + Stripe's id, not a typo).
+**Prevention:** The first "Pay" press is swallowed in a few runs of ten (form filled, nothing happens,
+no error): repeat the press every ~12 s until Stripe says `paid` / the decline text shows — a session
+can only be paid once. Do not assert on the page's language beyond en-US copy.
+
+### 2026-12-06: Stripe payables carry a third invoice, and an open session hides its fee
+tags: entities=payment,invoice,service-fee · files=e2e/support/invariants.ts,e2e/support/providers/rail.ts · track=036
+**Problem:** On Stripe `assertSettled` failed on "no PLATFORM invoice billed to the venue", and
+`application_fee_amount` read as 0 on a fresh session.
+**Solution:** Every `stripe_` payable (not Mollie / Viva) also gets ONE B2B PLATFORM invoice to the
+venue = the processing pass-through (1.5% + EUR 0.25 of the guest total; `Invoice.processingFee`, total
+equal to it, no commission) — `expectedProcessingPassThrough` in `invariants.ts`, deliberately
+restated, not imported. `application_fee_amount` = guest fee + that pass-through. A Checkout session has
+NO PaymentIntent until the guest pays, so the fee can only be read after payment (`read().platformFee`),
+not on the open page.
+**Prevention:** Any new spec that counts invoices (`toBe(2)`) must branch on the rail; ask
+`expectedProcessingPassThrough(ref, total)` instead.
 
 ## Flakes & fixes
 

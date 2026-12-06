@@ -3,7 +3,7 @@ import { e2eMode, PARTNER_APP, USER_APP, type E2EMode } from './support/env'
 import { prisma } from './support/prisma'
 import { sweep } from './support/sweep'
 import { PARTNERS, ensurePartners } from './support/seed'
-import { RAILS, railDriver, railReadiness, ALL_RAILS } from './support/providers/rail'
+import { RAILS, READY_RAILS, railDriver, railReadiness, ALL_RAILS } from './support/providers/rail'
 import { mollieApiReachable } from './support/providers/mollie-api'
 import { clearOutbox } from './support/outbox'
 import { E2E_ID_PREFIX } from './support/ids'
@@ -144,7 +144,7 @@ async function ensureLivePartners(): Promise<void> {
       )
     }
   }
-  console.log(`[e2e] online rails of this run: ${RAILS.join(', ')}`)
+  console.log(`[e2e] online rails of this run: ${READY_RAILS.join(', ')}`)
 }
 
 export default async function globalSetup(_config: FullConfig): Promise<void> {
