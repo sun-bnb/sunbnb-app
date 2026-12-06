@@ -160,7 +160,15 @@
     "Pay {amount}": "Pay {amount}",
     "Subtotal": "Subtotal",
     "Sunbnb service fee": "Sunbnb service fee",
-    "Total": "Total"
+    "Total": "Total",
+    "Order summary": "Order summary",
+    "Date": "Date",
+    "Sunbeds": "Sunbeds",
+    "daysCount": "{count, plural, one {# day} other {# days}}",
+    "sunbedsCount": "{count, plural, one {# sunbed} other {# sunbeds}}",
+    "sunbedsTimesDays": "{sunbeds} × {days}",
+    "Secure checkout line": "Secure checkout — you'll be redirected to pay",
+    "Sunbeds held while paying": "Your sunbeds are held for 15 minutes while you pay."
   },
   "ForgotPassword": {
     "Forgot your password": "Forgot your password?",

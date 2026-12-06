@@ -160,7 +160,15 @@
     "Pay {amount}": "Pagar {amount}",
     "Subtotal": "Subtotal",
     "Sunbnb service fee": "Tarifa de servicio de Sunbnb",
-    "Total": "Total"
+    "Total": "Total",
+    "Order summary": "Resumen del pedido",
+    "Date": "Fecha",
+    "Sunbeds": "Hamacas",
+    "daysCount": "{count, plural, one {# día} other {# días}}",
+    "sunbedsCount": "{count, plural, one {# hamaca} other {# hamacas}}",
+    "sunbedsTimesDays": "{sunbeds} × {days}",
+    "Secure checkout line": "Pago seguro: te redirigiremos para pagar",
+    "Sunbeds held while paying": "Tus hamacas quedan reservadas durante 15 minutos mientras pagas."
   },
   "ForgotPassword": {
     "Forgot your password": "¿Olvidaste tu contraseña?",

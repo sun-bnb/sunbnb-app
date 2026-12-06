@@ -16,14 +16,13 @@
 'use client'
 
 import React, { useState, useEffect } from 'react'
-import CircularProgress from '@mui/material/CircularProgress'
-import Button from '@mui/material/Button'
 import { useTranslations } from 'next-intl'
 import { initiateDemoReservationPayment } from './actions'
 import { usesLegacyMollieEndpoint, neutralCheckoutBody } from './checkout-endpoint'
 import { RESERVATION_COMPLETE } from '@repo/data/reservation-status'
 import CheckoutForm from './CheckoutForm'
-import ReservationItem, { ReservationTotals } from './ReservationItem'
+import { PaySummary } from './ReservationItem'
+import { BTN_PRIMARY, Spinner } from '@/components/booking/ui'
 import { Reservation } from '../sites/types'
 import { trackBeginCheckout } from '../analytics/track'
 import { reservationFunnelInput } from '../analytics/reservation'
@@ -139,51 +138,42 @@ export function MolliePayment({
   }
 
   return (
-    <div className="px-1.5 pt-1 pb-2">
-      {preview ? (
-        <>
-          {preview}
-          <div className="px-1 mb-1 text-black">
-            <ReservationTotals reservation={reservation} />
-          </div>
-        </>
-      ) : (
-        <div className="mb-1">
-          <ReservationItem reservation={reservation} />
-        </div>
-      )}
-      <div className="rounded-lg border border-gray-200 bg-white px-3 py-2.5 mb-2">
-        <div className="flex items-center gap-2 mb-1.5">
-          <svg className="w-4 h-4 text-gray-400" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2">
-            <rect x="3" y="11" width="18" height="11" rx="2" ry="2"/>
-            <path d="M7 11V7a5 5 0 0 1 10 0v4"/>
-          </svg>
-          <span className="text-sm font-medium text-gray-700">{t('Secure checkout')}</span>
-        </div>
-        <p className="text-xs text-gray-500">{t('You will be redirected to complete payment')}</p>
-      </div>
-      <Button
-        variant="contained"
-        fullWidth
-        onClick={handlePay}
-        disabled={isLoading || isCancelling || !!reservation.paymentRef}
-        sx={{ textTransform: 'none', fontWeight: 600, py: 1.2 }}
-      >
-        {isLoading ? <CircularProgress size={20} color="inherit" /> : t('Pay now')}
-      </Button>
-      <div className="text-gray-400 text-[11px] text-center mt-1.5">
-        {t('Payment confirms acceptance of')}{' '}
-        <a
-          className="text-[#1976d2]"
-          href="/tos/reservation"
-          target="_blank"
-          rel="noopener noreferrer"
+    <div className="space-y-4 px-4 pb-6 pt-2">
+      <PaySummary reservation={reservation} preview={preview} />
+      <div className="space-y-3">
+        <button
+          type="button"
+          onClick={handlePay}
+          disabled={isLoading || isCancelling || !!reservation.paymentRef}
+          aria-busy={isLoading}
+          className={`${BTN_PRIMARY} w-full`}
         >
-          {t('terms of service')}
-        </a>
+          {isLoading ? <Spinner /> : t('Pay now')}
+        </button>
+        <ul className="space-y-1 text-center text-xs text-brand-ink/70">
+          <li className="flex items-center justify-center gap-1.5">
+            <svg className="h-3.5 w-3.5 shrink-0" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" aria-hidden="true">
+              <rect x="3" y="11" width="18" height="11" rx="2" ry="2" />
+              <path d="M7 11V7a5 5 0 0 1 10 0v4" />
+            </svg>
+            {t('Secure checkout line')}
+          </li>
+          <li>{t('Sunbeds held while paying')}</li>
+        </ul>
       </div>
-      {onCancel && (
-        <div className="text-center mt-2">
+      <div className="space-y-2 text-center">
+        <p className="text-xs text-brand-ink/70">
+          {t('Payment confirms acceptance of')}{' '}
+          <a
+            className="font-medium text-brand-ink underline underline-offset-2"
+            href="/tos/reservation"
+            target="_blank"
+            rel="noopener noreferrer"
+          >
+            {t('terms of service')}
+          </a>
+        </p>
+        {onCancel && (
           <button
             type="button"
             disabled={isLoading || isCancelling}
@@ -192,14 +182,16 @@ export function MolliePayment({
               await onCancel()
               setIsCancelling(false)
             }}
-            className="text-xs text-gray-400 hover:text-gray-600 disabled:opacity-50 transition-colors"
+            className="inline-flex h-11 items-center justify-center rounded-xl px-4 text-sm font-medium text-brand-ink/70 transition-colors hover:text-brand-ink disabled:opacity-50 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-brand-ink"
           >
-            {isCancelling ? <CircularProgress size={12} color="inherit" /> : t('Cancel reservation')}
+            {isCancelling ? <Spinner className="h-4 w-4" /> : t('Cancel reservation')}
           </button>
-        </div>
-      )}
+        )}
+      </div>
       {error && (
-        <div className="text-red-600 text-xs text-center mt-1.5">{error}</div>
+        <div role="alert" className="rounded-lg border border-red-200 bg-red-50 px-3 py-2 text-center text-sm text-red-700">
+          {error}
+        </div>
       )}
     </div>
   )

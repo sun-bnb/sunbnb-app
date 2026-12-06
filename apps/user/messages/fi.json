@@ -160,7 +160,15 @@
     "Pay {amount}": "Maksa {amount}",
     "Subtotal": "Välisumma",
     "Sunbnb service fee": "Sunbnb-palvelumaksu",
-    "Total": "Yhteensä"
+    "Total": "Yhteensä",
+    "Order summary": "Tilauksen yhteenveto",
+    "Date": "Päivä",
+    "Sunbeds": "Aurinkosängyt",
+    "daysCount": "{count, plural, one {# päivä} other {# päivää}}",
+    "sunbedsCount": "{count, plural, one {# aurinkosänky} other {# aurinkosänkyä}}",
+    "sunbedsTimesDays": "{sunbeds} × {days}",
+    "Secure checkout line": "Turvallinen maksu: sinut ohjataan maksamaan",
+    "Sunbeds held while paying": "Aurinkosänkysi pidetään varattuna 15 minuuttia maksun ajan."
   },
   "ForgotPassword": {
     "Forgot your password": "Unohditko salasanasi?",
