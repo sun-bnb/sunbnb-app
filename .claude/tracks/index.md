@@ -10,7 +10,7 @@ drift. Regenerate after every `handoff` / `close`.
 
 | ID | Track | Next action | Worktree | Updated |
 |---|---|---|---|---|
-| [036](036-payment-reliability-e2e.md) | Order and payment reliability — provider × order-type e2e suite, then gap fixes | **Next action:** P1c — add the Stripe `RailDriver` to `e2e/support/providers/rail.ts` (add | — | 2026-12-06 |
+| [036](036-payment-reliability-e2e.md) | Order and payment reliability — provider × order-type e2e suite, then gap fixes | **Next action:** founder connects the Mollie e2e partner on the test environment (sign in at | — | 2026-12-06 |
 | [035](035-guest-service-fee.md) | Guest-paid €0.49 Sunbnb service fee on top of the venue's price | **Next action:** before pushing `main`, run `cd packages/data && npm run migrate:test` (push only | — | 2026-12-05 |
 | [033](033-context-system-plugin.md) | Package the context system as a distributable Claude Code plugin | **Next action:** step 4 — finish the public README (what loads when, the layers, the | — | 2026-10-13 |
 | [032](032-retire-settlements.md) | Retire the legacy admin settlement feature (expand/contract) | **Next action:** after 2026-11-12, delete `.claude/wiki/entities/settlement.md` and | — | 2026-10-13 |

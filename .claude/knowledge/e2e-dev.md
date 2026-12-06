@@ -34,10 +34,11 @@ What this playbook knows, by section. **Generated** from the entry headings and 
   - 2026-12-06 · Stripe payables carry a third invoice, and an open session hides its fee — payment, invoice, service-fee · track 036
   - 2026-12-06 · Stripe embedded onboarding — what the partner page lets you assert, and cleanup — partnerAccount · track 036
 - **Flakes & fixes** — _none yet_
-- **Rejected approaches** (3)
+- **Rejected approaches** (4)
   - 2026-12-05 · Fake provider servers for Mollie and Stripe — payment · track 036
   - 2026-12-06 · Stripe failure specs needed no spec change; the harness startup retry is the only flake source — payment · track 036
   - 2026-12-06 · Tap to Pay can be tested on the server leg only — payment · track 036
+  - 2026-12-06 · Remote target: invoices of reservations/orders do not carry paymentRef; never networkidle on deployed pages — payment, invoice · track 036
 <!-- nav:end -->
 
 ## Harness & modes
@@ -310,3 +311,9 @@ tags: entities=payment · files=e2e/tests/card-present/tap-to-pay.spec.ts,e2e/su
 **Problem:** Tap to Pay was all `test.fixme`; success needs a card read on the phone.
 **Solution:** `collectReservationPayment({method:'tap-to-pay'})` creates a real `requires_payment_method` PaymentIntent on the connected account (`stripe_pi_<pi>` ref, amount = venue + fee, `application_fee_amount` = fee + pass-through), `cancelCollection` cancels it, and collect-reconcile leaves an unpaid intent alone (`undecided`). Read it with `stripeIntent()`. Success stays fixme: `presentPaymentMethod` only works on server-driven readers.
 **Prevention:** Settlement of a paid terminal intent is covered by `packages/data/src/stripe-collect.integration.test.ts`; do not invent a mock reader in the e2e.
+
+### 2026-12-06: Remote target: invoices of reservations/orders do not carry paymentRef; never networkidle on deployed pages
+tags: entities=payment,invoice · files=e2e/support/remote.ts,e2e/tests/online/rental.ts,e2e/support/dine.ts · track=036
+**Problem:** First `E2E_TARGET=test` run: `webhook()` timed out "real Stripe webhook confirms …" although the DB was right, because its default predicate counted invoices with `paymentRef = ref` and sunbed/F&B-order invoices link by `reservationId`/`orderId` (only tab and rental invoices carry a ref; deposits have none). `waitForLoadState('networkidle')` never settles on a deployed page (status polling + analytics). A dine-in "Review order" click landing before hydration was swallowed (4 min timeout, then green on retry).
+**Solution:** `paidEffectVisible(ref)` in `support/remote.ts`: attempt `paid` AND the payable (by `attempt.kind`) settled with invoices found by its own link. Wait for the real UI state (URL + "Paid" text) instead of networkidle; retry the click until its dialog opens (`expect(async…).toPass`).
+**Prevention:** Any remote-only wait keys off DB state per kind or a visible UI element, never network quiescence or `paymentRef` on invoices. A silent 4-minute test timeout with a half-finished UI in `error-context.md` is a swallowed pre-hydration click.

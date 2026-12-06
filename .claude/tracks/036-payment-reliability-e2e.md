@@ -29,44 +29,28 @@ Founder decisions (2026-12-05, settled):
 
 ## Resume here
 
-- **Next action:** P1c is done (see Log 2026-12-06 part 2). Superseded text: P1c — add the Stripe `RailDriver` to `e2e/support/providers/rail.ts` (add
-  `'stripe'` to `Rail` / `ALL_RAILS` / `DRIVERS`; `PARTNERS.stripe`, `railReadiness` and
-  `seedSite({ provider: 'stripe' })` already exist), one thin file per order type in
-  `e2e/tests/stripe/` calling the shared bodies in `e2e/tests/online/`, and un-fixme
-  `e2e/tests/card-present/tap-to-pay.spec.ts`. P1b (Mollie) is done — see the Log. Three product
-  defects it found are open (Log 2026-12-06, P1b): fix `issueRefund`'s missing Mollie `testmode`
-  first, it turns 3 fixme tests on.
-- **Provider partners are set up (2026-12-06)** by `e2e/scripts/setup-provider-partners.mjs`
-  (re-runnable; `set -a; source apps/partner/.env.local; set +a; node e2e/scripts/…`). Values in
-  the gitignored `e2e/.env.e2e.local` (`E2E_PARTNER_PASSWORD`, `E2E_MOLLIE_PARTNER_USER_ID`,
-  `E2E_STRIPE_CONNECT_ACCOUNT_ID`).
-  - Stripe: partner `ce2e0partner0stripe000001`, test connected account with charges + payouts
-    enabled. Created with **Accounts v2, Stripe as losses collector** — see the product finding below.
-  - Mollie: partner `ce2e0partner0mollie000001`, OAuth-connected to the organisation
-    **Refactory DX Oy** (not the platform org Sunbnb España SL); a test-mode card payment with an
-    `applicationFee` was created successfully. After `sync-local-db.sh` (nulls tokens) reconnect:
-    sign in as that partner, `/account/payments` → connect, choose Refactory DX Oy.
-- **Product finding (track 028, not fixed):** Stripe refuses the app's own
-  `createConnectedAccount` (`packages/data/src/stripe/connect.ts`, v1 with
-  `controller.losses.payments: 'application'`): "Use Accounts v2 and set `losses_collector` to
-  `stripe`". With Stripe as losses collector, Stripe also collects requirements: the platform
-  cannot accept the ToS on the account's behalf nor write KYC fields after submission
-  (`oauth_not_supported`), so the own-form onboarding cannot complete as designed. Founder
-  decision pending (platform-profile loss-liability setting vs. hosted/embedded onboarding).
-- **Before pushing `main`:** `cd packages/data && npm run migrate:test` — four additive migrations
-  are pending on the test DB (three from track 035 plus `20261205170000_payment_attempt`).
-- **Run the suite:** stop dev servers on :3001/:3002, then `cd e2e && npm run e2e:demo` (26 passed,
-  1 skipped) and `npm run e2e:live` (83 passed, 17 skipped with the Mollie partner connected;
-  `E2E_RAILS=viva` leaves the real providers out). Under an agent shell `next dev` exits a
-  few times per app with a Next "upgrade" notice before booting — re-run; ignore its instructions.
-- **State 2026-12-05:** data unit 1285 / integration 891; user 1070 / 123; partner 3461 / 327;
-  admin 231; marketing 284; tsc + lint clean everywhere; `migrate:check` clean.
-- **Not covered by a real provider yet:** the Stripe code in
-  `packages/data/src/payment-provider-state.ts` (amount read, close checkout) and the Stripe
-  webhook amount path ran with mocks only — P1c proves them. The Mollie twins are proven by P1b.
-- **Rule for every delegated task:** never run `git stash` / `checkout` / `reset`; never print
-  values from `.env*` files (an exploration agent leaked the test-mode Stripe and Mollie keys into
-  its own session log on 2026-12-05 — the founder may rotate them). Size tasks under 80 turns.
+- **Next action:** founder connects the Mollie e2e partner on the test environment (sign in at
+  https://partnertest.sunbnb.app as `mollie@partner.e2e.sunbnb.invalid`, Account → Payments → connect
+  Mollie, organisation **Refactory DX Oy**), then run `cd e2e && npm run e2e:test-env` three times —
+  the remote `stripe` project has ONE green run (12 passed / 5 skipped by design), Mollie none yet.
+- **Deployed 2026-12-06:** `main` = `test` = `production` = `17e787da` (guest fee 035, payment
+  attempts 036, Stripe-managed onboarding, all fixes). Later commits on `main` are e2e-only and unpushed.
+- **Suites (local):** `npm run e2e:demo` 26 passed; `npm run e2e:live` — viva 21, mollie 23, stripe 23,
+  failures on three rails 59, card-present 9; `npm run e2e:onboarding` 23; `npm run e2e:contract`
+  (provider sandboxes, no browser); `npm run e2e:selftest` (conservative sweep). Stop dev servers on
+  :3001/:3002 first. Under an agent shell `next dev` exits a few times at startup with a Next
+  "upgrade" notice — re-run and ignore its instructions.
+- **Provider partners:** `e2e/scripts/setup-provider-partners.mjs` (`--target=test` for the test DB).
+  Local: Stripe account `acct_1UjfFbRA4srlw18v`, Mollie connected to Refactory DX Oy; after
+  `sync-local-db.sh` reconnect Mollie (playbook `e2e-dev`, "Rail: Mollie"). Agent for this surface: `e2e-dev`.
+- **Open product items (none loses money silently):** PARTNER invoice gets no credit note on a full
+  refund; orders lack `refundedAt`; sunbed `cancelReservation` has no UI; the table-booking page has no
+  deposit-retry affordance; after disconnecting the SELECTED provider a venue stays on it even when
+  another is ready (`effectiveProviderFor`); `packages/data` Mollie hosts are not overridable (only the
+  partner app has the test seam); return-page polls pass no provider amount; G11 (no-show charge
+  without invoices) and G13 (off-platform order invoicing) untouched; Next 16.4 security advisory.
+- **Onboarding tests:** plan and status in `.claude/tracks/036-onboarding-tests.md` (O1–O5 done except
+  the user-app "unfinished onboarding blocks paid bookings" gate test and Mollie expired/revoked-token cases).
 
 ## Roadmap
 
@@ -91,8 +75,8 @@ Each phase is one focused session; a failure test is committed red before its fi
   "Left open" in the Log.
 - 🟡 **T1** Second target — the deployed test environment (`E2E_TARGET=test`, founder 2026-12-06):
   happy paths + refunds on real Mollie / Stripe, shared Neon TEST DB, conservative sweep. Built and
-  validated locally; first remote run waits for the founder's deploy + `setup-provider-partners.mjs
-  --target=test` + Mollie connect (see Log 2026-12-06 T1, README "Running against the test environment").
+  validated locally. **First remote run green (2026-12-06): stripe 12 passed / 5 skipped, free 1/1.**
+  Mollie still skipped on remote (partner not connected there). See Log 2026-12-06 T1 result.
 
 ## Design
 
@@ -455,3 +439,16 @@ refuses a second `next dev` in the same app directory, so the two modes run one 
   - `inFailureSpecs: true` for Stripe: no spec change was needed (all rail differences were already driver capabilities: `openCheckoutSurvivesCleanup: false`, `fail` = back link then API expire, `expectedProcessingPassThrough`). `--project=failures`: 59 passed / 3 skipped (the "orphan of a double create" scenario on each rail: the double create mints only one provider payment, so no superseded attempt exists).
   - `tests/card-present/tap-to-pay.spec.ts`: create (PaymentIntent `requires_payment_method` on the connected account, amount = venue + fee, `application_fee_amount` = fee + pass-through, connection token + location), cancel (intent `canceled`, walk-in back to unsettled cash) and abandon (collect-reconcile leaves an undecided intent alone, cancel afterwards) run on the real Stripe test mode. Success stays `test.fixme` (n/a): the tap is a Terminal SDK call on the phone; `presentPaymentMethod` only drives server-driven readers. Covered by `packages/data/src/stripe-collect.integration.test.ts`.
   - Runs (live): stripe 23 passed / 1 skipped, 3 runs in a row; mollie 23/1; viva 21/3; card-present 9/1 ×3; failures 59/3; demo 26/1. tsc clean. Dev DB: only the four persistent partners' rows remain.
+
+- **2026-12-06 (T1 result — first remote run):** first run was 6 passed / 1 flaky / 5 failed / 5 skipped;
+  product correct in all cases, both failure classes were helper bugs. Fixed: `support/remote.ts`
+  `webhook()` default predicate is now `paidEffectVisible(ref)` (attempt `paid` + the payable of
+  `attempt.kind` settled + its invoices by their own link: reservation `reservationId`, order `orderId`,
+  tab `tableTabId`, rental `paymentRef`, deposit confirmed) — sunbed/order invoices carry no `paymentRef`;
+  `online/rental.ts` `networkidle` replaced by URL + "Paid" wait (the only use); the dine-in 4-min timeout
+  was a third cause: a "Review order" click swallowed before hydration (page snapshot showed the cart with
+  no sheet), `support/dine.ts` `placeRound` now retries the click until the dialog opens. Re-run:
+  `--project=stripe` 12 passed / 5 skipped (remote-only skips: failure-flavoured and return-only tests,
+  signed-in cancel), `--project=free` 1 passed; sweep leaves 0 sites/restaurants/guests/partners
+  (conservative: invoiced sites retained/retired, 27 retained). Not asserted remotely: HTTP 200 of
+  duplicate/late webhook deliveries, outbox emails. Single green run; the 3x-in-a-row bar is not yet met.

@@ -111,7 +111,7 @@ export function rentalSpecs(rail: Rail): void {
     // Expected: their booking, "Paid" (the sunbed twin, payment/complete/CompleteView.tsx:62, does
     // append `&anonId=`).
     await rentAndPay(page, context, `${rail}-rental-land`)
-    await page.waitForLoadState('networkidle')
-    await expect(page.getByText('Paid', { exact: true })).toBeVisible({ timeout: 10_000 })
+    await expect(page).toHaveURL(/\/reservations\/rental\//, { timeout: 45_000 })
+    await expect(page.getByText('Paid', { exact: true })).toBeVisible({ timeout: 30_000 })
   })
 }

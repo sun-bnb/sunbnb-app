@@ -21,9 +21,47 @@ export function skipAssertion(what: string, why: string): void {
 export const REAL_WEBHOOK_GRACE_MS = 8_000
 const REAL_WEBHOOK_TIMEOUT_MS = 90_000
 
+/**
+ * Has the paid event for `ref` taken effect? The attempt is `paid` AND the payable it points to is
+ * settled with its invoices. Invoices link differently per kind (the ref is NOT on all of them):
+ * reservation by `reservationId`, order by `orderId`, tab by `tableTabId`, rental group by
+ * `paymentRef`; a table deposit has no invoice (confirmed is the effect).
+ */
+export async function paidEffectVisible(ref: string): Promise<boolean> {
+  const attempt = await prisma.paymentAttempt.findUnique({ where: { ref } })
+  if (!attempt || attempt.status !== 'paid') return false
+  const id = attempt.entityId
+  switch (attempt.kind) {
+    case 'reservation': {
+      const r = await prisma.reservation.findUnique({ where: { id } })
+      return r?.status === 'complete' && (await prisma.invoice.count({ where: { reservationId: id } })) > 0
+    }
+    case 'order': {
+      const o = await prisma.order.findUnique({ where: { id } })
+      return o?.status === 'complete' && (await prisma.invoice.count({ where: { orderId: id } })) > 0
+    }
+    case 'tab': {
+      const t = await prisma.tableTab.findUnique({ where: { id } })
+      return t?.status === 'paid' && (await prisma.invoice.count({ where: { tableTabId: id } })) > 0
+    }
+    case 'rental-booking': {
+      const bookings = await prisma.rentalBooking.findMany({ where: { id: { in: attempt.entityIds } } })
+      return (
+        bookings.length > 0 &&
+        bookings.every((b) => b.status === 'complete') &&
+        (await prisma.invoice.count({ where: { paymentRef: ref } })) > 0
+      )
+    }
+    case 'table-deposit':
+      return (await prisma.tableReservation.findUnique({ where: { id } }))?.status === 'confirmed'
+    default:
+      return (await prisma.invoice.count({ where: { paymentRef: ref } })) > 0
+  }
+}
+
 export interface WebhookOptions {
   times?: number
-  /** Remote only: when has the real webhook had its effect? Default: an invoice carries the ref. */
+  /** Remote only: when has the real webhook had its effect? Default: `paidEffectVisible(ref)`. */
   until?: () => Promise<boolean>
 }
 
@@ -46,7 +84,7 @@ export async function webhook(
     return
   }
   if (event === 'paid') {
-    const until = opts.until ?? (async () => (await prisma.invoice.count({ where: { paymentRef: ref } })) > 0)
+    const until = opts.until ?? (() => paidEffectVisible(ref))
     await expect
       .poll(until, { message: `the real ${driver.label} webhook confirms ${ref}`, timeout: REAL_WEBHOOK_TIMEOUT_MS, intervals: [1_000, 2_000, 3_000] })
       .toBe(true)
