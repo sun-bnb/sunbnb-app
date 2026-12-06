@@ -7,6 +7,7 @@ import { seedSeats, seedSite, type SeatHandle, type SiteHandle } from '../../sup
 import {
   continueToConfirm,
   euro,
+  expectPaySummary,
   openSite,
   paymentRefOf,
   reservationOfSite,
@@ -33,12 +34,10 @@ async function payDemo(page: Page, site: SiteHandle, venueAmount: number): Promi
 
   // The pay step repeats the breakdown: venue price + fee = total. (The funnel is mounted twice —
   // desktop sidebar + the hidden phone sheet — so every locator takes the visible one.)
-  const shown = (text: string) => page.getByText(text).filter({ visible: true })
   const payNow = page.getByRole('button', { name: 'Pay now' }).filter({ visible: true })
   await expect(payNow).toBeVisible({ timeout: 30_000 })
-  await expect(shown(`Subtotal: ${venueAmount.toFixed(2)} €`)).toBeVisible()
-  await expect(shown(`Sunbnb service fee: ${site.fee.toFixed(2)} €`)).toBeVisible()
-  await expect(shown(`Total: ${total.toFixed(2)} €`)).toBeVisible()
+  await expectPaySummary(page, site, { venueAmount, fee: site.fee, seats: Math.round(venueAmount / site.price), details: true })
+  // (no hold line in demo mode: the demo step confirms the booking at once, nothing is held)
 
   // The demo step stamps the `pi_demo_` ref (and confirms) when it mounts; Pay now only carries
   // that ref to the return page, so wait for it before clicking.

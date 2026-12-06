@@ -103,18 +103,61 @@ export async function bookAnonymousPaid(
 }
 
 /**
- * The in-sheet pay step of a real rail (`MolliePayment`: "Secure checkout — you will be
- * redirected"): repeats the breakdown, then "Pay now" creates the provider checkout and sends
- * the browser to the hosted page. Returns once the click is made.
+ * The pay-step order summary (`<section aria-label="Order summary">`), shared by every rail and
+ * the demo path. Always asserts the price rows (`{n} sunbed(s) × {m} day(s)` / fee / Total — only
+ * Total when the fee is 0). With `details` (the web sheet; a QR/POS `preview` replaces the detail
+ * rows) it also asserts the venue heading, the Date row with its day count and the Sunbeds row.
  */
-export async function payNowHosted(page: Page, venueAmount: number, fee: number): Promise<void> {
+export async function expectPaySummary(
+  page: Page,
+  site: SiteHandle,
+  opts: { venueAmount: number; fee: number; seats: number; days?: number; details?: boolean },
+): Promise<void> {
+  const days = opts.days ?? 1
+  const amount = (n: number) => `${n.toFixed(2)} €`
+  const summary = page.getByRole('region', { name: 'Order summary' }).filter({ visible: true })
+  await expect(summary).toBeVisible()
+  const row = (label: string | RegExp) =>
+    summary.locator('dl > div').filter({ has: page.locator('dt', { hasText: typeof label === 'string' ? new RegExp(`^${label}$`) : label }) })
+  const sunbeds = opts.seats === 1 ? '1 sunbed' : `${opts.seats} sunbeds`
+  const dayText = days === 1 ? '1 day' : `${days} days`
+  if (opts.details) {
+    await expect(summary.getByRole('heading', { name: site.name })).toBeVisible()
+    await expect(row('Date')).toContainText(dayText)
+    await expect(row('Date')).toContainText(/\w{3}, \d{1,2} \w{3} \d{4}/)
+    await expect(row('Sunbeds')).toContainText(sunbeds)
+  }
+  const total = opts.venueAmount + opts.fee
+  if (opts.fee > 0) {
+    await expect(row(`${sunbeds} × ${dayText}`)).toHaveText(`${sunbeds} × ${dayText}${amount(opts.venueAmount)}`)
+    await expect(row('Sunbnb service fee')).toHaveText(`Sunbnb service fee${amount(opts.fee)}`)
+  }
+  await expect(row('Total')).toHaveText(`Total${amount(total)}`)
+}
+
+/** The checkout line under the summary: the hold notice (and, on redirect rails, the redirect note). */
+export async function expectHoldLine(page: Page, redirect: boolean): Promise<void> {
   const shown = (text: string) => page.getByText(text).filter({ visible: true })
+  await expect(shown('Your sunbeds are held for 15 minutes while you pay.')).toBeVisible()
+  if (redirect) await expect(shown("Secure checkout — you'll be redirected to pay")).toBeVisible()
+}
+
+/**
+ * The in-sheet pay step of a real rail (`MolliePayment`): repeats the breakdown, then "Pay now"
+ * creates the provider checkout and sends the browser to the hosted page. Returns once the click
+ * is made.
+ */
+export async function payNowHosted(
+  page: Page,
+  site: SiteHandle,
+  venueAmount: number,
+  fee: number,
+): Promise<void> {
+  const seats = Math.round(venueAmount / site.price)
   const payNow = page.getByRole('button', { name: 'Pay now' }).filter({ visible: true })
   await expect(payNow).toBeVisible({ timeout: 30_000 })
-  await expect(shown('Secure checkout')).toBeVisible()
-  await expect(shown(`Subtotal: ${venueAmount.toFixed(2)} €`)).toBeVisible()
-  await expect(shown(`Sunbnb service fee: ${fee.toFixed(2)} €`)).toBeVisible()
-  await expect(shown(`Total: ${(venueAmount + fee).toFixed(2)} €`)).toBeVisible()
+  await expectPaySummary(page, site, { venueAmount, fee, seats, details: true })
+  await expectHoldLine(page, true)
   await payNow.click()
 }
 

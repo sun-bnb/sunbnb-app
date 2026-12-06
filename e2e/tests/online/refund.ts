@@ -176,7 +176,7 @@ export function refundSpecs(rail: Rail): void {
     const email = guestEmail(`${rail}-partner-refund`)
     await withAnonId(context)
     const { venueAmount } = await bookAnonymousPaid(page, site, 1, email)
-    await payNowHosted(page, venueAmount, site.fee)
+    await payNowHosted(page, site, venueAmount, site.fee)
     const checkout = await driver.onCheckout(page)
     const reservation = await reservationOfSite(site.id)
     await driver.pay(page)

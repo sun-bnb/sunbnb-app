@@ -2,7 +2,7 @@ import { test, expect } from '../../fixtures'
 import { withAnonId } from '../../support/auth'
 import { prisma } from '../../support/prisma'
 import { seedSeats, seedSite } from '../../support/seed'
-import { expectPaidTicket, reservationOfSite } from '../../support/booking'
+import { expectHoldLine, expectPaidTicket, expectPaySummary, reservationOfSite } from '../../support/booking'
 import { expectSeatPageReady } from '../../support/pos'
 import { expectProviderCharge } from '../../support/payables'
 import { railDriver, railReadiness, type Rail } from '../../support/providers/rail'
@@ -41,8 +41,8 @@ export function sunbedQrSpecs(rail: Rail): void {
     // The pay panel shows the fee and the total BEFORE the guest leaves for the provider.
     const payNow = page.getByRole('button', { name: 'Pay now' })
     await expect(payNow).toBeVisible({ timeout: 30_000 })
-    await expect(page.getByText(`Sunbnb service fee: ${FEE.toFixed(2)} €`)).toBeVisible()
-    await expect(page.getByText(`Total: ${(PRICE + FEE).toFixed(2)} €`)).toBeVisible()
+    await expectPaySummary(page, site, { venueAmount: PRICE, fee: FEE, seats: 1 })
+    await expectHoldLine(page, true)
     await payNow.click()
 
     const checkout = await driver.onCheckout(page)

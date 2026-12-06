@@ -3,7 +3,7 @@ import { withAnonId } from '../../support/auth'
 import { guestEmail } from '../../support/ids'
 import { prisma } from '../../support/prisma'
 import { seedSeats, seedSite } from '../../support/seed'
-import { continueToConfirm, euro, openSite, paymentRefOf, reservationOfSite } from '../../support/booking'
+import { continueToConfirm, euro, expectPaySummary, openSite, paymentRefOf, reservationOfSite } from '../../support/booking'
 import { expectSeatPageReady, payDemoAtPos, pickBedOnVenueMap } from '../../support/pos'
 import { assertNoOrphans, assertSettled } from '../../support/invariants'
 
@@ -145,7 +145,8 @@ test('brand page /s/[slug] mounts the booking funnel and completes a paid bookin
 
   const payNow = page.getByRole('button', { name: 'Pay now' }).filter({ visible: true })
   await expect(payNow).toBeVisible({ timeout: 30_000 })
-  await expect(page.getByText(`Total: ${total.toFixed(2)} €`).filter({ visible: true })).toBeVisible()
+  await expectPaySummary(page, site, { venueAmount: PRICE, fee: FEE, seats: 1, details: true })
+  // (no hold line in demo mode: the demo step confirms the booking at once, nothing is held)
   const reservation = await reservationOfSite(site.id)
   const ref = await paymentRefOf(reservation.id)
   await page.waitForTimeout(1_000)
@@ -174,6 +175,7 @@ test('the POS pay step shows the Sunbnb fee and the guest total before payment',
   await pickBedOnVenueMap(page, seats[0]!.number)
   await page.getByRole('button', { name: 'PAY', exact: true }).click()
   await expect(page.getByRole('button', { name: 'Pay now' })).toBeVisible({ timeout: 30_000 })
-  await expect(page.getByText(/Sunbnb service fee/)).toBeVisible({ timeout: 5_000 })
-  await expect(page.getByText(new RegExp(`${(PRICE + FEE).toFixed(2)}`))).toBeVisible({ timeout: 5_000 })
+  // A POS `preview` replaces the detail rows; the price card still follows it.
+  await expectPaySummary(page, site, { venueAmount: PRICE, fee: FEE, seats: 1 })
+  // (no hold line in demo mode: the demo step confirms the booking at once, nothing is held)
 })

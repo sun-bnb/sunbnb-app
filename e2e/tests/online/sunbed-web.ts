@@ -44,7 +44,7 @@ export function sunbedWebSpecs(rail: Rail): void {
   async function bookToCheckout(page: Page, context: BrowserContext, site: SiteHandle, email: string) {
     const anonId = await withAnonId(context)
     const { venueAmount } = await bookAnonymousPaid(page, site, 1, email)
-    await payNowHosted(page, venueAmount, site.fee)
+    await payNowHosted(page, site, venueAmount, site.fee)
     const checkout = await driver.onCheckout(page)
     const reservation = await reservationOfSite(site.id)
     expect(reservation.anonId).toBe(anonId)

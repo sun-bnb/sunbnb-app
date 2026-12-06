@@ -123,7 +123,7 @@ export async function reservationToPayStep(
 
 export async function reservationToCheckout(page: Page, context: BrowserContext, rail: Rail, label: string) {
   const at = await reservationToPayStep(page, context, rail, label)
-  await payNowHosted(page, at.venueAmount, at.fee)
+  await payNowHosted(page, at.site, at.venueAmount, at.fee)
   const checkout = await railDriver(rail).onCheckout(page)
   const row = await prisma.reservation.findUniqueOrThrow({ where: { id: at.reservationId } })
   expect(row.status, 'the booking waits for the provider').toBe('processing')
