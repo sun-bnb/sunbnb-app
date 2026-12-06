@@ -16,6 +16,7 @@ block with `node .claude/context/engine/scripts/playbook-index.mjs <agent>`.
 | `partner-dev.md` | `partner-dev` | `apps/partner/` |
 | `admin-dev.md` | `admin-dev` | `apps/admin/` |
 | `data-dev.md` | `data-dev` | `packages/data/` |
+| `e2e-dev.md` | `e2e-dev` | `e2e/` (Playwright suite) |
 | `sunbed-inventory.md` | `sunbed-inventory` | partner inventory editor + `packages/schematic` |
 
 Tags reuse the repo's entity vocabulary (`.claude/context/project.json` `entities`), e.g.

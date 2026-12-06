@@ -62,7 +62,7 @@ scripts run as `node .claude/context/engine/scripts/<script>.mjs` and the layer 
 **Health.** `context-health.mjs` prints a one-line summary at session start and on every push;
 `/context-loop:context check` is the full report with a fix command per finding. Nothing blocks.
 
-**Agents.** Per-surface generalists (`user-dev`, `partner-dev`, `admin-dev`, `data-dev`) plus
+**Agents.** Per-surface generalists (`user-dev`, `partner-dev`, `admin-dev`, `data-dev`, `e2e-dev`) plus
 specialists (`sunbed-inventory`) in `.claude/agents/`. Lean definitions, pulled depth: one tiered
 recall, the playbook's generated index, then canon. Shared protocol (`kb:` markers, final-report
 schema): `.claude/agent-protocol.md`. Shared capabilities are skills: `/schematic`, `/ui`, `/db`.

@@ -145,6 +145,9 @@
       "data-dev": [
         "packages/data/"
       ],
+      "e2e-dev": [
+        "e2e/"
+      ],
       "sunbed-inventory": [
         "apps/partner/app/sites/[id]/inventory",
         "packages/schematic"
