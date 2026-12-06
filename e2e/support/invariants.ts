@@ -1,6 +1,13 @@
 import { expect, request as playwrightRequest } from '@playwright/test'
 import { prisma } from './prisma'
 import { USER_APP } from './env'
+import {
+  READINESS_SELECT,
+  effectiveProviderFor,
+  isSelectableProvider,
+  providerReadiness,
+  toReadinessAccount,
+} from '@repo/data/payment-providers/readiness'
 import { CONFIRMATION_SUBJECT, RENTAL_CONFIRMATION_SUBJECT, emailsTo } from './outbox'
 
 // The settled-state contract of a payable (track 036): status, payment ref, invoices,
@@ -633,4 +640,93 @@ export async function assertNoOrphans(siteId: string): Promise<void> {
     select: { id: true, status: true },
   })
   expect(orphans, `no pending/processing reservation without a paymentRef on site ${siteId}`).toEqual([])
+}
+
+
+// ─── Provider onboarding (track 036 O3/O4) ──────────────────────────────────────────────────────
+
+/**
+ * The settled-state contract of a partner's provider onboarding; every onboarding spec ends in it
+ * (after the UI work, against the database):
+ *   - exactly ONE provider is selected, or none (null = legacy default, shown as mollie);
+ *   - every venue's effective `Site.paymentProvider` is a FIXED POINT of the readiness rule
+ *     (`effectiveProviderFor`): the selected provider once it is ready, else the previous one while
+ *     that still works, else the selection — never a provider that is neither;
+ *   - no half-written provider columns, per rail (a connected rail has everything its later steps
+ *     read; a disconnected rail has nothing left behind).
+ */
+export async function assertOnboardingSettled(partnerUserId: string): Promise<void> {
+  const row = await prisma.partnerAccount.findUniqueOrThrow({ where: { userId: partnerUserId } })
+  const problems: string[] = []
+
+  if (row.paymentProvider !== null && !isSelectableProvider(row.paymentProvider)) {
+    problems.push(`selected provider "${row.paymentProvider}" is not one of mollie|viva|stripe`)
+  }
+
+  // Mollie: access token, refresh token, expiry, profile and onboarding status travel together.
+  const mollie = {
+    accessToken: !!row.mollieAccessToken,
+    refreshToken: !!row.mollieRefreshToken,
+    expiresAt: !!row.mollieTokenExpiresAt,
+    profileId: !!row.mollieProfileId,
+    onboardingStatus: !!row.mollieOnboardingStatus,
+  }
+  if (mollie.accessToken) {
+    for (const [k, present] of Object.entries(mollie)) if (!present) problems.push(`mollie: access token without ${k}`)
+  } else {
+    for (const [k, present] of Object.entries(mollie)) if (present) problems.push(`mollie: ${k} left behind without an access token`)
+  }
+
+  // Viva: account id <-> connectedAt + status; verified <-> merchant id; nothing without an account.
+  if (row.vivaAccountId) {
+    if (!row.vivaConnectedAt) problems.push('viva: account id without connectedAt')
+    if (!row.vivaVerificationStatus) problems.push('viva: account id without a verification status')
+    if (row.vivaVerificationStatus === 'verified' && !row.vivaMerchantId) problems.push('viva: verified without a merchant id')
+  } else {
+    for (const [k, v] of Object.entries({
+      merchantId: row.vivaMerchantId,
+      status: row.vivaVerificationStatus,
+      sourceCode: row.vivaSourceCode,
+      connectedAt: row.vivaConnectedAt,
+    })) {
+      if (v) problems.push(`viva: ${k} left behind without an account id`)
+    }
+  }
+
+  // Stripe: account id <-> connectedAt; nothing without an account; charges enabled needs details.
+  if (row.stripeConnectAccountId) {
+    if (!row.stripeConnectConnectedAt) problems.push('stripe: account id without connectedAt')
+    if (row.stripeConnectChargesEnabled && !row.stripeConnectDetailsSubmitted) {
+      problems.push('stripe: charges enabled but details not submitted')
+    }
+  } else {
+    const left = {
+      chargesEnabled: row.stripeConnectChargesEnabled,
+      payoutsEnabled: row.stripeConnectPayoutsEnabled,
+      detailsSubmitted: row.stripeConnectDetailsSubmitted,
+      onboardingStatus: row.stripeConnectOnboardingStatus,
+      requirementsDue: row.stripeConnectRequirementsDue.length > 0,
+      tosAcceptedAt: row.stripeConnectTosAcceptedAt,
+      connectedAt: row.stripeConnectConnectedAt,
+    }
+    for (const [k, v] of Object.entries(left)) if (v) problems.push(`stripe: ${k} left behind without an account id`)
+  }
+
+  const account = toReadinessAccount(
+    await prisma.partnerAccount.findUniqueOrThrow({ where: { userId: partnerUserId }, select: READINESS_SELECT }),
+  )
+  const sites = await prisma.site.findMany({ where: { userId: partnerUserId }, select: { id: true, paymentProvider: true } })
+  for (const site of sites) {
+    const expected = effectiveProviderFor(account, site.paymentProvider)
+    if (site.paymentProvider !== expected) {
+      problems.push(
+        `site ${site.id}: effective provider "${site.paymentProvider}" but the readiness rule gives "${expected}" ` +
+          `(selected ${account.paymentProvider ?? 'null'}, ready: ${(['mollie', 'viva', 'stripe'] as const)
+            .filter((p) => providerReadiness(account, p).ready)
+            .join(',') || 'none'})`,
+      )
+    }
+  }
+
+  expect(problems, `onboarding state of ${partnerUserId} is inconsistent`).toEqual([])
 }

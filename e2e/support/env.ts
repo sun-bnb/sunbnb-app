@@ -20,8 +20,13 @@ export function e2eMode(): E2EMode {
   return mode
 }
 
+/** `E2E_ONBOARDING=1` (live mode only): the provider-onboarding run — see env/onboarding.env. */
+export function isOnboardingRun(): boolean {
+  return process.env.E2E_ONBOARDING === '1'
+}
+
 /** KEY=value lines of e2e/env/<mode>.env (comments and blanks skipped; no shell expansion). */
-export function overlay(mode: E2EMode = e2eMode()): Record<string, string> {
+export function overlay(mode: E2EMode | 'onboarding' = e2eMode()): Record<string, string> {
   const out: Record<string, string> = {}
   for (const raw of readFileSync(path.join(E2E_DIR, 'env', `${mode}.env`), 'utf8').split('\n')) {
     const line = raw.trim()

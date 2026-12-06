@@ -121,6 +121,8 @@ already creates and that reached `charges_enabled`). Consequences to implement i
 _O2 status 2026-12-06: DONE. `e2e/scripts/provider-contract-check.mjs` (`npm run e2e:contract -w @repo/e2e`) mirrors the v2 Stripe-managed-risk creation, so the Stripe check is GREEN (O5's product change already landed); the old v1 shape is an INFO line (still refused). Mollie: token, profile, onboarding, methods, 1.00 EUR payment with applicationFee (a 0.01 amount was not tried). All pass; viva SKIP._
 | O3 | L3 provider choice + Viva + Stripe forms (red) | project `onboarding` runs; reds are only the known Stripe one |
 | O4 | L3 Mollie with the fake authorization seam | green |
+
+_O3 + O4 status 2026-12-06: DONE (e2e side). `npm run e2e:onboarding` (own run mode `E2E_ONBOARDING=1`, see `e2e/README.md`): provider choice 6, Viva stub 3, Mollie 10 + 1 `fixme`, Stripe 3 (real test platform; new Stripe-managed flow, so no longer red). One product defect: `disconnectMollie` keeps `mollieTokenExpiresAt` (fixme)._
 | O5 | Stripe-managed risk: v2 account creation + embedded onboarding replacing the own forms; L5 checklist | all green |
 
 Subscription checkout (Stripe Billing) is out of scope here.

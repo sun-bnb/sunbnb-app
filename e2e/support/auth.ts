@@ -1,6 +1,6 @@
 import type { APIRequestContext, BrowserContext } from '@playwright/test'
 import { randomUUID } from 'crypto'
-import { USER_APP } from './env'
+import { PARTNER_APP, USER_APP } from './env'
 
 // Guest identities for the user app.
 
@@ -51,5 +51,28 @@ export async function signInGuest(
   } | null
   if (session?.user?.email?.toLowerCase() !== email.toLowerCase()) {
     throw new Error(`credentials sign-in for ${email} did not produce a session`)
+  }
+}
+
+/**
+ * Sign a PARTNER in to the partner app (`PARTNER_APP`, :3001) with email + password through
+ * NextAuth's credentials callback, on the context's request client so the session cookie lands in
+ * the browser context. Same in-memory rate limit as the guest login (5 / 15 min per email): log in
+ * ONCE per identity. An unknown email would be CREATED (as a bare User, no PartnerAccount), so the
+ * onboarding specs seed the partner first (`seedOnboardingPartner`).
+ */
+export async function signInPartner(context: BrowserContext, email: string, password: string): Promise<void> {
+  const request: APIRequestContext = context.request
+  const csrf = await request.get(`${PARTNER_APP}/api/auth/csrf`)
+  const { csrfToken } = (await csrf.json()) as { csrfToken: string }
+  const res = await request.post(`${PARTNER_APP}/api/auth/callback/credentials`, {
+    form: { csrfToken, email, password, callbackUrl: `${PARTNER_APP}/` },
+  })
+  if (!res.ok()) throw new Error(`partner credentials sign-in failed for ${email}: HTTP ${res.status()}`)
+  const session = (await (await request.get(`${PARTNER_APP}/api/auth/session`)).json()) as {
+    user?: { email?: string }
+  } | null
+  if (session?.user?.email?.toLowerCase() !== email.toLowerCase()) {
+    throw new Error(`partner credentials sign-in for ${email} did not produce a session`)
   }
 }

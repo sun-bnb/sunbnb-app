@@ -1,5 +1,5 @@
 import { defineConfig, devices, type Project } from '@playwright/test'
-import { e2eMode, PARTNER_APP, USER_APP } from './support/env'
+import { e2eMode, isOnboardingRun, PARTNER_APP, USER_APP } from './support/env'
 
 // E2E layer for the Sunbnb apps (track 036). Manual / on-demand only — NOT wired into turbo, CI,
 // the pre-push hook, or the promote/deploy scripts (see README.md).
@@ -10,6 +10,7 @@ import { e2eMode, PARTNER_APP, USER_APP } from './support/env'
 //
 //   E2E_MODE=demo (default)  projects: smoke, demo, free, cash                       2 workers
 //   E2E_MODE=live            projects: viva, card-present (2) · mollie, stripe, failures (1)
+//   E2E_MODE=live E2E_ONBOARDING=1   project: onboarding (1) — partner app only, fake Mollie (npm run e2e:onboarding)
 //
 // A project is a directory under tests/<project>/ (smoke is the single tests/smoke.spec.ts). A
 // project whose directory does not exist yet simply has no tests (`stripe` today). The online
@@ -50,9 +51,17 @@ const liveProjects: Project[] = [
   dir('failures', serial),
 ]
 
+// The onboarding run (E2E_MODE=live E2E_ONBOARDING=1) has ONE project against the partner app only;
+// the Mollie host overrides (env/onboarding.env) are sourced for it alone — never in a rail run.
+const onboarding = isOnboardingRun()
+if (onboarding && mode !== 'live') throw new Error('E2E_ONBOARDING=1 needs E2E_MODE=live')
+const onboardingProjects: Project[] = [dir('onboarding', { ...serial, retries: 0 })]
+
 const server = (app: 'user' | 'partner', url: string) => ({
   // `set -a` exports everything sourced: .env.local first, then the overlay, which wins.
-  command: `bash -c "set -a; source .env.local; source ../../e2e/env/${mode}.env; set +a; node server.js"`,
+  command: `bash -c "set -a; source .env.local; source ../../e2e/env/${mode}.env; ${
+    onboarding && app === 'partner' ? 'source ../../e2e/env/onboarding.env; ' : ''
+  }set +a; node server.js"`,
   cwd: `../apps/${app}`,
   url,
   ignoreHTTPSErrors: true, // mkcert
@@ -67,7 +76,7 @@ export default defineConfig({
   fullyParallel: true,
   forbidOnly: !!process.env.CI,
   retries: 0,
-  workers: 2,
+  workers: onboarding ? 1 : 2, // the onboarding run shares ONE fake Mollie server: strictly serial
   timeout: 90_000,
   expect: { timeout: 15_000 },
   reporter: [['list'], ['html', { open: 'never' }]],
@@ -82,7 +91,7 @@ export default defineConfig({
     screenshot: 'only-on-failure',
   },
 
-  projects: mode === 'demo' ? demoProjects : liveProjects,
+  projects: onboarding ? onboardingProjects : mode === 'demo' ? demoProjects : liveProjects,
 
-  webServer: [server('user', USER_APP), server('partner', PARTNER_APP)],
+  webServer: onboarding ? [server('partner', PARTNER_APP)] : [server('user', USER_APP), server('partner', PARTNER_APP)],
 })

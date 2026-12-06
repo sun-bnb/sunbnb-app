@@ -30,6 +30,7 @@ runs as two separate passes, each booting its own servers:
 |---|---|---|
 | `demo` (default) | `smoke`, `demo`, `free`, `cash` | 2 |
 | `live` | `viva`, `card-present` (2) · `mollie`, `stripe`, `failures` (1) | as shown |
+| `live` + `E2E_ONBOARDING=1` | `onboarding` only (partner app only; `npm run e2e:onboarding`) | 1 |
 
 A project is a directory; a directory that does not exist yet just has no tests (today: `smoke`,
 `demo`, `free`, `cash` in demo mode; `viva`, `card-present`, `mollie`, `stripe`, `failures` in live
@@ -323,6 +324,17 @@ readiness as for Mollie (`railReadiness('stripe')`: provider `stripe`, account i
   `assertSettled` expects it on `stripe_` refs (`expectedProcessingPassThrough`).
 - Refunds are real test-mode calls, visible at once on the charge (`amount_refunded`).
 - Not covered yet (P1c part 2): the `failures` project on Stripe, Tap to Pay (`card-present`).
+
+### Provider onboarding (`onboarding`, track 036 O3/O4)
+
+Browser tests of the onboarding pages the PARTNER app owns; the providers' own hosted / embedded screens are never operated. Run with `npm run e2e:onboarding` (= `E2E_MODE=live E2E_ONBOARDING=1 playwright test --project=onboarding`). It has its OWN run mode, not a project of the plain live run, because it points the partner app's Mollie hosts at a fake (`env/onboarding.env`, sourced after `live.env` for the partner process only); in the shared live overlay every partner-app call to Mollie for the persistent Mollie partner (sign-in permission lookup, readiness, refresh) would hit the fake instead of the real Mollie. Only the partner app is booted; one worker, no retries.
+
+- **Seeds:** a FRESH `ce2e…` partner per test (`support/onboarding.ts` `seedOnboardingPartner`: User with a bcrypt password + PartnerAccount in a chosen country + PRO subscription, optionally pre-connected providers and a venue). The sweep deletes them by id (everything `ce2e…` that is not one of the four persistent `ce2e0partner0…` partners). Sign in with `signInPartner` (credentials callback on the partner app, once per identity).
+- **`assertOnboardingSettled(partnerUserId)`** (`support/invariants.ts`) ends every spec: one selected provider (or none), every venue's effective `Site.paymentProvider` a fixed point of `effectiveProviderFor`, no half-written provider columns per rail.
+- **Fake Mollie** (`support/fake-mollie.ts`, started by global setup on `https://local.sunbnb.app:3955`): authorize (consent / `denied` / tampered `state`), token (ok / fail), and the `/v2` calls the callback, bootstrap, readiness and permissions make; control with `fakeMollie.set({...})`, inspect with `fakeMollie.requests()`. It is HTTPS because the Mollie SDK cannot call plain http, so the partner process runs with `NODE_TLS_REJECT_UNAUTHORIZED=0` (onboarding run only).
+- **Specs** (`tests/onboarding/`): `provider-choice` (ES / FI / NO / US / no country; not-ready selection keeps the previous provider and says so; ready selection flips, and back), `viva` (stub: connect -> pending -> verified switches the venue; a stale second Connect never re-creates the merchant; disconnect), `mollie` (connect, needs-data bootstrap, non-fatal method failure, denied, bad state, missing params, token failure, `returnTo`, unauthenticated, refresh, disconnect), `stripe` (real Stripe test platform: Start creates one Stripe-managed account, Stripe's embedded onboarding iframe is mounted, reload resumes the same account, Disconnect; every created account is deleted in `afterEach`; the Complete state is checked READ-ONLY by signing in as the persistent Stripe partner).
+- **Not covered:** the inside of Stripe's embedded onboarding and Mollie's real consent screen (L5 manual checklist); Stripe `account.updated` webhook transitions (L2 integration tests); Mollie token refresh / revoked refresh token (L2).
+- A known-red product defect is committed as `test.fixme` (see the spec comment for file:line).
 
 ### Live mode on the Viva stub (`viva`, `card-present`)
 

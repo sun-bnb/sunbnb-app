@@ -1,5 +1,6 @@
 import { prisma } from './prisma'
 import { E2E_GUEST_EMAIL_DOMAIN, E2E_ID_PREFIX } from './ids'
+import { PARTNERS } from './seed'
 
 // Deletes everything the suite created, in FK-safe order, and nothing else:
 //   - invoices issued under an e2e partner account (Invoice.reservation is SET NULL on delete,
@@ -10,9 +11,11 @@ import { E2E_GUEST_EMAIL_DOMAIN, E2E_ID_PREFIX } from './ids'
 //   - sites whose id starts with `ce2e` (cascades: seats, units, reservations, orders, products,
 //     rental items + bookings, site-level fees, till entries, cap entries, working hours),
 //   - manage tokens whose id starts with `ce2e`,
-//   - guest users `@e2e.sunbnb.invalid`.
-// It never deletes the persistent e2e partner rows (User / PartnerAccount / Subscription): their
-// emails are on another domain (`@partner.e2e.sunbnb.invalid`). Never TRUNCATE.
+//   - guest users `@e2e.sunbnb.invalid`,
+//   - the FRESH per-test partners of the onboarding run (User + PartnerAccount + Subscription with a
+//     `ce2e` id that is NOT one of the four persistent partners).
+// It never deletes the persistent e2e partner rows (User / PartnerAccount / Subscription): they are
+// excluded by id (`PERSISTENT_PARTNER_IDS`, `ce2e0partner0…`). Never TRUNCATE.
 //
 // One piece of SHARED state needs care. The guest-fee invoice is issued by the PLATFORM, a
 // Spanish issuer, so each one appends a Veri*factu record to the platform's chain
@@ -31,7 +34,13 @@ export interface SweepCounts {
   restaurants: number
   tokens: number
   guests: number
+  partners: number
 }
+
+const PERSISTENT_PARTNER_IDS = Object.values(PARTNERS).map((p) => p.userId)
+
+/** Fresh onboarding-run partners: `ce2e…` ids that are not a persistent rail partner. */
+const freshPartnerWhere = { startsWith: E2E_ID_PREFIX, notIn: PERSISTENT_PARTNER_IDS }
 
 export async function sweep(): Promise<SweepCounts> {
   const partners = await prisma.partnerAccount.findMany({
@@ -97,7 +106,14 @@ export async function sweep(): Promise<SweepCounts> {
     where: { email: { endsWith: `@${E2E_GUEST_EMAIL_DOMAIN}` }, partnerAccount: null },
   })
 
+  // Fresh onboarding partners last: their sites are gone by now. Subscription / PartnerAccount are
+  // keyed on the user id; the user delete cascades whatever else hangs off it.
+  await prisma.subscription.deleteMany({ where: { partnerAccountId: freshPartnerWhere } })
+  await prisma.partnerAccount.deleteMany({ where: { userId: freshPartnerWhere } })
+  const freshPartners = await prisma.user.deleteMany({ where: { id: freshPartnerWhere } })
+
   return {
+    partners: freshPartners.count,
     invoices: invoices.count,
     sites: sites.count,
     restaurants: restaurants.count,
@@ -107,11 +123,12 @@ export async function sweep(): Promise<SweepCounts> {
 }
 
 /** What a sweep would still find — the "no leftovers" check. */
-export async function leftovers(): Promise<{ sites: number; restaurants: number; guests: number }> {
-  const [sites, restaurants, guests] = await Promise.all([
+export async function leftovers(): Promise<{ sites: number; restaurants: number; guests: number; partners: number }> {
+  const [sites, restaurants, guests, partners] = await Promise.all([
     prisma.site.count({ where: { id: { startsWith: E2E_ID_PREFIX } } }),
     prisma.restaurant.count({ where: { id: { startsWith: E2E_ID_PREFIX } } }),
     prisma.user.count({ where: { email: { endsWith: `@${E2E_GUEST_EMAIL_DOMAIN}` } } }),
+    prisma.user.count({ where: { id: freshPartnerWhere } }),
   ])
-  return { sites, restaurants, guests }
+  return { sites, restaurants, guests, partners }
 }

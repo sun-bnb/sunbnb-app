@@ -1,5 +1,6 @@
 import { request, type FullConfig } from '@playwright/test'
-import { e2eMode, PARTNER_APP, USER_APP, type E2EMode } from './support/env'
+import { e2eMode, isOnboardingRun, overlay, PARTNER_APP, USER_APP, type E2EMode } from './support/env'
+import { FAKE_MOLLIE_ORIGIN, startFakeMollie } from './support/fake-mollie'
 import { prisma } from './support/prisma'
 import { sweep } from './support/sweep'
 import { PARTNERS, ensurePartners } from './support/seed'
@@ -147,8 +148,29 @@ async function ensureLivePartners(): Promise<void> {
   console.log(`[e2e] online rails of this run: ${READY_RAILS.join(', ')}`)
 }
 
-export default async function globalSetup(_config: FullConfig): Promise<void> {
+/**
+ * The onboarding run (E2E_ONBOARDING=1): partner app only, no rails, no user app. Starts the fake
+ * Mollie server and checks the partner app was booted with the overrides that point at it.
+ */
+async function onboardingSetup(): Promise<() => Promise<void>> {
+  if (overlay('onboarding').MOLLIE_API_BASE_URL !== `${FAKE_MOLLIE_ORIGIN}/v2`) {
+    throw new Error('[e2e] env/onboarding.env does not point MOLLIE_API_BASE_URL at the fake Mollie port')
+  }
+  await probe('partner', `${PARTNER_APP}/`, 'live')
+  const swept = await sweep()
+  if (swept.sites || swept.partners || swept.guests) console.log(`[e2e] swept leftovers of an earlier run: ${JSON.stringify(swept)}`)
+  const fake = await startFakeMollie()
+  console.log(`[e2e] fake Mollie listening on ${FAKE_MOLLIE_ORIGIN}`)
+  return () => fake.close()
+}
+
+export default async function globalSetup(_config: FullConfig): Promise<void | (() => Promise<void>)> {
   const mode = e2eMode()
+
+  if (isOnboardingRun()) {
+    await prisma.$queryRaw`SELECT 1`
+    return onboardingSetup()
+  }
 
   try {
     await prisma.$queryRaw`SELECT 1`
