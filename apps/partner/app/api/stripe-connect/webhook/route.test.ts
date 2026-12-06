@@ -57,8 +57,10 @@ describe('POST /api/stripe-connect/webhook', () => {
   it('account.updated persists the snapshot columns and syncs the provider', async () => {
     constructEvent.mockReturnValue({ type: 'account.updated', account: 'acct_1', data: { object: account } })
     findUnique.mockResolvedValue({ userId: 'u1' } as any)
+    retrieve.mockResolvedValue(account)
     const res = await POST(req())
     expect(res.status).toBe(200)
+    expect(retrieve).toHaveBeenCalledWith('acct_1')
     expect(findUnique.mock.calls[0][0].where).toEqual({ stripeConnectAccountId: 'acct_1' })
     expect(update).toHaveBeenCalledWith({
       where: { userId: 'u1' },
@@ -96,6 +98,7 @@ describe('POST /api/stripe-connect/webhook', () => {
   it('500 when the handler fails so Stripe retries', async () => {
     constructEvent.mockReturnValue({ type: 'account.updated', account: 'acct_1', data: { object: account } })
     findUnique.mockResolvedValue({ userId: 'u1' } as any)
+    retrieve.mockResolvedValue(account)
     update.mockRejectedValue(new Error('db'))
     expect((await POST(req())).status).toBe(500)
   })
@@ -123,8 +126,11 @@ describe('account.updated lifecycle (one account, successive events)', () => {
     },
   }
 
-  async function deliver(obj: object) {
-    constructEvent.mockReturnValue({ type: 'account.updated', account: 'acct_1', created: 1, data: { object: obj } })
+  // `obj` is the account's LIVE state at handling time (what accounts.retrieve returns);
+  // the event payload is deliberately a different, stale-looking object.
+  async function deliver(obj: object, payload: object = obj) {
+    constructEvent.mockReturnValue({ type: 'account.updated', account: 'acct_1', created: 1, data: { object: payload } })
+    retrieve.mockResolvedValue(obj)
     findUnique.mockResolvedValue({ userId: 'u1' } as any)
     return POST(req())
   }
@@ -189,17 +195,20 @@ describe('account.updated lifecycle (one account, successive events)', () => {
     ])
   })
 
-  it('FINDING: no ordering protection — a late-delivered OLDER event regresses a complete account', async () => {
-    await deliver({ ...stages.enabled })
-    // Stripe delivered an earlier (created: 0) pending event after the newer enabled one
-    constructEvent.mockReturnValue({
-      type: 'account.updated', account: 'acct_1', created: 0, data: { object: stages.pendingVerification },
-    })
-    await POST(req())
-    // Documents today's behaviour (last write wins). If ordering protection is added
-    // (compare event.created, or re-retrieve the account), flip this to expect 'complete'.
-    expect(lastData().stripeConnectOnboardingStatus).toBe('pending_verification')
-    expect(lastData().stripeConnectChargesEnabled).toBe(false)
+  it('a late-delivered OLDER account.updated never regresses a complete account (live state wins)', async () => {
+    await deliver(stages.enabled)
+    // stale payload says pending, but the live account is still complete
+    const res = await deliver(stages.enabled, stages.pendingVerification)
+    expect(res.status).toBe(200)
+    expect(lastData()).toMatchObject({ stripeConnectOnboardingStatus: 'complete', stripeConnectChargesEnabled: true })
+  })
+
+  it('a failed live retrieve answers 500 (Stripe retries) and writes nothing from the stale payload', async () => {
+    constructEvent.mockReturnValue({ type: 'account.updated', account: 'acct_1', data: { object: stages.pendingVerification } })
+    findUnique.mockResolvedValue({ userId: 'u1' } as any)
+    retrieve.mockRejectedValue(new Error('stripe down'))
+    expect((await POST(req())).status).toBe(500)
+    expect(update).not.toHaveBeenCalled()
   })
 
   it('capability.updated is immune to stale payloads: it re-retrieves the live account', async () => {

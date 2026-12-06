@@ -179,9 +179,10 @@ describe('startStripeOnboarding', () => {
       email: 'p@x.co',
       businessType: 'company',
     })
-    const data = update.mock.calls[0][0].data as any
-    expect(data).toMatchObject({ ...EXPECTED_COLUMNS, stripeConnectAccountId: 'acct_1' })
-    expect(data.stripeConnectConnectedAt).toBeInstanceOf(Date)
+    const first = update.mock.calls[0][0].data as any
+    expect(first.stripeConnectAccountId).toBe('acct_1')
+    expect(first.stripeConnectConnectedAt).toBeInstanceOf(Date)
+    expect(update.mock.calls[1][0].data).toMatchObject(EXPECTED_COLUMNS)
     expect(syncEffectiveProvider).toHaveBeenCalledWith('u1')
   })
 
@@ -453,14 +454,21 @@ describe('startStripeOnboarding — onboarding matrix additions', () => {
     expect(syncEffectiveProvider).not.toHaveBeenCalled()
   })
 
-  it('FINDING: account created but snapshot read fails -> id is not stored (a retry creates a second account)', async () => {
+  it('account created but snapshot read fails -> the id is already stored, so a retry resumes instead of re-creating', async () => {
     signIn()
     findUnique.mockResolvedValue({ stripeConnectAccountId: null, country: 'ES', email: 'p@x.co' } as any)
-    vi.mocked(createConnectedAccount).mockResolvedValue({ accountId: 'acct_orphan' })
-    vi.mocked(retrieveAccountSnapshot).mockRejectedValue(new Error('stripe 500'))
+    vi.mocked(createConnectedAccount).mockResolvedValue({ accountId: 'acct_kept' })
+    vi.mocked(retrieveAccountSnapshot).mockRejectedValueOnce(new Error('stripe 500'))
     const res = await startStripeOnboarding('company')
     expect(res.status).toBe('error')
-    expect(update).not.toHaveBeenCalled() // documents today's behaviour: orphaned acct_orphan
+    const data = update.mock.calls[0][0].data as any
+    expect(data.stripeConnectAccountId).toBe('acct_kept')
+    expect(data.stripeConnectConnectedAt).toBeInstanceOf(Date)
+
+    // retry: the stored id is seen -> resume, no second create
+    findUnique.mockResolvedValue({ stripeConnectAccountId: 'acct_kept', country: 'ES', email: 'p@x.co' } as any)
+    expect((await startStripeOnboarding('company')).status).toBe('ok')
+    expect(createConnectedAccount).toHaveBeenCalledTimes(1)
   })
 
   it('a stored id wins over a missing country (resume must not require country again)', async () => {

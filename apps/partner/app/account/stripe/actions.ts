@@ -137,11 +137,15 @@ export async function startStripeOnboarding(
       businessType,
       ...prefillFrom(account),
     })
-    const snapshot = await retrieveAccountSnapshot(accountId)
-    await persist(userId, snapshot, {
-      stripeConnectAccountId: accountId,
-      stripeConnectConnectedAt: new Date(),
+    // Store the id BEFORE anything else can fail: a snapshot failure then leaves a resumable
+    // account (the stored-id branch above) rather than an orphan a retry would duplicate.
+    // Residual window: a failure of this first write itself still orphans the Stripe account.
+    await prisma.partnerAccount.update({
+      where: { userId },
+      data: { stripeConnectAccountId: accountId, stripeConnectConnectedAt: new Date() },
     })
+    const snapshot = await retrieveAccountSnapshot(accountId)
+    await persist(userId, snapshot)
     return { status: 'ok', snapshot }
   } catch (err) {
     console.error('[Stripe] start onboarding failed:', err)

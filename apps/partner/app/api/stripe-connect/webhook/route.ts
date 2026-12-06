@@ -44,11 +44,9 @@ export async function POST(request: NextRequest) {
     })
     if (!partner) return Response.json({ received: true, ignored: true })
 
-    // account.updated carries the full account; capability.updated does not — re-retrieve.
-    const account =
-      event.type === 'account.updated'
-        ? (object as Stripe.Account)
-        : await stripe.accounts.retrieve(accountId)
+    // Never trust the payload: Stripe does not guarantee delivery order, so a stale event
+    // would regress a complete account. The event only names the account; read the live one.
+    const account = await stripe.accounts.retrieve(accountId)
 
     await prisma.partnerAccount.update({
       where: { userId: partner.userId },

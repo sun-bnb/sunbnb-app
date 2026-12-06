@@ -39,7 +39,17 @@ export async function selectPaymentProvider(
     where: { userId },
     data: { paymentProvider: provider },
   })
-  const { selected, effective } = await syncEffectiveProvider(userId)
+  let synced
+  try {
+    synced = await syncEffectiveProvider(userId)
+  } catch (err) {
+    // The selection is stored; the next status poll / hub load re-syncs the sites. We need
+    // the result's `effective`, so surface an error instead of a thrown action.
+    console.error('[PaymentProvider] effective-provider sync failed after selection:', err)
+    revalidatePath('/account/payments')
+    return { status: 'error', errors: ['Your choice was saved but venues could not be updated yet. Please refresh.'] }
+  }
+  const { selected, effective } = synced
 
   revalidatePath('/account/payments')
   revalidatePath('/sites')

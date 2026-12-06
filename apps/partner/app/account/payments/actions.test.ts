@@ -161,3 +161,16 @@ describe('selectPaymentProvider — refusals touch nothing', () => {
     expect(prisma.partnerAccount.update).not.toHaveBeenCalled()
   })
 })
+
+describe('selectPaymentProvider — sync failure', () => {
+  it('returns an error (not a throw) when the site sync fails, after the selection was stored', async () => {
+    signIn('NL')
+    mockSync.mockRejectedValueOnce(new Error('db down'))
+    const spy = vi.spyOn(console, 'error').mockImplementation(() => {})
+    const res = await selectPaymentProvider('viva')
+    expect(res.status).toBe('error')
+    expect(prisma.partnerAccount.update).toHaveBeenCalledWith({ where: { userId: 'u1' }, data: { paymentProvider: 'viva' } })
+    expect(revalidatePath).toHaveBeenCalledWith('/account/payments')
+    spy.mockRestore()
+  })
+})

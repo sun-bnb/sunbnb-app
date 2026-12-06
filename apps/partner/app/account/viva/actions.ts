@@ -78,13 +78,27 @@ export async function connectViva(): Promise<
       branding: { partnerName: VIVA_PARTNER_NAME, logoUrl: `${origin}${VIVA_LOGO_PATH}` },
     })
 
+    // First and minimal write after creation: just the id. If even this fails the Viva
+    // account exists but is unreferenced — the Viva API has no lookup to recover it.
+    try {
+      await prisma.partnerAccount.update({
+        where: { userId: session.user.id },
+        data: { vivaAccountId: created.accountId },
+      })
+    } catch (err) {
+      console.error(
+        `[Viva] ORPHANED connected account ${created.accountId} for user ${session.user.id}: created at Viva but vivaAccountId could not be stored; attach it manually.`,
+        err,
+      )
+      return {
+        status: 'error',
+        message:
+          'Your Viva account was created but we could not save it. Do not try again — contact support so we can link it.',
+      }
+    }
     await prisma.partnerAccount.update({
       where: { userId: session.user.id },
-      data: {
-        vivaAccountId: created.accountId,
-        vivaVerificationStatus: 'pending',
-        vivaConnectedAt: new Date(),
-      },
+      data: { vivaVerificationStatus: 'pending', vivaConnectedAt: new Date() },
     })
 
     await syncEffectiveProviderSafe(session.user.id)

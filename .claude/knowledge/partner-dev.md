@@ -43,7 +43,7 @@ What this playbook knows, by section. **Generated** from the entry headings and 
 - **Card-present payments (Viva, track 024)** (2)
   - 2026-08-30 · Viva connect idempotency, account actions, terminal upsert guard — viva, partner-account, viva-terminal · track 024
   - 2026-08-30 · Card-present Collect leg — frozen contract, returned-shape mapping — collect, reservation-payment, viva-terminal · track 024
-- **Partner AI assistant (track 030)** (10)
+- **Partner AI assistant (track 030)** (11)
   - 2026-10-11 · `/api/assistant` route and tool plumbing — assistant, security · track 030
   - 2026-10-11 · Proposal lifecycle gotchas (apply / undo / sudo) — assistant, proposal, undo, sudo · track 030
   - 2026-10-11 · Inventory ghost preview on map and schematic — assistant, ghost-preview, schematic · track 030
@@ -54,6 +54,7 @@ What this playbook knows, by section. **Generated** from the entry headings and 
   - 2026-10-11 · Inspect tool — providers generate from live registries — assistant, inspect · track 030
   - 2026-10-11 · Act-immediately — createAndApply test wiring — assistant, proposal · track 030
   - 2026-12-06 · Stripe-managed Connect accounts — kind has no column, embedded onboarding replaces own forms
+  - 2026-12-06 · Mollie endpoint seam + provider-onboarding ordering/orphan rules
 - **Rejected approaches** (1)
   - 2026-06-15 · React `onWheel` prop for wheel zoom (passive listener no-op) — schematic, zoom
 <!-- nav:end -->
@@ -282,6 +283,11 @@ tags: entities=assistant,proposal · files=apps/partner/lib/assistant/proposals/
 tags: stripe, connect, onboarding, embedded-components · track 036
 
 New Connect accounts are Stripe-managed (`snapshot.requirementCollection === 'stripe'`): the own-form actions can't write, so `/account/stripe` shows `ConnectAccountOnboarding` and the three legacy actions answer `{ status:'error', code:'stripe_managed_account' }` (view flips kind on that code). The kind is NOT stored: `page.tsx` and the account-session route read it live (`retrieveAccountSnapshot`; the route's one retrieve replaces the one `createAccountSession` would make, so pass `kind`). Managed accounts need an embedded session BEFORE `detailsSubmitted` (onboarding is how it gets submitted) — only legacy keeps the "400 until submitted" guard. Reset `kind` to null on disconnect or a re-connect inherits the legacy view. Mock-contract: `__mocks__/@repo/data/stripe.ts` re-exports the REAL `StripeManagedAccountError` so `instanceof` works.
+
+### 2026-12-06: Mollie endpoint seam + provider-onboarding ordering/orphan rules
+tags: mollie, stripe, viva, webhook, onboarding, e2e · track 036
+
+All partner Mollie hosts resolve through `mollieEndpoints()` (`api/_lib/mollie-endpoints.ts`; SDK via `mollieClientOptions` → `apiEndpoint`, which needs a trailing `/`). `MOLLIE_AUTHORIZE_URL` / `MOLLIE_TOKEN_URL` / `MOLLIE_API_BASE_URL` (incl. `/v2`) override only when `isTestMode()` — gate on `isTestMode`, not `getAppEnv`, because tests mock `@repo/data/env` with just that. A new Mollie call must use the resolver; `packages/data` (`mollie-tokens`, `refund`, `reservation-payment`, ...) still hard-codes hosts. Webhook rule: Stripe delivery is unordered, so `account.updated` re-retrieves the live account and never trusts the payload (mock `retrieve` in tests; payload ≠ live to prove it). Orphan rule: any "create at provider, then persist" action writes the provider id as the first minimal write before further provider calls (Stripe start, Viva connect); the residual window is that write itself, so log the id server-side. Safe-sync: `selectPaymentProvider` needs the sync RESULT, so it catches and returns `{status:'error'}` rather than using `syncEffectiveProviderSafe`.
 
 ## Rejected approaches
 

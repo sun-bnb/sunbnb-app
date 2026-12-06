@@ -117,13 +117,10 @@ describe('connectViva', () => {
       returnUrl: 'https://local.sunbnb.app:3001/account/viva?connected=1',
       branding: { partnerName: 'Sunbnb', logoUrl: 'https://local.sunbnb.app:3001/logo-lila.png' },
     })
-    expect(prisma.partnerAccount.update).toHaveBeenCalledWith({
-      where: { userId: OWNER_ID },
-      data: expect.objectContaining({
-        vivaAccountId: ACCOUNT_ID,
-        vivaVerificationStatus: 'pending',
-      }),
-    })
+    const updates = vi.mocked(prisma.partnerAccount.update).mock.calls.map((c) => c[0].data)
+    // the id is the FIRST, minimal write; status/connectedAt follow
+    expect(updates[0]).toEqual({ vivaAccountId: ACCOUNT_ID })
+    expect(updates[1]).toMatchObject({ vivaVerificationStatus: 'pending' })
     expect(revalidatePath).toHaveBeenCalledWith('/account/viva')
   })
 
@@ -427,14 +424,29 @@ describe('Viva onboarding — extra state logic', () => {
     expect(mockSync).not.toHaveBeenCalled()
   })
 
-  it('FINDING: create succeeded but persisting the id failed -> error (a retry would create a second merchant)', async () => {
+  it('create succeeded but storing the id failed -> error says do not retry, logs the account id', async () => {
     signedIn()
     vi.mocked(prisma.partnerAccount.findUnique).mockResolvedValue({ email: 'p@x.com', vivaAccountId: null } as any)
-    mockClient.createConnectedAccount.mockResolvedValue({ accountId: 'orphan', invitation: { redirectUrl: 'u' }, raw: {} })
+    mockClient.createConnectedAccount.mockResolvedValue({ accountId: 'orphan_1', invitation: { redirectUrl: 'u' }, raw: {} })
     vi.mocked(prisma.partnerAccount.update).mockRejectedValue(new Error('db down'))
+    const spy = vi.spyOn(console, 'error').mockImplementation(() => {})
     const res = await connectViva()
     expect(res.status).toBe('error')
-    // documents today's behaviour: the Viva account exists but nothing references it
+    expect((res as any).message).toMatch(/created/i)
+    expect((res as any).message).toMatch(/do not try again/i)
+    expect(spy.mock.calls.some((c) => String(c[0]).includes('orphan_1'))).toBe(true)
     expect(mockClient.createConnectedAccount).toHaveBeenCalledTimes(1)
+    expect(mockSync).not.toHaveBeenCalled()
+    spy.mockRestore()
+  })
+
+  it('the id write succeeded but the status write failed -> resumable: the stored id survives', async () => {
+    signedIn()
+    vi.mocked(prisma.partnerAccount.findUnique).mockResolvedValue({ email: 'p@x.com', vivaAccountId: null } as any)
+    mockClient.createConnectedAccount.mockResolvedValue({ accountId: 'a1', invitation: { redirectUrl: 'u' }, raw: {} })
+    vi.mocked(prisma.partnerAccount.update).mockResolvedValueOnce({} as any).mockRejectedValueOnce(new Error('db'))
+    const res = await connectViva()
+    expect(res.status).toBe('error')
+    expect(vi.mocked(prisma.partnerAccount.update).mock.calls[0][0].data).toEqual({ vivaAccountId: 'a1' })
   })
 })
