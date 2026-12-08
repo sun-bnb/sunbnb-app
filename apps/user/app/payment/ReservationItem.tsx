@@ -12,17 +12,11 @@ import { formatEuro, formatStay, stayDays, sunbedLabels } from './summary'
  * Money comes from `useGuestFeeQuote` / `reservation.paymentAmount` exactly as before; with no
  * fee (waived, or no quote) only the total row is shown.
  *
- * `showDetails={false}` renders the price rows alone: the QR/POS pay step passes its own
- * `preview` (date, seat numbers) and still must not show the venue price without the fee.
- * Every field is optional at this step, so each row degrades by being left out.
+ * Every pay step — web, venue QR and seat QR / legacy POS — renders this one card, so the
+ * price is never shown twice or without the fee. Every field is optional at this step, so
+ * each row degrades by being left out.
  */
-export function ReservationSummary({
-  reservation,
-  showDetails = true,
-}: {
-  reservation: Reservation
-  showDetails?: boolean
-}) {
+export function ReservationSummary({ reservation }: { reservation: Reservation }) {
   const t = useTranslations('Payment')
   const venue = reservation.paymentAmount ?? 0
   const quote = useGuestFeeQuote(reservation.site?.id, 'sunbed-rental', venue)
@@ -35,7 +29,7 @@ export function ReservationSummary({
 
   const daysText = days ? t('daysCount', { count: days }) : null
   const bedsText = beds > 0 ? t('sunbedsCount', { count: beds }) : null
-  const hasDetails = showDetails && (venueName || stay || bedsText)
+  const hasDetails = !!(venueName || stay || bedsText)
   const showFee = !!quote && quote.fee > 0
   const subtotalLabel = bedsText && daysText ? t('sunbedsTimesDays', { sunbeds: bedsText, days: daysText }) : t('Subtotal')
 
@@ -92,31 +86,6 @@ export function ReservationSummary({
       </dl>
     </section>
   )
-}
-
-/**
- * What every pay step renders above its button. A caller-supplied `preview` (QR/POS) replaces
- * the detail rows; the price card always follows it.
- */
-export function PaySummary({
-  reservation,
-  preview,
-}: {
-  reservation: Reservation
-  preview?: React.ReactNode
-}) {
-  if (!preview) return <ReservationSummary reservation={reservation} />
-  return (
-    <>
-      {preview}
-      <ReservationSummary reservation={reservation} showDetails={false} />
-    </>
-  )
-}
-
-/** The price rows alone (kept for importers that only need the totals). */
-export function ReservationTotals({ reservation }: { reservation: Reservation }) {
-  return <ReservationSummary reservation={reservation} showDetails={false} />
 }
 
 export default function ReservationItem({ reservation }: { reservation: Reservation }) {

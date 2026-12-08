@@ -142,7 +142,6 @@ export default function ReservationView({
           <CircularProgress />
         </div>
       ) : <PaymentView
-            preview={previewElem}
             reservation={reservation}
             paymentProvider={site.paymentProvider} />
 

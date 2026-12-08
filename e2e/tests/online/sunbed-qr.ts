@@ -41,7 +41,7 @@ export function sunbedQrSpecs(rail: Rail): void {
     // The pay panel shows the fee and the total BEFORE the guest leaves for the provider.
     const payNow = page.getByRole('button', { name: 'Pay now' })
     await expect(payNow).toBeVisible({ timeout: 30_000 })
-    await expectPaySummary(page, site, { venueAmount: PRICE, fee: FEE, seats: 1 })
+    await expectPaySummary(page, site, { venueAmount: PRICE, fee: FEE, seats: 1, details: true })
     await expectHoldLine(page, true)
     await payNow.click()
 

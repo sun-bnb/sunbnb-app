@@ -4,7 +4,7 @@ import logger from '@/utils/logger'
 
 import React from 'react'
 import { useTranslations } from 'next-intl'
-import { PaySummary } from './ReservationItem'
+import { ReservationSummary } from './ReservationItem'
 import { BTN_PRIMARY } from '@/components/booking/ui'
 import { Reservation } from '../sites/types'
 import { trackBeginCheckout } from '../analytics/track'
@@ -13,11 +13,9 @@ import { reservationFunnelInput } from '../analytics/reservation'
 export function DemoCheckoutForm({
   reservation,
   completeUrl,
-  preview,
 }: {
   reservation: Reservation | undefined
   completeUrl: string | undefined
-  preview?: React.ReactNode
 }) {
   const t = useTranslations('Payment')
 
@@ -25,7 +23,7 @@ export function DemoCheckoutForm({
 
   return (
     <div className="space-y-4 px-4 pb-6 pt-2">
-      {reservation ? <PaySummary reservation={reservation} preview={preview} /> : preview}
+      {reservation && <ReservationSummary reservation={reservation} />}
       <form id="payment-form" className="space-y-3">
         <p className="text-center text-sm font-medium text-brand-ink/70">{t('Demo mode — click Pay now to simulate payment')}</p>
         <button
@@ -51,17 +49,14 @@ export function DemoCheckoutForm({
 export default function CheckoutForm({
   reservation,
   completeUrl,
-  preview,
 }: {
   reservation: Reservation | undefined
   completeUrl: string | undefined
-  preview?: React.ReactNode
 }) {
   return (
     <DemoCheckoutForm
       reservation={reservation}
       completeUrl={completeUrl}
-      preview={preview}
     />
   )
 }

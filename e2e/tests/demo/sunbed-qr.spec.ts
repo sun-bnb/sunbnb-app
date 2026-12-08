@@ -175,7 +175,9 @@ test('the POS pay step shows the Sunbnb fee and the guest total before payment',
   await pickBedOnVenueMap(page, seats[0]!.number)
   await page.getByRole('button', { name: 'PAY', exact: true }).click()
   await expect(page.getByRole('button', { name: 'Pay now' })).toBeVisible({ timeout: 30_000 })
-  // A POS `preview` replaces the detail rows; the price card still follows it.
-  await expectPaySummary(page, site, { venueAmount: PRICE, fee: FEE, seats: 1 })
+  // The POS step shows the same full summary as the web step (it once stacked its own preview,
+  // with a second large price, above the price rows).
+  await expectPaySummary(page, site, { venueAmount: PRICE, fee: FEE, seats: 1, details: true })
+  await expect(page.getByText(/QUANTITY|SEAT NUMBER/)).toHaveCount(0)
   // (no hold line in demo mode: the demo step confirms the booking at once, nothing is held)
 })

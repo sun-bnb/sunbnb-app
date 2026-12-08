@@ -247,8 +247,6 @@ export default function ReservationView({
 
   const totalPrice = selectionPrice(selectedItems, site.price)
 
-  const dateStr = new Date().toISOString().substring(0, 10)
-
   const isAvailable = unitIsSellable(orderedItems, availableItemIds, picking)
 
   // Everything deselected is a legal state: nothing to reserve, so no price and
@@ -262,33 +260,22 @@ export default function ReservationView({
   const isTowelled = (item: InventoryItem) =>
     picking && selectedItems.some((selected) => selected.id === item.id)
 
+  // Before the booking exists: the RESERVE button and the unit price. Once it does, the shared
+  // pay-step summary (venue, date, seat labels, price rows) is the only place the price appears.
   const previewElem = (
-    <div>
-      <div className={`flex justify-between ${!reservation ? 'text-white' : 'text-black'}`}>
-        <div className="flex justify-center">
-          {
-            !reservation ? 
-              <div className="w-[200px]">
-                <ReservationButton disabled={!canReserve} items={selectedItems} site={site} dateRange={dateRange} /> 
-              </div>:
-              <div className="block mt-[6px] ml-[6px]">
-                <div className="text-left">DATE: <b>{dateStr}</b></div>
-                {
-                  selectedItems.length === 1 ? 
-                    <div className="text-left">SEAT NUMBER: <b>{formatSeatId(selectedItems[0]!)}</b></div> :
-                    <div className="text-left">SEAT NUMBERS: <b>{selectedItems.map(item => formatSeatId(item)).join(', ')}</b></div>
-                }
-                
-              </div>
-          }
-          
-        </div>
-        {selectedItems.length > 0 && (
-          <div className="text-center text-[64px] mt-[-20px]">
-            {totalPrice} €
+    <div className="flex justify-between text-white">
+      <div className="flex justify-center">
+        {!reservation && (
+          <div className="w-[200px]">
+            <ReservationButton disabled={!canReserve} items={selectedItems} site={site} dateRange={dateRange} />
           </div>
         )}
       </div>
+      {!reservation && selectedItems.length > 0 && (
+        <div className="text-center text-[64px] mt-[-20px]">
+          {totalPrice} €
+        </div>
+      )}
     </div>
   )
 
@@ -299,7 +286,6 @@ export default function ReservationView({
           <CircularProgress />
         </div>
       ) : <PaymentView
-            preview={previewElem}
             reservation={reservation}
             paymentProvider={site.paymentProvider} />
 

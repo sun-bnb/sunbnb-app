@@ -21,7 +21,7 @@ vi.mock('next-intl', () => {
   }
 })
 
-import ReservationItem, { PaySummary, ReservationTotals } from './ReservationItem'
+import ReservationItem from './ReservationItem'
 
 const base = {
   id: 'r1',
@@ -96,19 +96,5 @@ describe('ReservationItem (pay-step summary)', () => {
     expect(out).toContain('Subtotal 20.00 €')
     expect(out).toContain('Total 20.49 €')
     expect(out).not.toContain('Sunbeds')
-  })
-
-  it('ReservationTotals and the preview path render the price rows without details', () => {
-    quoteMock.mockReturnValue({ venueAmount: 20, fee: 0.49, guestTotal: 20.49 })
-    const totals = text(render(createElement(ReservationTotals, { reservation: base as never })))
-    expect(totals).toContain('Total 20.49 €')
-    expect(totals).not.toContain('Playa Azul')
-
-    const preview = text(
-      render(createElement(PaySummary, { reservation: base as never, preview: createElement('div', null, 'SEAT NUMBER: 1-1-1-1') })),
-    )
-    expect(preview).toContain('SEAT NUMBER: 1-1-1-1')
-    expect(preview).toContain('Total 20.49 €')
-    expect(preview).not.toContain('Playa Azul')
   })
 })

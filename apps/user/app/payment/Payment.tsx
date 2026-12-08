@@ -21,7 +21,7 @@ import { initiateDemoReservationPayment } from './actions'
 import { usesLegacyMollieEndpoint, neutralCheckoutBody } from './checkout-endpoint'
 import { RESERVATION_COMPLETE } from '@repo/data/reservation-status'
 import CheckoutForm from './CheckoutForm'
-import { PaySummary } from './ReservationItem'
+import { ReservationSummary } from './ReservationItem'
 import { BTN_PRIMARY, Spinner } from '@/components/booking/ui'
 import { Reservation } from '../sites/types'
 import { trackBeginCheckout } from '../analytics/track'
@@ -32,11 +32,9 @@ const DEMO_MODE = process.env.NEXT_PUBLIC_DEMO_MODE === 'true'
 
 export function DemoPayment({
   reservation,
-  preview,
   completeUrl,
 }: {
   reservation: Reservation
-  preview?: React.ReactNode
   completeUrl?: string
 }) {
   const [currentReservation, setCurrentReservation] = useState<Reservation>(reservation)
@@ -66,7 +64,6 @@ export function DemoPayment({
     <div className="App">
       <CheckoutForm
         reservation={currentReservation}
-        preview={preview}
         completeUrl={completeUrl}
       />
     </div>
@@ -76,14 +73,12 @@ export function DemoPayment({
 
 export function MolliePayment({
   reservation,
-  preview,
   completeUrl,
   onCancel,
   paymentProvider,
 }: {
   reservation: Reservation
   paymentProvider?: string
-  preview?: React.ReactNode
   completeUrl?: string
   onCancel?: () => Promise<void>
 }) {
@@ -139,7 +134,7 @@ export function MolliePayment({
 
   return (
     <div className="space-y-4 px-4 pb-6 pt-2">
-      <PaySummary reservation={reservation} preview={preview} />
+      <ReservationSummary reservation={reservation} />
       <div className="space-y-3">
         <button
           type="button"
@@ -200,13 +195,11 @@ export function MolliePayment({
 
 export default function Payment({
   reservation,
-  preview,
   completeUrl,
   onCancel,
   paymentProvider,
 }: {
   reservation: Reservation
-  preview?: React.ReactNode
   completeUrl?: string
   paymentProvider?: string
   onCancel?: () => Promise<void>
@@ -215,7 +208,6 @@ export default function Payment({
     return (
       <DemoPayment
         reservation={reservation}
-        preview={preview}
         completeUrl={completeUrl}
       />
     )
@@ -225,7 +217,6 @@ export default function Payment({
   return (
     <MolliePayment
       reservation={reservation}
-      preview={preview}
       completeUrl={completeUrl}
       onCancel={onCancel}
       paymentProvider={paymentProvider}
