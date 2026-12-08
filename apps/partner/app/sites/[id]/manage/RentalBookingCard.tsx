@@ -5,8 +5,9 @@ import dayjs from 'dayjs'
 import { useTranslations } from 'next-intl'
 import { RentalBookingProps } from '@/types/shared'
 import { markRentalPickedUp, markRentalReturned, collectRentalPayment, getRentalCollectStatus, cancelRentalCollection } from './actions'
-import { OP_RESERVED, OP_PICKED_UP, RESERVATION_PAID_IN_CASH } from '@repo/data/reservation-status'
+import { OP_RESERVED, OP_PICKED_UP, RESERVATION_PAID_IN_CASH, RENTAL_COMPLETE } from '@repo/data/reservation-status'
 import CollectPaymentModal from './CollectPaymentModal'
+import RentalRefundDialog from './RentalRefundDialog'
 
 function formatTime(date: Date | string | null | undefined): string {
   if (!date) return ''
@@ -43,6 +44,7 @@ export default function RentalBookingCard({
   const [isPending, startTransition] = useTransition()
   const t = useTranslations('RentalBookingCard')
   const [showCollect, setShowCollect] = useState(false)
+  const [showRefund, setShowRefund] = useState(false)
   const isReserved = booking.operationalStatus === OP_RESERVED
   const isOut = booking.operationalStatus === OP_PICKED_UP
   const isCashWalkIn = booking.status === RESERVATION_PAID_IN_CASH
@@ -54,6 +56,8 @@ export default function RentalBookingCard({
   // Show the green payment indicator when the booking has been paid online
   // (QR collect completed, or demo). Pure cash (paymentRef == null) shows nothing.
   const isOnlinePaid = !!booking.paymentRef
+  // Staff may refund any paid (complete, provider-ref'd) rental, whatever its pickup / return state.
+  const canRefund = booking.status === RENTAL_COMPLETE && isOnlinePaid
 
   function runAction(fn: () => Promise<{ status: string }>) {
     startTransition(async () => { await fn() })
@@ -128,6 +132,18 @@ export default function RentalBookingCard({
               💳 {t('collectPayment')}
             </button>
           )}
+
+          {/* Refund — paid rentals only; always a FULL refund, confirmed in a dialog */}
+          {canRefund && (
+            <button
+              disabled={isPending}
+              onClick={() => setShowRefund(true)}
+              data-testid="rental-refund-button"
+              className="mt-2 w-full border-2 border-red-300 text-red-600 bg-white font-bold text-sm py-2 rounded-xl active:bg-red-50 disabled:opacity-50 select-none"
+            >
+              {t('refund')}
+            </button>
+          )}
         </div>
 
         {/* ── Action — the entire bottom is one huge button ── */}
@@ -152,7 +168,17 @@ export default function RentalBookingCard({
         )}
       </div>
 
-      {/* Full-screen Collect payment (QR → Mollie) for the cash walk-in rental */}
+      {showRefund && (
+        <RentalRefundDialog
+          siteId={siteId}
+          bookingId={booking.id}
+          accessKey={accessKey}
+          onClose={() => setShowRefund(false)}
+          onRefunded={() => onChanged?.()}
+        />
+      )}
+
+      {/* Full-screen Collect payment (QR → the venue's provider) for the cash walk-in rental */}
       {showCollect && (
         <CollectPaymentModal
           actions={{

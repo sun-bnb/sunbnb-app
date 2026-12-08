@@ -1,6 +1,5 @@
 'use server'
 
-import { randomUUID } from 'node:crypto'
 import { revalidatePath } from 'next/cache'
 import { verifySiteAccess, verifySiteAdmin } from '@/lib/auth-helpers'
 import prisma from '@repo/data/PrismaCient'
@@ -12,14 +11,13 @@ import {
   createRentalBookingsWithGuard,
 } from '@repo/data/reservations'
 import { issueReservationRefund } from '@repo/data/refund'
-import { guestTotal } from '@repo/data/guest-fee'
-import { guestChargeForRental } from '@repo/data/guest-charge'
 import { guestFeeFields } from '@/lib/guest-fee-fields'
 import { reverifyCollectingReservation } from '@/lib/collect-settle'
 import {
-  createRentalBookingMolliePayment,
-  reverifyAndFinalizeRentalBooking,
-} from '@repo/data/rental-payment'
+  startRentalCollect,
+  reverifyCollectingRentalGroup,
+  abandonRentalCollect,
+} from '@repo/data/collect'
 import { getOpenTill, getOpenTillsByEmployee, getOpenTillItemsByEmployee, closeAllOpenTills, closeEmployeeTill, getTillByEmployee, getEmployeeShiftItems, recordSettlement, voidSettlementsForReservation, voidSettlementsForRentalBooking } from '@repo/data/till'
 import type { EmployeeTill, EmployeeShift, EmployeeOpenTill, EmployeeCashTotal } from '@repo/data/till'
 import {
@@ -41,6 +39,10 @@ import { processConfirmedReservation, processCashRentalBooking } from '@repo/dat
 import { getVivaClient } from '@repo/data/viva'
 import { applyDayTransition } from './reservation-day'
 import { applyTransition } from '@repo/data/reservation-machine-apply'
+import { providerFromRef } from '@repo/data/payment-refs'
+import { round } from '@repo/data/payment-math'
+import { guestTotal } from '@repo/data/guest-fee'
+import { refundPaymentFull } from '@/lib/refund-payment'
 import { availabilityFor } from '@repo/data/payment-providers/availability'
 import { ensureTerminalLocation, createConnectionToken } from '@repo/data/stripe'
 import { siteDayKey, siteDayBounds } from '@repo/data/site-day'
@@ -57,6 +59,8 @@ import {
   RESERVATION_PAYMENT_FAILED,
   RENTAL_COMPLETE,
   RENTAL_PROCESSING,
+  RENTAL_REFUNDED,
+  RENTAL_CANCELED,
   OP_EXPECTED,
   OP_CHECKED_IN,
   OP_WALKED_IN,
@@ -114,7 +118,7 @@ async function resolveEmployeeId(
  * the till entry is the source of truth; the receipt is audit trail only.
  * Idempotent via processConfirmedReservation's own invoice-existence guard.
  *
- * Do NOT call this for the collectReservationPayment (QR/Mollie) path — that
+ * Do NOT call this for the collectReservationPayment (QR / venue provider) path — that
  * path creates PARTNER + PLATFORM invoices via the normal (non-skipped) flow.
  */
 async function issueCashReservationReceipt(reservationId: string): Promise<void> {
@@ -337,7 +341,7 @@ export async function reserveItem(
 
   // Record a cash TillEntry immediately — ONLY for genuine cash walk-ins on paid
   // sites. The Card(QR) path MUST NOT record here; it routes to collectReservationPayment
-  // (Mollie) which writes its own settled TillEntry on completion. Free sites always
+  // (venue provider) which writes its own settled TillEntry on completion. Free sites always
   // produce paymentAmount=0 so the guard below is purely defensive.
   if (recordCashSettlement && site?.type === 'paid' && paymentAmount > 0) {
     await recordSettlement({
@@ -1679,10 +1683,10 @@ export async function convertHoldToWalkIn(
   }
 }
 
-// ─── Refund reservation (manual, Mollie) ────────────────────────────────────
+// ─── Refund reservation (manual, any online provider) ────────────────────────────────────
 
 /**
- * Resolve the PartnerAccount.userId that owns a site's Mollie account.
+ * Resolve the PartnerAccount.userId that owns a site's payment-provider account.
  * (`PartnerAccount.userId` === the site owner's User id.) Returns null when the
  * site has no connected partner account.
  */
@@ -1704,7 +1708,7 @@ async function resolvePartnerAccountId(siteId: string): Promise<string | null> {
  * cancel confirmation dialog and see it confirmed before committing the cancel.
  *
  * Idempotent: a reservation already carrying `refundedAt` returns ok without
- * calling Mollie again (guards against a double refund on re-tap / re-open).
+ * calling the provider again (guards against a double refund on re-tap / re-open).
  */
 export async function refundReservation(
   siteId: string,
@@ -1730,7 +1734,7 @@ export async function refundReservation(
   if (!reservation) {
     return { status: 'error', errors: ['No paid reservation found to refund'] }
   }
-  // Idempotent: already refunded → no second Mollie call.
+  // Idempotent: already refunded → no second provider call.
   if (reservation.refundedAt) return { status: 'ok' }
 
   const partnerAccountId = await resolvePartnerAccountId(siteId)
@@ -1739,10 +1743,12 @@ export async function refundReservation(
   if (result.status === 'error') {
     // `needsReconnect` lets the UI offer the Mollie re-consent ("Enable refunds")
     // action for a missing-permission (403) failure, vs a plain retry for transient ones.
+    // Mollie only: that action deep-links to /api/mollie/authorize, which can't fix a Stripe 403
+    // (that error's message already says to check the venue's Stripe connection).
     return {
       status: 'error',
       errors: [result.error],
-      needsReconnect: result.reason === 'permission',
+      needsReconnect: result.reason === 'permission' && providerFromRef(reservation.paymentRef) === 'mollie',
     }
   }
 
@@ -1884,7 +1890,7 @@ export async function releaseHold(siteId: string, itemId: string, accessKey?: st
   return { status: 'ok' }
 }
 
-// ─── Collect payment (QR → Mollie) for a walk-in ────────────────────────────
+// ─── Collect payment (QR → the venue's provider) for a walk-in ────────────────────────────
 
 const DEMO_MODE = process.env.NEXT_PUBLIC_DEMO_MODE === 'true'
 
@@ -1977,7 +1983,7 @@ export async function settleReservation(
   return { status: 'ok' }
 }
 
-/** How the operator wants to collect. Omitted / `{method:'qr'}` = Mollie QR checkout. */
+/** How the operator wants to collect. Omitted / `{method:'qr'}` = QR checkout on the venue's provider. */
 export type CollectChoice =
   | { method?: 'qr' }
   | { method: 'card'; terminalId?: string }
@@ -1993,12 +1999,13 @@ export interface TapToPayIntent {
 }
 
 /**
- * Begin collecting an online (Mollie) payment for an existing cash walk-in.
+ * Begin collecting an online payment (QR, on the venue's effective provider — Mollie or
+ * Stripe) for an existing cash walk-in.
  *
  * MIGRATED onto the state machine (track 018 P4 slice e): the action verifies
  * ownership + builds the app-level URLs; `collect.start` executes the contract
  * — amount from DB prices, anonId minted by the MACHINE (the redirect URL
- * embeds it, so the action passes a builder), demo ref or Mollie create, and a
+ * embeds it, so the action passes a builder), demo ref or provider checkout, and a
  * provider failure reverts to the unsettled cash walk-in. A SETTLED walk-in is
  * a machine reject cell (D6 closed at the action level — no UI-only gate).
  */
@@ -2067,7 +2074,7 @@ export async function collectReservationPayment(
   }
 
   // The consumer-app redirect/webhook precondition only applies to the QR
-  // (Mollie checkout) path — card-present never sends the guest's browser
+  // (provider checkout) path — card-present never sends the guest's browser
   // anywhere, so it has no CONSUMER_APP_URL dependency.
   const consumerAppUrl = process.env.CONSUMER_APP_URL
   if (!isCard && !DEMO_MODE && !consumerAppUrl) {
@@ -2084,9 +2091,11 @@ export async function collectReservationPayment(
               `/payment/complete?reservationId=${reservationId}&anonId=${anonId}`,
               consumerAppUrl!,
             ).toString(),
+          // Only Mollie takes a per-payment webhook URL (the machine picks the provider).
           webhookUrl: consumerAppUrl
             ? new URL('/api/webhooks/mollie', consumerAppUrl).toString()
             : undefined,
+          consumerAppUrl,
         },
   })
 
@@ -2167,7 +2176,7 @@ export async function getStripeConnectionToken(
 /**
  * Poll the live payment status of a walk-in collection (the manage screen calls
  * this on an interval while the QR is shown). Reads the webhook-updated status
- * and, as a fallback, re-verifies with Mollie via the shared payment core: a
+ * and, as a fallback, re-verifies with the venue's provider via the shared payment core: a
  * confirmed payment is finalized (idempotent invoices, status → complete); a
  * failed/expired one reverts via the machine's `pay.fail` row — the walk-in
  * (and the bed) survive as unsettled cash.
@@ -2332,28 +2341,22 @@ export async function splitWalkInSeat(
   return { status: 'ok', reservationId: result.newReservationId }
 }
 
-// ─── Collect payment (QR → Mollie) for a cash walk-in rental ────────────────
+// ─── Collect payment (QR → the venue's provider) for a cash walk-in rental ──
 
 /**
- * Begin collecting an online (Mollie) payment for one or more cash walk-in
- * rental bookings. A single walk-in session may create several bookings (one
- * per distinct rental item); all of them are settled under one Mollie payment
- * so the QR encodes a single `checkoutUrl` and `processConfirmedRentalBooking`
- * finalises the whole group at once via the shared `paymentRef`.
+ * Begin collecting an online payment for one or more cash walk-in rental
+ * bookings, on the venue's effective provider (Mollie or Stripe — the data layer
+ * picks the rail). A single walk-in session may create several bookings (one per
+ * distinct rental item); all of them are settled under one payment so the QR
+ * encodes a single `checkoutUrl` and the shared `paymentRef` finalises the whole
+ * group at once.
  *
- * Amount is the sum of `paymentAmount` across the bookings — persisted at
- * creation time from DB prices, never recomputed here (payments.md).
- * The `anonId` capability is minted so the renter can later access the receipt
- * at `/payment/complete/rental?rentalBookingId=...&anonId=...`. Reuse an
- * existing `anonId` if any booking already has one (idempotent re-mint).
- *
- * Demo mode short-circuits to a `pi_demo_` ref and leaves all bookings in
- * `processing`; the next `getRentalCollectStatus` poll sees the demo ref and
- * settles as paid.
- *
- * On provider error the helper already marks the bookings `payment_failed`;
- * we revert the whole group to `paid-in-cash` so the occupied item is never
- * abandoned as a terminal state on the manage page.
+ * `startRentalCollect` (`@repo/data/collect`) owns the rest: site / status
+ * validation, the anonId receipt capability, the amount (the sum of the
+ * bookings' persisted `paymentAmount`, never recomputed here), the guest-fee
+ * snapshot, the demo ref, and reverting the whole group to `paid-in-cash` on a
+ * provider failure. This action adds ownership, the plan gate and the app URLs.
+ * `in_progress` (another request owns the live payment) leaves everything alone.
  */
 export async function collectRentalPayment(
   siteId: string,
@@ -2369,108 +2372,48 @@ export async function collectRentalPayment(
     return { status: 'error', errors: ['No rental bookings specified'] }
   }
 
-  // Load all bookings and verify they belong to the right site + are collectible.
-  const bookings = await prisma.rentalBooking.findMany({
-    where: { id: { in: bookingIds } },
-    select: { id: true, siteId: true, status: true, paymentAmount: true, anonId: true },
-  })
-
-  if (bookings.length !== bookingIds.length) {
-    return { status: 'error', errors: ['One or more rental bookings not found'] }
-  }
-  if (bookings.some((b) => b.siteId !== siteId)) {
-    return { status: 'error', errors: ['Rental booking does not belong to this site'] }
-  }
-  // Only an un-collected cash walk-in is collectible — reject anything else
-  // (already processing / complete / free) so we don't double-charge.
-  if (bookings.some((b) => b.status !== RESERVATION_PAID_IN_CASH)) {
-    return { status: 'error', errors: ['Payment can only be collected for a cash walk-in rental'] }
-  }
-
-  // Total amount shown to the operator in the QR modal (already DB-persisted at
-  // creation — no monetary computation happens here; no-inline-money guard).
-  const amount = bookings.reduce((sum, b) => sum + (b.paymentAmount ?? 0), 0)
-
-  // Mint an anonId capability so the renter can reach their receipt after
-  // paying. Reuse an existing one if any booking already has it (idempotent).
-  const existingAnonId = bookings.find((b) => b.anonId)?.anonId
-  const anonId = existingAnonId ?? randomUUID()
-  if (!existingAnonId) {
-    // Stamp anonId on every booking in the group (only those missing it).
-    await prisma.rentalBooking.updateMany({
-      where: { id: { in: bookingIds }, anonId: null },
-      data: { anonId },
-    })
-  }
-
-  // Representative booking id — the modal polls this one via getRentalCollectStatus.
-  const primaryId = bookingIds[0]
-
-  // Demo: skip the real provider — stamp a shared demo ref and move to processing.
-  if (DEMO_MODE) {
-    // Same guest-fee snapshot as the real rail (track 035): on the group's lowest-id booking
-    // only. Without it the demo collection is invoiced as a legacy payable.
-    const charge = await guestChargeForRental(bookingIds)
-    const [anchorId] = [...bookingIds].sort()
-    await prisma.$transaction([
-      prisma.rentalBooking.updateMany({
-        where: { id: { in: bookingIds } },
-        data: { paymentRef: `pi_demo_${Date.now()}`, status: RENTAL_PROCESSING, guestServiceFee: null },
-      }),
-      prisma.rentalBooking.update({ where: { id: anchorId! }, data: { guestServiceFee: charge.fee } }),
-    ])
-    revalidatePath(`/sites/${siteId}/manage`)
-    const demoFee = charge.fee > 0 ? { guestServiceFee: charge.fee, guestTotal: charge.guestTotal } : {}
-    return { status: 'ok', amount, ...demoFee, demo: true, bookingId: primaryId }
-  }
-
   const consumerAppUrl = process.env.CONSUMER_APP_URL
-  if (!consumerAppUrl) {
-    return { status: 'error', errors: ['Online payments are not configured (CONSUMER_APP_URL)'] }
-  }
-  // Standard post-payment redirect for rentals — the renter lands on
-  // /payment/complete/rental which verifies and forwards to the rental receipt.
-  const redirectUrl = new URL(
-    `/payment/complete/rental?rentalBookingId=${primaryId}&anonId=${anonId}`,
+  const result = await startRentalCollect({
+    siteId,
+    bookingIds,
+    demo: DEMO_MODE,
     consumerAppUrl,
-  ).toString()
-  const webhookUrl = new URL('/api/webhooks/mollie', consumerAppUrl).toString()
-
-  const result = await createRentalBookingMolliePayment(bookingIds, {
-    redirectUrl,
-    webhookUrl,
-    metadataExtra: { collect: true },
+    // Standard post-payment redirect for rentals — the renter lands on
+    // /payment/complete/rental which verifies and forwards to the rental receipt.
+    buildRedirectUrl: consumerAppUrl
+      ? (anonId) =>
+          new URL(
+            `/payment/complete/rental?rentalBookingId=${bookingIds[0]}&anonId=${anonId}`,
+            consumerAppUrl,
+          ).toString()
+      : undefined,
+    // Only Mollie takes a per-payment webhook URL; other rails ignore it.
+    webhookUrl: consumerAppUrl ? new URL('/api/webhooks/mollie', consumerAppUrl).toString() : undefined,
   })
 
   if (result.status === 'error') {
-    // The shared helper may have already marked bookings as payment_failed;
-    // revert the whole group to paid-in-cash so the occupied item is never
-    // stranded as a terminal state and can be re-collected or cashed out.
-    await prisma.rentalBooking.updateMany({
-      where: { id: { in: bookingIds } },
-      data: { status: RESERVATION_PAID_IN_CASH, paymentRef: null, guestServiceFee: null },
-    })
-    return { status: 'error', errors: [result.error ?? 'Payment could not be created'] }
+    return {
+      status: 'error',
+      errors: [result.reason === 'in_progress' ? 'A payment is already in progress for this rental' : result.error],
+    }
   }
 
   revalidatePath(`/sites/${siteId}/manage`)
-  // The fee snapshotted on the group's anchor booking at payment creation (track 035).
-  const snap = await prisma.rentalBooking.findMany({
-    where: { id: { in: bookingIds } },
-    select: { guestServiceFee: true },
-  })
-  const fee = snap.reduce((sum, b) => sum + (b.guestServiceFee ?? 0), 0)
-  const rentalFee = fee > 0 ? { guestServiceFee: fee, guestTotal: guestTotal(amount, fee) } : {}
-  return { status: 'ok', amount, ...rentalFee, checkoutUrl: result.checkoutUrl, bookingId: primaryId }
+  const rentalFee =
+    result.guestServiceFee > 0 ? { guestServiceFee: result.guestServiceFee, guestTotal: result.guestTotal } : {}
+  if (result.demo) {
+    return { status: 'ok', amount: result.amount, ...rentalFee, demo: true, bookingId: result.bookingId }
+  }
+  return { status: 'ok', amount: result.amount, ...rentalFee, checkoutUrl: result.checkoutUrl, bookingId: result.bookingId }
 }
 
 /**
  * Poll the live payment status of a rental collection (the manage screen calls
  * this on an interval while the QR is shown). Reads the webhook-updated status
- * and, as a fallback, re-verifies with Mollie: a confirmed payment is finalised
- * (idempotent invoices, status → complete for all bookings sharing the ref); a
- * failed/expired one reverts the whole group to `paid-in-cash` so the rented
- * items survive.
+ * and, as a fallback, re-verifies with the provider: a confirmed payment is
+ * finalised (idempotent invoices, status → complete for all bookings sharing the
+ * ref); a failed/expired one reverts the whole group to `paid-in-cash` so the
+ * rented items survive (`reverifyCollectingRentalGroup`).
  */
 export async function getRentalCollectStatus(
   siteId: string,
@@ -2493,20 +2436,22 @@ export async function getRentalCollectStatus(
   }
 
   if (booking.status === RENTAL_PROCESSING && booking.paymentRef) {
-    const fin = await reverifyAndFinalizeRentalBooking(bookingId)
-    if (fin.settled === 'complete') {
+    const outcome = await reverifyCollectingRentalGroup(bookingId, booking.paymentRef)
+    if (outcome === 'complete') {
       revalidatePath(`/sites/${siteId}/manage`)
       return { status: 'ok', paymentStatus: 'complete' as const }
     }
-    if (fin.settled === 'failed') {
-      // Failed collection → revert the WHOLE group (every booking sharing this
-      // paymentRef) to cash so no rental is abandoned as a failed terminal state.
-      await prisma.rentalBooking.updateMany({
-        where: { siteId, paymentRef: booking.paymentRef },
-        data: { status: RESERVATION_PAID_IN_CASH, paymentRef: null, guestServiceFee: null },
-      })
+    if (outcome === 'reverted') {
       revalidatePath(`/sites/${siteId}/manage`)
       return { status: 'ok', paymentStatus: 'failed' as const }
+    }
+    if (outcome === 'changed') {
+      // A webhook / another poll moved the group first: report what it is now.
+      const now = await prisma.rentalBooking.findUnique({ where: { id: bookingId }, select: { status: true, paymentRef: true } })
+      revalidatePath(`/sites/${siteId}/manage`)
+      if (now?.status === RENTAL_COMPLETE) return { status: 'ok', paymentStatus: 'complete' as const }
+      if (now?.status === RENTAL_PROCESSING && now.paymentRef) return { status: 'ok', paymentStatus: 'processing' as const }
+      return { status: 'ok', paymentStatus: 'cash' as const }
     }
     return { status: 'ok', paymentStatus: 'processing' as const }
   }
@@ -2516,11 +2461,11 @@ export async function getRentalCollectStatus(
 
 /**
  * Abandon an in-flight rental collection (operator closed the QR before the
- * renter paid). Re-verifies once: a payment that actually went through is
- * finalised (complete + invoices); otherwise the whole booking group reverts to
- * `paid-in-cash` and the paymentRef is cleared, keeping the rented items in a
- * safe state that can be re-collected or settled in cash. Idempotent / no-op
- * for a booking that isn't mid-collection.
+ * renter paid). `abandonRentalCollect` re-verifies once (a payment that went
+ * through is finalised → `complete`), closes the provider checkout and reverts
+ * the whole group to `paid-in-cash`, keeping the rented items in a safe state
+ * that can be re-collected or settled in cash. Idempotent / no-op for a booking
+ * that isn't mid-collection.
  */
 export async function cancelRentalCollection(
   siteId: string,
@@ -2532,41 +2477,104 @@ export async function cancelRentalCollection(
 
   const booking = await prisma.rentalBooking.findUnique({
     where: { id: bookingId },
-    select: { siteId: true, status: true, paymentRef: true },
+    select: { siteId: true },
   })
   if (!booking || booking.siteId !== siteId) {
     return { status: 'error', errors: ['Rental booking not found'] }
   }
-  // Only a processing collection is abandonable. Already complete or plain cash
-  // is a no-op success — nothing to cancel.
-  if (booking.status !== RENTAL_PROCESSING) {
-    return { status: 'ok', paymentStatus: booking.status === RENTAL_COMPLETE ? 'complete' as const : 'cash' as const }
+
+  const result = await abandonRentalCollect(bookingId)
+  if (result.status === 'error') return { status: 'error', errors: [result.error] }
+  revalidatePath(`/sites/${siteId}/manage`)
+  return { status: 'ok', paymentStatus: result.paymentStatus }
+}
+
+// ─── Refund a paid rental (staff, full, any online provider) ────────────────
+
+/**
+ * What a staff refund of a paid rental returns to the guest, from STORED values: the venue amount
+ * (sum of the group's `paymentAmount`), the snapshotted guest fee (on the group's anchor booking)
+ * and their total — the exact amount `refundRentalBooking` gives back (refunds are always full).
+ * `itemCount` is the number of bookings under the one payment (they are all cancelled together).
+ */
+export async function getRentalRefundQuote(siteId: string, bookingId: string, accessKey?: string) {
+  const ownership = await verifySiteOwnership(siteId, accessKey)
+  if ('error' in ownership) return { status: 'error', errors: [ownership.error] }
+
+  const booking = await prisma.rentalBooking.findUnique({
+    where: { id: bookingId },
+    select: { siteId: true, status: true, paymentRef: true },
+  })
+  if (!booking || booking.siteId !== siteId) return { status: 'error', errors: ['Rental booking not found'] }
+  if (booking.status !== RENTAL_COMPLETE || !booking.paymentRef) {
+    return { status: 'error', errors: ['Only a paid rental can be refunded'] }
   }
 
-  if (booking.paymentRef) {
-    const fin = await reverifyAndFinalizeRentalBooking(bookingId)
-    if (fin.settled === 'complete') {
-      revalidatePath(`/sites/${siteId}/manage`)
-      return { status: 'ok', paymentStatus: 'complete' as const }
+  const group = await prisma.rentalBooking.findMany({
+    where: { siteId, paymentRef: booking.paymentRef },
+    select: { paymentAmount: true, guestServiceFee: true },
+  })
+  const amount = round(group.reduce((sum, b) => sum + (b.paymentAmount ?? 0), 0))
+  const fee = round(group.reduce((sum, b) => sum + (b.guestServiceFee ?? 0), 0))
+  return {
+    status: 'ok',
+    amount,
+    guestServiceFee: fee,
+    guestTotal: guestTotal(amount, fee),
+    itemCount: group.length,
+  }
+}
+
+/**
+ * Staff refund of a paid rental, in FULL, on the provider that took the money (Mollie `tr_`,
+ * Stripe `stripe_cs_`, demo `pi_demo_` = no provider call). One payment covers a GROUP (every
+ * booking sharing the `paymentRef`): one refund, then the WHOLE group moves to `RENTAL_REFUNDED`
+ * (stock freed). Staff may refund regardless of pickup / return state.
+ *
+ * Order: provider refund first, then the status write. `refundPaymentFull` treats "already
+ * refunded at the provider" as success and runs the guest-fee settlement + commission-cap
+ * reversal, so a status write that failed after a successful refund is recovered by pressing the
+ * button again. Cash walk-ins (no provider money) and processing collections are refused;
+ * already refunded / cancelled is an idempotent ok. Sends no guest email (like `refundReservation`).
+ *
+ * `needsReconnect` only for Mollie refs (the Mollie re-consent can't fix a Stripe permission error).
+ */
+export async function refundRentalBooking(siteId: string, bookingId: string, accessKey?: string) {
+  const ownership = await verifySiteOwnership(siteId, accessKey)
+  if ('error' in ownership) return { status: 'error', errors: [ownership.error] }
+
+  const booking = await prisma.rentalBooking.findUnique({
+    where: { id: bookingId },
+    select: { siteId: true, status: true, paymentRef: true },
+  })
+  if (!booking || booking.siteId !== siteId) return { status: 'error', errors: ['Rental booking not found'] }
+
+  if (booking.status === RENTAL_REFUNDED || booking.status === RENTAL_CANCELED) return { status: 'ok' }
+  if (booking.status === RENTAL_PROCESSING) {
+    return { status: 'error', errors: ['A payment is still being collected - cancel the collection first'] }
+  }
+  if (booking.status !== RENTAL_COMPLETE || !booking.paymentRef) {
+    return { status: 'error', errors: ['Only a paid rental can be refunded'] }
+  }
+
+  const partnerAccountId = await resolvePartnerAccountId(siteId)
+  const result = await refundPaymentFull(booking.paymentRef, partnerAccountId)
+  if (result.status === 'error') {
+    return {
+      status: 'error',
+      errors: [result.error],
+      needsReconnect: !!result.needsReconnect && providerFromRef(booking.paymentRef) === 'mollie',
     }
   }
 
-  // Not paid — revert the whole group (every booking sharing this paymentRef)
-  // to a plain cash walk-in (items kept, re-collectable).
-  const ref = booking.paymentRef
-  if (ref) {
-    await prisma.rentalBooking.updateMany({
-      where: { siteId, paymentRef: ref },
-      data: { status: RESERVATION_PAID_IN_CASH, paymentRef: null, guestServiceFee: null },
-    })
-  } else {
-    await prisma.rentalBooking.update({
-      where: { id: bookingId },
-      data: { status: RESERVATION_PAID_IN_CASH, paymentRef: null, guestServiceFee: null },
-    })
-  }
+  // The whole payment group, scoped to this site. Idempotent: only still-complete rows move.
+  const moved = await prisma.rentalBooking.updateMany({
+    where: { siteId, paymentRef: booking.paymentRef, status: RENTAL_COMPLETE },
+    data: { status: RENTAL_REFUNDED },
+  })
+
   revalidatePath(`/sites/${siteId}/manage`)
-  return { status: 'ok', paymentStatus: 'cash' as const }
+  return { status: 'ok', refundedBookings: moved.count }
 }
 
 // ═══════════════════════════════════════════════════════════════════════════
@@ -2843,7 +2851,7 @@ export async function createWalkInRental(input: {
   /**
    * When true (genuine cash only), record a TillEntry for each created booking
    * so the ledger-sourced till reflects the cash taken. The Card(QR) path MUST
-   * pass false here — the online Mollie collect is the payment; a cash entry
+   * pass false here — the online QR collect is the payment; a cash entry
    * would double-count the same transaction. Defaults to false (no settlement).
    */
   recordCashSettlement?: boolean
@@ -2963,8 +2971,8 @@ export async function createWalkInRental(input: {
   // Record a cash TillEntry for each created booking — ONLY for genuine cash.
   // The Card(QR) path MUST NOT record a settlement here; that path creates
   // bookings as paid-in-cash so paymentAmount is persisted, then routes to
-  // collectRentalPayment (Mollie). Recording a TillEntry here for the card
-  // path would double-count: once as cash below, once when Mollie settles.
+  // collectRentalPayment (QR). Recording a TillEntry here for the card
+  // path would double-count: once as cash below, once when the provider settles.
   // Free bookings have paymentAmount 0 — skip them even if flag is somehow set.
   if (input.recordCashSettlement && input.paymentType === 'cash') {
     const bookingIdToAmount = new Map<string, number>()
@@ -2987,7 +2995,7 @@ export async function createWalkInRental(input: {
     // Issue a PARTNER-only cash receipt for each genuine cash rental booking.
     // Non-blocking — receipt failure must not roll back the sale.
     // Only for genuine cash (recordCashSettlement=true); Card/QR path gets its
-    // invoice via processConfirmedRentalBooking after Mollie settles.
+    // invoice via processConfirmedRentalBooking after the provider settles.
     await Promise.all(
       guardResult.bookingIds.map(async (bookingId) => {
         try {

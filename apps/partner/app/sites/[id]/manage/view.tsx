@@ -726,7 +726,7 @@ export default function ManageView({
    *   - one held booking (whole or subset) → one reservation via convertHoldToWalkIn.
    * A selection spanning multiple bookings (several holds, or free + held) can't be
    * collected with one QR — guarded here and gated in the UI via bulkCardEligible.
-   * Creates the walk-in UNSETTLED (recordCashSettlement=false); the Mollie collect
+   * Creates the walk-in UNSETTLED (recordCashSettlement=false); the QR collect
    * is the payment.
    */
   const bulkRentCard = () => {

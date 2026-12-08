@@ -14,6 +14,10 @@ vi.mock('next/cache', () => ({
   revalidatePath: vi.fn(),
 }))
 
+vi.mock('@/lib/refund-payment', () => ({
+  refundPaymentFull: vi.fn().mockResolvedValue({ status: 'ok', alreadyRefunded: false }),
+}))
+
 // Mock the conflict guards — the real implementations use $transaction + FOR UPDATE
 // which the PrismaCient mock cannot model. Default success paths.
 // Override per-test for conflict/unavailable scenarios.
@@ -67,6 +71,8 @@ import {
   collectRentalPayment,
   getRentalCollectStatus,
   cancelRentalCollection,
+  refundRentalBooking,
+  getRentalRefundQuote,
   findReservations,
   reserveItems,
   holdBeds,
@@ -97,9 +103,10 @@ import {
   cancelReservationMolliePayment,
 } from '@repo/data/reservation-payment'
 import {
-  createRentalBookingMolliePayment,
-  reverifyAndFinalizeRentalBooking,
-} from '@repo/data/rental-payment'
+  startRentalCollect,
+  reverifyCollectingRentalGroup,
+  abandonRentalCollect,
+} from '@repo/data/collect'
 import {
   reserveWithConflictGuard,
   moveReservationWithConflictGuard,
@@ -107,6 +114,7 @@ import {
 } from '@repo/data/reservations'
 import { recordSettlement, voidSettlementsForReservation, closeAllOpenTills, getEmployeeShiftItems, getOpenTillItemsByEmployee, getOpenTill, closeEmployeeTill } from '@repo/data/till'
 import { processConfirmedReservation, processCashRentalBooking } from '@repo/data/payment'
+import { refundPaymentFull } from '@/lib/refund-payment'
 // Aliased to __mocks__ — the DB interpreter of the state machine (track 018 P4).
 import { applyTransition } from '@repo/data/reservation-machine-apply'
 import dayjs from 'dayjs'
@@ -2398,6 +2406,29 @@ describe('refundReservation', () => {
     expect(vi.mocked(prisma.reservation.update)).not.toHaveBeenCalled()
   })
 
+  it.each([
+    ['tr_test123', true],         // Mollie 403 -> offer the Mollie re-consent
+    ['stripe_cs_test123', false], // Stripe 403 -> the Mollie authorize flow can't fix it
+  ])('permission failure on %s sets needsReconnect=%s', async (paymentRef, expected) => {
+    authenticateAsOwner()
+    vi.mocked(prisma.reservation.findFirst).mockResolvedValueOnce({ id: RES_ID, paymentRef, refundedAt: null } as any)
+    vi.mocked(issueReservationRefund).mockResolvedValueOnce({ status: 'error', error: 'refused', reason: 'permission' })
+    const res = await refundReservation(SITE_ID, ITEM_ID)
+    expect(res.status).toBe('error')
+    expect((res as { needsReconnect?: boolean }).needsReconnect).toBe(expected)
+  })
+
+  it('refunds a Stripe-collected walk-in through the same provider-neutral path', async () => {
+    authenticateAsOwner()
+    vi.mocked(prisma.reservation.findFirst).mockResolvedValueOnce({ id: RES_ID, paymentRef: 'stripe_cs_test123', refundedAt: null } as any)
+    vi.mocked(issueReservationRefund).mockResolvedValueOnce({ status: 'ok', provider: 'stripe' })
+    vi.mocked(prisma.reservation.update).mockResolvedValueOnce({} as any)
+    const res = await refundReservation(SITE_ID, ITEM_ID)
+    expect(res.status).toBe('ok')
+    expect(vi.mocked(issueReservationRefund).mock.calls[0]![0]).toBe('stripe_cs_test123')
+    expect(vi.mocked(prisma.reservation.update)).toHaveBeenCalled()
+  })
+
   it('flags needsReconnect when the refund 403s for missing permission', async () => {
     authenticateAsOwner()
     vi.mocked(prisma.site.findUnique).mockResolvedValue({
@@ -4348,178 +4379,130 @@ describe('holdBeds — multi-day until param', () => {
 // ─── collectRentalPayment / getRentalCollectStatus / cancelRentalCollection ──
 
 const BOOKING_ID = 'rb-1'
-const mockCreateRentalPayment = vi.mocked(createRentalBookingMolliePayment)
-const mockReverifyRental = vi.mocked(reverifyAndFinalizeRentalBooking)
+const mockStartCollect = vi.mocked(startRentalCollect)
+const mockReverifyGroup = vi.mocked(reverifyCollectingRentalGroup)
+const mockAbandonCollect = vi.mocked(abandonRentalCollect)
 
-/** A cash walk-in rental booking that is ready to be collected. */
-function cashWalkInBooking(overrides: Record<string, any> = {}) {
+function startOk(overrides: Record<string, any> = {}) {
   return {
-    id: BOOKING_ID,
-    siteId: SITE_ID,
-    status: 'paid-in-cash',
-    paymentAmount: 15,
-    anonId: null,
+    status: 'ok' as const,
+    amount: 30,
+    guestServiceFee: 0,
+    guestTotal: 30,
+    bookingId: BOOKING_ID,
+    paymentRef: 'tr_rental_test',
+    provider: 'mollie' as const,
+    checkoutUrl: 'https://checkout.test/pay',
     ...overrides,
   }
 }
 
 describe('collectRentalPayment', () => {
-  it('rejects an empty booking list', async () => {
+  it('rejects an empty booking list without calling the data layer', async () => {
     authenticateAsOwner()
     const res = await collectRentalPayment(SITE_ID, [])
     expect(res.status).toBe('error')
     expect(res.errors?.[0]).toMatch(/no rental bookings/i)
-    expect(vi.mocked(prisma.rentalBooking.findMany)).not.toHaveBeenCalled()
+    expect(mockStartCollect).not.toHaveBeenCalled()
   })
 
-  it('rejects a booking that belongs to a different site', async () => {
-    authenticateAsOwner()
-    vi.mocked(prisma.rentalBooking.findMany).mockResolvedValueOnce([
-      cashWalkInBooking({ siteId: 'other-site' }),
-    ] as any)
-    const res = await collectRentalPayment(SITE_ID, [BOOKING_ID])
-    expect(res.status).toBe('error')
-    expect(res.errors?.[0]).toMatch(/does not belong/i)
-    expect(mockCreateRentalPayment).not.toHaveBeenCalled()
-  })
-
-  it('rejects a booking that is not a cash walk-in (already processing)', async () => {
-    authenticateAsOwner()
-    vi.mocked(prisma.rentalBooking.findMany).mockResolvedValueOnce([
-      cashWalkInBooking({ status: 'processing' }),
-    ] as any)
-    const res = await collectRentalPayment(SITE_ID, [BOOKING_ID])
-    expect(res.status).toBe('error')
-    expect(res.errors?.[0]).toMatch(/cash walk-in/i)
-    expect(mockCreateRentalPayment).not.toHaveBeenCalled()
-  })
-
-  it('rejects a booking that is already complete', async () => {
-    authenticateAsOwner()
-    vi.mocked(prisma.rentalBooking.findMany).mockResolvedValueOnce([
-      cashWalkInBooking({ status: 'complete' }),
-    ] as any)
-    const res = await collectRentalPayment(SITE_ID, [BOOKING_ID])
-    expect(res.status).toBe('error')
-    expect(res.errors?.[0]).toMatch(/cash walk-in/i)
-    expect(mockCreateRentalPayment).not.toHaveBeenCalled()
-  })
-
-  it('mints an anonId, stamps all bookings, and creates the payment (happy path)', async () => {
+  it('delegates to startRentalCollect with the site, ids and app URLs, and maps the ok result', async () => {
     process.env.CONSUMER_APP_URL = 'https://app.test'
     authenticateAsOwner()
-    vi.mocked(prisma.rentalBooking.findMany).mockResolvedValueOnce([
-      cashWalkInBooking({ paymentAmount: 10 }),
-      cashWalkInBooking({ id: 'rb-2', paymentAmount: 20 }),
-    ] as any)
-    vi.mocked(prisma.rentalBooking.updateMany).mockResolvedValueOnce({ count: 2 } as any)
-    // Fee snapshot written on the group's anchor booking at payment creation.
-    vi.mocked(prisma.rentalBooking.findMany).mockResolvedValueOnce([
-      { guestServiceFee: 0.49 }, { guestServiceFee: null },
-    ] as any)
+    mockStartCollect.mockResolvedValueOnce(startOk({ guestServiceFee: 0.49, guestTotal: 30.49 }))
 
     const res = await collectRentalPayment(SITE_ID, [BOOKING_ID, 'rb-2'])
-    expect(res.status).toBe('ok')
-    expect((res as any).amount).toBe(30) // 10 + 20: the VENUE amount
-    expect((res as any).guestServiceFee).toBe(0.49)
-    expect((res as any).guestTotal).toBe(30.49) // what the guest is charged
-    expect((res as any).checkoutUrl).toBeTruthy()
-    expect((res as any).bookingId).toBe(BOOKING_ID)
 
-    // anonId stamped on bookings missing it
-    const anonUpdate = vi.mocked(prisma.rentalBooking.updateMany).mock.calls[0][0] as any
-    expect(anonUpdate.data.anonId).toMatch(/[0-9a-f-]{36}/)
-
-    // Provider called with redirect URL including primaryId and anonId
-    const [ids, opts] = mockCreateRentalPayment.mock.calls[0]
-    expect(ids).toEqual([BOOKING_ID, 'rb-2'])
-    expect(opts.metadataExtra).toEqual({ collect: true })
-    expect(opts.redirectUrl).toContain('/payment/complete/rental')
-    expect(opts.redirectUrl).toContain(`rentalBookingId=${BOOKING_ID}`)
-    expect(opts.redirectUrl).toMatch(/anonId=[0-9a-f-]{36}/)
-    expect(opts.webhookUrl).toContain('app.test')
-  })
-
-  it('reuses an existing anonId rather than minting a new one', async () => {
-    process.env.CONSUMER_APP_URL = 'https://app.test'
-    authenticateAsOwner()
-    vi.mocked(prisma.rentalBooking.findMany).mockResolvedValueOnce([
-      cashWalkInBooking({ anonId: 'existing-anon-id' }),
-    ] as any)
-    vi.mocked(prisma.rentalBooking.findMany).mockResolvedValueOnce([] as any)
-    // No updateMany for anonId expected (anonId already exists); but mock it in
-    // case the action somehow calls it (returns empty count — safe).
-    vi.mocked(prisma.rentalBooking.updateMany).mockResolvedValueOnce({ count: 0 } as any)
-
-    await collectRentalPayment(SITE_ID, [BOOKING_ID])
-
-    // No extra updateMany to stamp anonId (it already existed)
-    const anonUpdateCalls = vi.mocked(prisma.rentalBooking.updateMany).mock.calls.filter(
-      (c) => (c[0] as any).data?.anonId !== undefined,
-    )
-    expect(anonUpdateCalls).toHaveLength(0)
-
-    const [, opts] = mockCreateRentalPayment.mock.calls[0]
-    expect(opts.redirectUrl).toContain('anonId=existing-anon-id')
-  })
-
-  // NOTE: The `DEMO_MODE` constant is captured at module load time
-  // (`process.env.NEXT_PUBLIC_DEMO_MODE === 'true'`), so the demo branch cannot
-  // be exercised in unit tests by toggling the env var at runtime. The demo path
-  // is covered by the reservation-payment module's own tests and by
-  // e2e/integration tests that load the module fresh with the env set.
-
-  it('reverts all bookings to cash (clears paymentRef) when the provider fails', async () => {
-    process.env.CONSUMER_APP_URL = 'https://app.test'
-    authenticateAsOwner()
-    vi.mocked(prisma.rentalBooking.findMany).mockResolvedValueOnce([
-      cashWalkInBooking(),
-      cashWalkInBooking({ id: 'rb-2', paymentAmount: 5 }),
-    ] as any)
-    // Two updateMany calls: (1) stamp anonId, (2) revert to paid-in-cash on failure
-    vi.mocked(prisma.rentalBooking.updateMany)
-      .mockResolvedValueOnce({ count: 2 } as any) // anonId stamp
-      .mockResolvedValueOnce({ count: 2 } as any) // revert
-    mockCreateRentalPayment.mockResolvedValueOnce({
-      status: 'error',
-      error: 'No Mollie',
-      reason: 'no_mollie',
+    expect(res).toEqual({
+      status: 'ok',
+      amount: 30,
+      guestServiceFee: 0.49,
+      guestTotal: 30.49,
+      checkoutUrl: 'https://checkout.test/pay',
+      bookingId: BOOKING_ID,
     })
-
-    const res = await collectRentalPayment(SITE_ID, [BOOKING_ID, 'rb-2'])
-    expect(res.status).toBe('error')
-    // Revert call: status → paid-in-cash, paymentRef → null on all booking ids
-    const revertCall = vi.mocked(prisma.rentalBooking.updateMany).mock.calls.find(
-      (c) => (c[0] as any).data?.status === 'paid-in-cash',
-    )
-    expect(revertCall).toBeDefined()
-    expect((revertCall![0] as any).data.paymentRef).toBeNull()
-    expect((revertCall![0] as any).where.id.in).toEqual([BOOKING_ID, 'rb-2'])
+    const input = mockStartCollect.mock.calls[0][0]
+    expect(input.siteId).toBe(SITE_ID)
+    expect(input.bookingIds).toEqual([BOOKING_ID, 'rb-2'])
+    expect(input.consumerAppUrl).toBe('https://app.test')
+    expect(input.webhookUrl).toBe('https://app.test/api/webhooks/mollie')
+    // The redirect is built from the anonId the data layer mints, and polls the primary booking.
+    const redirect = input.buildRedirectUrl!('anon-123')
+    expect(redirect).toContain('https://app.test/payment/complete/rental')
+    expect(redirect).toContain(`rentalBookingId=${BOOKING_ID}`)
+    expect(redirect).toContain('anonId=anon-123')
+    // Sanity: the action no longer hand-rolls the payable writes.
+    expect(vi.mocked(prisma.rentalBooking.updateMany)).not.toHaveBeenCalled()
   })
 
-  it('errors when CONSUMER_APP_URL is not configured', async () => {
+  it('works unchanged for a Stripe venue (no Mollie assumption in the result)', async () => {
+    process.env.CONSUMER_APP_URL = 'https://app.test'
+    authenticateAsOwner()
+    mockStartCollect.mockResolvedValueOnce(
+      startOk({ provider: 'stripe', paymentRef: 'stripe_cs_abc', checkoutUrl: 'https://checkout.stripe.test/c/pay/cs_abc' }),
+    )
+    const res = await collectRentalPayment(SITE_ID, [BOOKING_ID])
+    expect(res.status).toBe('ok')
+    expect((res as any).checkoutUrl).toBe('https://checkout.stripe.test/c/pay/cs_abc')
+  })
+
+  it('omits the guest fee fields when there is no fee', async () => {
+    process.env.CONSUMER_APP_URL = 'https://app.test'
+    authenticateAsOwner()
+    mockStartCollect.mockResolvedValueOnce(startOk())
+    const res = await collectRentalPayment(SITE_ID, [BOOKING_ID])
+    expect(res).not.toHaveProperty('guestServiceFee')
+    expect(res).not.toHaveProperty('guestTotal')
+  })
+
+  it('without CONSUMER_APP_URL passes no redirect builder (the data layer reports not_configured)', async () => {
     delete process.env.CONSUMER_APP_URL
     authenticateAsOwner()
-    vi.mocked(prisma.rentalBooking.findMany).mockResolvedValueOnce([cashWalkInBooking()] as any)
-    vi.mocked(prisma.rentalBooking.updateMany).mockResolvedValueOnce({ count: 1 } as any)
-
+    mockStartCollect.mockResolvedValueOnce({
+      status: 'error', reason: 'not_configured', error: 'Online payments are not configured (CONSUMER_APP_URL)',
+    })
     const res = await collectRentalPayment(SITE_ID, [BOOKING_ID])
+    expect(mockStartCollect.mock.calls[0][0].buildRedirectUrl).toBeUndefined()
     expect(res.status).toBe('error')
     expect(res.errors?.[0]).toContain('CONSUMER_APP_URL')
-    expect(mockCreateRentalPayment).not.toHaveBeenCalled()
   })
+
+  it.each(['not_found', 'wrong_site', 'bad_state', 'invalid_amount', 'failed'] as const)(
+    'surfaces the data-layer error text for reason %s',
+    async (reason) => {
+      process.env.CONSUMER_APP_URL = 'https://app.test'
+      authenticateAsOwner()
+      mockStartCollect.mockResolvedValueOnce({ status: 'error', reason, error: `boom ${reason}` })
+      const res = await collectRentalPayment(SITE_ID, [BOOKING_ID])
+      expect(res).toEqual({ status: 'error', errors: [`boom ${reason}`] })
+    },
+  )
+
+  it('maps in_progress to a clear "already in progress" error and touches nothing else', async () => {
+    process.env.CONSUMER_APP_URL = 'https://app.test'
+    authenticateAsOwner()
+    mockStartCollect.mockResolvedValueOnce({ status: 'error', reason: 'in_progress', error: 'x' })
+    const res = await collectRentalPayment(SITE_ID, [BOOKING_ID])
+    expect(res.status).toBe('error')
+    expect(res.errors?.[0]).toMatch(/already in progress/i)
+    expect(vi.mocked(prisma.rentalBooking.updateMany)).not.toHaveBeenCalled()
+    expect(vi.mocked(prisma.rentalBooking.update)).not.toHaveBeenCalled()
+  })
+
+  // NOTE: `DEMO_MODE` is captured at module load, so the demo branch (data.demo -> `demo: true`)
+  // is covered by @repo/data's own collect tests rather than toggled here.
 
   it('rejects unauthenticated caller', async () => {
     const res = await collectRentalPayment(SITE_ID, [BOOKING_ID])
     expect(res.status).toBe('error')
-    expect(mockCreateRentalPayment).not.toHaveBeenCalled()
+    expect(mockStartCollect).not.toHaveBeenCalled()
   })
 
   it('rejects non-owner', async () => {
     authenticateAsNonOwner()
     const res = await collectRentalPayment(SITE_ID, [BOOKING_ID])
     expect(res.status).toBe('error')
-    expect(mockCreateRentalPayment).not.toHaveBeenCalled()
+    expect(mockStartCollect).not.toHaveBeenCalled()
   })
 })
 
@@ -4531,36 +4514,39 @@ describe('getRentalCollectStatus', () => {
     } as any)
     const res = await getRentalCollectStatus(SITE_ID, BOOKING_ID)
     expect((res as any).paymentStatus).toBe('complete')
-    expect(mockReverifyRental).not.toHaveBeenCalled()
+    expect(mockReverifyGroup).not.toHaveBeenCalled()
   })
 
-  it('finalizes a processing payment that has been paid', async () => {
+  it('re-verifies a processing payment against the booking\'s ref and reports complete', async () => {
     authenticateAsOwner()
     vi.mocked(prisma.rentalBooking.findUnique).mockResolvedValueOnce({
-      siteId: SITE_ID, status: 'processing', paymentRef: 'tr_x',
+      siteId: SITE_ID, status: 'processing', paymentRef: 'stripe_cs_x',
     } as any)
-    mockReverifyRental.mockResolvedValueOnce({ settled: 'complete', providerStatus: 'paid' })
+    mockReverifyGroup.mockResolvedValueOnce('complete')
     const res = await getRentalCollectStatus(SITE_ID, BOOKING_ID)
+    expect(mockReverifyGroup).toHaveBeenCalledWith(BOOKING_ID, 'stripe_cs_x')
     expect((res as any).paymentStatus).toBe('complete')
   })
 
-  it('reverts the whole group to cash when the payment failed', async () => {
+  it('reports failed when the data layer reverted the group to cash (no local revert)', async () => {
     authenticateAsOwner()
     vi.mocked(prisma.rentalBooking.findUnique).mockResolvedValueOnce({
       siteId: SITE_ID, status: 'processing', paymentRef: 'tr_shared_ref',
     } as any)
-    vi.mocked(prisma.rentalBooking.updateMany).mockResolvedValue({ count: 2 } as any)
-    mockReverifyRental.mockResolvedValueOnce({ settled: 'failed', providerStatus: 'expired' })
-
+    mockReverifyGroup.mockResolvedValueOnce('reverted')
     const res = await getRentalCollectStatus(SITE_ID, BOOKING_ID)
     expect((res as any).paymentStatus).toBe('failed')
-    // Revert must key on the shared paymentRef (not just the bookingId)
-    const revertCall = vi.mocked(prisma.rentalBooking.updateMany).mock.calls.at(-1)![0] as any
-    expect(revertCall.where.paymentRef).toBe('tr_shared_ref')
-    expect(revertCall.where.siteId).toBe(SITE_ID)
-    expect(revertCall.data.status).toBe('paid-in-cash')
-    expect(revertCall.data.paymentRef).toBeNull()
-    expect(revertCall.data.guestServiceFee).toBeNull() // a reverted collect carries no fee snapshot
+    expect(vi.mocked(prisma.rentalBooking.updateMany)).not.toHaveBeenCalled()
+  })
+
+  it('on "changed" reports what the booking is now', async () => {
+    authenticateAsOwner()
+    vi.mocked(prisma.rentalBooking.findUnique)
+      .mockResolvedValueOnce({ siteId: SITE_ID, status: 'processing', paymentRef: 'tr_x' } as any)
+      .mockResolvedValueOnce({ status: 'paid-in-cash', paymentRef: null } as any)
+    mockReverifyGroup.mockResolvedValueOnce('changed')
+    const res = await getRentalCollectStatus(SITE_ID, BOOKING_ID)
+    expect((res as any).paymentStatus).toBe('cash')
   })
 
   it('reports cash for a plain cash walk-in booking', async () => {
@@ -4570,7 +4556,7 @@ describe('getRentalCollectStatus', () => {
     } as any)
     const res = await getRentalCollectStatus(SITE_ID, BOOKING_ID)
     expect((res as any).paymentStatus).toBe('cash')
-    expect(mockReverifyRental).not.toHaveBeenCalled()
+    expect(mockReverifyGroup).not.toHaveBeenCalled()
   })
 
   it('reports processing while payment is still in flight', async () => {
@@ -4578,9 +4564,19 @@ describe('getRentalCollectStatus', () => {
     vi.mocked(prisma.rentalBooking.findUnique).mockResolvedValueOnce({
       siteId: SITE_ID, status: 'processing', paymentRef: 'tr_x',
     } as any)
-    mockReverifyRental.mockResolvedValueOnce({ settled: 'pending' })
+    mockReverifyGroup.mockResolvedValueOnce('pending')
     const res = await getRentalCollectStatus(SITE_ID, BOOKING_ID)
     expect((res as any).paymentStatus).toBe('processing')
+  })
+
+  it('rejects a booking of another site', async () => {
+    authenticateAsOwner()
+    vi.mocked(prisma.rentalBooking.findUnique).mockResolvedValueOnce({
+      siteId: 'other', status: 'processing', paymentRef: 'tr_x',
+    } as any)
+    const res = await getRentalCollectStatus(SITE_ID, BOOKING_ID)
+    expect(res.status).toBe('error')
+    expect(mockReverifyGroup).not.toHaveBeenCalled()
   })
 
   it('rejects unauthenticated caller', async () => {
@@ -4596,69 +4592,211 @@ describe('getRentalCollectStatus', () => {
 })
 
 describe('cancelRentalCollection', () => {
-  it('reverts an unpaid in-flight collection to cash (whole group)', async () => {
+  it('delegates to abandonRentalCollect and returns its paymentStatus', async () => {
     authenticateAsOwner()
-    vi.mocked(prisma.rentalBooking.findUnique).mockResolvedValueOnce({
-      siteId: SITE_ID, status: 'processing', paymentRef: 'tr_shared_ref',
-    } as any)
-    vi.mocked(prisma.rentalBooking.updateMany).mockResolvedValue({ count: 2 } as any)
-    mockReverifyRental.mockResolvedValueOnce({ settled: 'pending' })
-
+    vi.mocked(prisma.rentalBooking.findUnique).mockResolvedValueOnce({ siteId: SITE_ID } as any)
+    mockAbandonCollect.mockResolvedValueOnce({ status: 'ok', paymentStatus: 'cash' })
     const res = await cancelRentalCollection(SITE_ID, BOOKING_ID)
-    expect((res as any).paymentStatus).toBe('cash')
-    const revertCall = vi.mocked(prisma.rentalBooking.updateMany).mock.calls.at(-1)![0] as any
-    expect(revertCall.where.paymentRef).toBe('tr_shared_ref')
-    expect(revertCall.data.status).toBe('paid-in-cash')
-    expect(revertCall.data.paymentRef).toBeNull()
-    expect(revertCall.data.guestServiceFee).toBeNull() // a reverted collect carries no fee snapshot
+    expect(mockAbandonCollect).toHaveBeenCalledWith(BOOKING_ID)
+    expect(res).toEqual({ status: 'ok', paymentStatus: 'cash' })
+    expect(vi.mocked(prisma.rentalBooking.updateMany)).not.toHaveBeenCalled()
   })
 
-  it('finalizes instead of reverting when the payment actually went through', async () => {
+  it('returns complete when the payment actually went through', async () => {
     authenticateAsOwner()
-    vi.mocked(prisma.rentalBooking.findUnique).mockResolvedValueOnce({
-      siteId: SITE_ID, status: 'processing', paymentRef: 'tr_x',
-    } as any)
-    mockReverifyRental.mockResolvedValueOnce({ settled: 'complete', providerStatus: 'paid' })
-
+    vi.mocked(prisma.rentalBooking.findUnique).mockResolvedValueOnce({ siteId: SITE_ID } as any)
+    mockAbandonCollect.mockResolvedValueOnce({ status: 'ok', paymentStatus: 'complete' })
     const res = await cancelRentalCollection(SITE_ID, BOOKING_ID)
     expect((res as any).paymentStatus).toBe('complete')
-    expect(vi.mocked(prisma.rentalBooking.updateMany)).not.toHaveBeenCalled()
-    expect(vi.mocked(prisma.rentalBooking.update)).not.toHaveBeenCalled()
   })
 
-  it('is a no-op for a cash booking (not mid-collection)', async () => {
+  it('maps a data-layer error to { errors }', async () => {
     authenticateAsOwner()
-    vi.mocked(prisma.rentalBooking.findUnique).mockResolvedValueOnce({
-      siteId: SITE_ID, status: 'paid-in-cash', paymentRef: null,
-    } as any)
-
-    const res = await cancelRentalCollection(SITE_ID, BOOKING_ID)
-    expect((res as any).paymentStatus).toBe('cash')
-    expect(mockReverifyRental).not.toHaveBeenCalled()
-    expect(vi.mocked(prisma.rentalBooking.updateMany)).not.toHaveBeenCalled()
-    expect(vi.mocked(prisma.rentalBooking.update)).not.toHaveBeenCalled()
+    vi.mocked(prisma.rentalBooking.findUnique).mockResolvedValueOnce({ siteId: SITE_ID } as any)
+    mockAbandonCollect.mockResolvedValueOnce({ status: 'error', error: 'Rental booking not found' })
+    expect(await cancelRentalCollection(SITE_ID, BOOKING_ID)).toEqual({
+      status: 'error', errors: ['Rental booking not found'],
+    })
   })
 
-  it('is a no-op for an already-complete booking', async () => {
+  it('refuses a booking of another site before abandoning anything', async () => {
     authenticateAsOwner()
-    vi.mocked(prisma.rentalBooking.findUnique).mockResolvedValueOnce({
-      siteId: SITE_ID, status: 'complete', paymentRef: 'tr_x',
-    } as any)
-
+    vi.mocked(prisma.rentalBooking.findUnique).mockResolvedValueOnce({ siteId: 'other-site' } as any)
     const res = await cancelRentalCollection(SITE_ID, BOOKING_ID)
-    expect((res as any).paymentStatus).toBe('complete')
-    expect(mockReverifyRental).not.toHaveBeenCalled()
+    expect(res.status).toBe('error')
+    expect(mockAbandonCollect).not.toHaveBeenCalled()
   })
 
   it('rejects unauthenticated caller', async () => {
     const res = await cancelRentalCollection(SITE_ID, BOOKING_ID)
     expect(res.status).toBe('error')
+    expect(mockAbandonCollect).not.toHaveBeenCalled()
   })
 
   it('rejects non-owner', async () => {
     authenticateAsNonOwner()
     const res = await cancelRentalCollection(SITE_ID, BOOKING_ID)
     expect(res.status).toBe('error')
+    expect(mockAbandonCollect).not.toHaveBeenCalled()
+  })
+})
+
+// ─── refundRentalBooking / getRentalRefundQuote ─────────────────────────────
+
+describe('refundRentalBooking', () => {
+  const mockRefund = vi.mocked(refundPaymentFull)
+
+  function asOwnerWithPartnerAccount() {
+    mockAuth.mockResolvedValue({ user: { id: OWNER_ID } } as any)
+    vi.mocked(prisma.site.findUnique).mockResolvedValue({
+      userId: OWNER_ID,
+      user: { partnerAccount: { userId: 'pa-1' } },
+    } as any)
+  }
+  function booking(overrides: Record<string, any> = {}) {
+    return { siteId: SITE_ID, status: 'complete', paymentRef: 'tr_abc123', ...overrides }
+  }
+
+  it.each([
+    ['mollie', 'tr_abc123'],
+    ['stripe', 'stripe_cs_abc123'],
+    ['demo', 'pi_demo_1700000000'],
+  ])('refunds a %s-paid rental in full, then moves the whole payment group to refunded', async (_k, ref) => {
+    asOwnerWithPartnerAccount()
+    vi.mocked(prisma.rentalBooking.findUnique).mockResolvedValueOnce(booking({ paymentRef: ref }) as any)
+    vi.mocked(prisma.rentalBooking.updateMany).mockResolvedValueOnce({ count: 2 } as any)
+
+    const res = await refundRentalBooking(SITE_ID, BOOKING_ID)
+
+    expect(res).toEqual({ status: 'ok', refundedBookings: 2 })
+    expect(mockRefund).toHaveBeenCalledWith(ref, 'pa-1')
+    // Group keyed on the shared ref + site (never just the one booking id), complete rows only.
+    const upd = vi.mocked(prisma.rentalBooking.updateMany).mock.calls[0]![0] as any
+    expect(upd.where).toEqual({ siteId: SITE_ID, paymentRef: ref, status: 'complete' })
+    expect(upd.data).toEqual({ status: 'refunded' })
+    // Provider first, status second.
+    expect(mockRefund.mock.invocationCallOrder[0]).toBeLessThan(
+      vi.mocked(prisma.rentalBooking.updateMany).mock.invocationCallOrder[0],
+    )
+  })
+
+  it('refunds regardless of pickup / return state (staff discretion)', async () => {
+    asOwnerWithPartnerAccount()
+    vi.mocked(prisma.rentalBooking.findUnique).mockResolvedValueOnce(
+      booking({ operationalStatus: 'picked-up' }) as any,
+    )
+    vi.mocked(prisma.rentalBooking.updateMany).mockResolvedValueOnce({ count: 1 } as any)
+    expect((await refundRentalBooking(SITE_ID, BOOKING_ID)).status).toBe('ok')
+  })
+
+  it.each(['refunded', 'canceled'])('is an idempotent ok for a %s rental (no provider call)', async (status) => {
+    asOwnerWithPartnerAccount()
+    vi.mocked(prisma.rentalBooking.findUnique).mockResolvedValueOnce(booking({ status }) as any)
+    expect(await refundRentalBooking(SITE_ID, BOOKING_ID)).toEqual({ status: 'ok' })
+    expect(mockRefund).not.toHaveBeenCalled()
+    expect(vi.mocked(prisma.rentalBooking.updateMany)).not.toHaveBeenCalled()
+  })
+
+  it('returns the provider error and leaves every row untouched', async () => {
+    asOwnerWithPartnerAccount()
+    vi.mocked(prisma.rentalBooking.findUnique).mockResolvedValueOnce(booking() as any)
+    mockRefund.mockResolvedValueOnce({ status: 'error', error: 'Mollie refund failed (422)' })
+    const res = await refundRentalBooking(SITE_ID, BOOKING_ID)
+    expect(res).toEqual({ status: 'error', errors: ['Mollie refund failed (422)'], needsReconnect: false })
+    expect(vi.mocked(prisma.rentalBooking.updateMany)).not.toHaveBeenCalled()
+  })
+
+  it.each([
+    ['tr_abc123', true],
+    ['stripe_cs_abc123', false],
+  ])('a permission failure on %s sets needsReconnect=%s', async (ref, expected) => {
+    asOwnerWithPartnerAccount()
+    vi.mocked(prisma.rentalBooking.findUnique).mockResolvedValueOnce(booking({ paymentRef: ref }) as any)
+    mockRefund.mockResolvedValueOnce({ status: 'error', error: 'permission', needsReconnect: true })
+    const res = await refundRentalBooking(SITE_ID, BOOKING_ID)
+    expect((res as { needsReconnect?: boolean }).needsReconnect).toBe(expected)
+  })
+
+  it('recovers when the status write failed after a successful refund: pressing again completes it', async () => {
+    asOwnerWithPartnerAccount()
+    vi.mocked(prisma.rentalBooking.findUnique).mockResolvedValue(booking() as any)
+    vi.mocked(prisma.rentalBooking.updateMany).mockRejectedValueOnce(new Error('db down'))
+    await expect(refundRentalBooking(SITE_ID, BOOKING_ID)).rejects.toThrow('db down')
+    // Second press: the provider says "already refunded" (refundPaymentFull -> ok) and the write lands.
+    mockRefund.mockResolvedValueOnce({ status: 'ok', alreadyRefunded: true })
+    vi.mocked(prisma.rentalBooking.updateMany).mockResolvedValueOnce({ count: 1 } as any)
+    expect(await refundRentalBooking(SITE_ID, BOOKING_ID)).toMatchObject({ status: 'ok' })
+  })
+
+  it('refuses a cash walk-in (no provider money)', async () => {
+    asOwnerWithPartnerAccount()
+    vi.mocked(prisma.rentalBooking.findUnique).mockResolvedValueOnce(
+      booking({ status: 'paid-in-cash', paymentRef: null }) as any,
+    )
+    const res = await refundRentalBooking(SITE_ID, BOOKING_ID)
+    expect(res.status).toBe('error')
+    expect(res.errors?.[0]).toMatch(/only a paid rental/i)
+    expect(mockRefund).not.toHaveBeenCalled()
+  })
+
+  it('refuses a complete booking that has no payment ref', async () => {
+    asOwnerWithPartnerAccount()
+    vi.mocked(prisma.rentalBooking.findUnique).mockResolvedValueOnce(booking({ paymentRef: null }) as any)
+    expect((await refundRentalBooking(SITE_ID, BOOKING_ID)).status).toBe('error')
+    expect(mockRefund).not.toHaveBeenCalled()
+  })
+
+  it('refuses a processing collection and says to cancel it first', async () => {
+    asOwnerWithPartnerAccount()
+    vi.mocked(prisma.rentalBooking.findUnique).mockResolvedValueOnce(booking({ status: 'processing' }) as any)
+    const res = await refundRentalBooking(SITE_ID, BOOKING_ID)
+    expect(res.status).toBe('error')
+    expect(res.errors?.[0]).toMatch(/cancel the collection/i)
+    expect(mockRefund).not.toHaveBeenCalled()
+  })
+
+  it('refuses a booking of another site', async () => {
+    asOwnerWithPartnerAccount()
+    vi.mocked(prisma.rentalBooking.findUnique).mockResolvedValueOnce(booking({ siteId: 'other-site' }) as any)
+    expect((await refundRentalBooking(SITE_ID, BOOKING_ID)).status).toBe('error')
+    expect(mockRefund).not.toHaveBeenCalled()
+  })
+
+  it('rejects unauthenticated caller', async () => {
+    expect((await refundRentalBooking(SITE_ID, BOOKING_ID)).status).toBe('error')
+    expect(mockRefund).not.toHaveBeenCalled()
+  })
+
+  it('rejects non-owner', async () => {
+    authenticateAsNonOwner()
+    expect((await refundRentalBooking(SITE_ID, BOOKING_ID)).status).toBe('error')
+    expect(mockRefund).not.toHaveBeenCalled()
+  })
+})
+
+describe('getRentalRefundQuote', () => {
+  it('quotes venue amount + fee + total and the item count of the whole payment group', async () => {
+    authenticateAsOwner()
+    vi.mocked(prisma.rentalBooking.findUnique).mockResolvedValueOnce({ siteId: SITE_ID, status: 'complete', paymentRef: 'tr_x' } as any)
+    vi.mocked(prisma.rentalBooking.findMany).mockResolvedValueOnce([
+      { paymentAmount: 10, guestServiceFee: 0.49 },
+      { paymentAmount: 20, guestServiceFee: null },
+    ] as any)
+    const res = await getRentalRefundQuote(SITE_ID, BOOKING_ID)
+    expect(res).toEqual({ status: 'ok', amount: 30, guestServiceFee: 0.49, guestTotal: 30.49, itemCount: 2 })
+    expect((vi.mocked(prisma.rentalBooking.findMany).mock.calls[0]![0] as any).where).toEqual({ siteId: SITE_ID, paymentRef: 'tr_x' })
+  })
+
+  it('refuses an unpaid booking and another site\'s booking', async () => {
+    authenticateAsOwner()
+    vi.mocked(prisma.rentalBooking.findUnique).mockResolvedValueOnce({ siteId: SITE_ID, status: 'paid-in-cash', paymentRef: null } as any)
+    expect((await getRentalRefundQuote(SITE_ID, BOOKING_ID)).status).toBe('error')
+    vi.mocked(prisma.rentalBooking.findUnique).mockResolvedValueOnce({ siteId: 'other', status: 'complete', paymentRef: 'tr_x' } as any)
+    expect((await getRentalRefundQuote(SITE_ID, BOOKING_ID)).status).toBe('error')
+  })
+
+  it('rejects unauthenticated caller', async () => {
+    expect((await getRentalRefundQuote(SITE_ID, BOOKING_ID)).status).toBe('error')
   })
 })
 

@@ -16,7 +16,7 @@ import CollectPaymentModal from './CollectPaymentModal'
  * Items are big tappable cards. Single tap = add 1. Tap again = add more.
  * Green highlight + big number = selected. Obvious in sunlight.
  *
- * Payment options: Cash (offline), Free (comp), Card (QR / Mollie).
+ * Payment options: Cash (offline), Free (comp), Card (QR).
  * Card: creates a cash walk-in first (so paymentAmount is persisted), then
  * opens the generalized CollectPaymentModal to initiate the QR payment.
  *
@@ -113,7 +113,7 @@ export default function CreateRentalModal({
       // For 'card', create as cash so paymentAmount is persisted, then open the
       // QR collect modal. The collect modal handles reverting to cash on cancel.
       // recordCashSettlement=true ONLY for genuine cash — the card path must NOT
-      // record a TillEntry here; the online Mollie collect is the actual payment.
+      // record a TillEntry here; the online collect is the actual payment.
       const wirePaymentType = paymentType === 'card' ? 'cash' : paymentType
 
       const result = await createWalkInRental({

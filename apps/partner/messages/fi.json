@@ -1127,7 +1127,16 @@
     "returned": "Palautettu",
     "collectPayment": "Peri maksu",
     "paidOnline": "Maksettu verkossa",
-    "paid": "Maksettu"
+    "paid": "Maksettu",
+    "refund": "Hyvitä",
+    "refundTitle": "Hyvitetäänkö tämä vuokraus?",
+    "refundAmountLabel": "Asiakas saa takaisin",
+    "refundIncludesFee": "sisältää {fee} palvelumaksun",
+    "refundItems": "{count, plural, one {Tämä maksun yksi kohde perutaan ja koko summa hyvitetään.} other {Kaikki # tämän maksun kohdetta perutaan ja koko summa hyvitetään.}}",
+    "refundConfirm": "Hyvitä",
+    "refundKeep": "Säilytä vuokraus",
+    "refundFailed": "Hyvitys epäonnistui",
+    "enableRefunds": "Ota hyvitykset käyttöön"
   },
   "SiteRentals": {
     "title": "Laitteiden vuokraus",
@@ -1293,11 +1302,7 @@
     "city": "Kaupunki",
     "country": "Maa",
     "selectCountry": "Valitse maa…",
-    "saveChanges": "Tallenna muutokset",
-    "vivaPayments": "Korttipääte (Viva)",
-    "vivaConnected": "Yhdistetty",
-    "vivaNotConnected": "Ei yhdistetty",
-    "connectViva": "Yhdistä Viva"
+    "saveChanges": "Tallenna muutokset"
   },
   "Viva": {
     "title": "Viva-korttipääte",
@@ -1864,7 +1869,7 @@
   },
   "Payments": {
     "title": "Maksut",
-    "subtitle": "Valitse, miten vieraat maksavat verkossa ja aurinkotuolilla.",
+    "subtitle": "Valitse, miten vieraat maksavat verkossa.",
     "menuTitle": "Maksut",
     "countryMissing": "Aseta maasi nähdäksesi, mitkä maksupalvelut ovat käytettävissäsi.",
     "setCountry": "Aseta maa",
@@ -1875,7 +1880,6 @@
     "onlineCheckout": "Verkkomaksu",
     "cardAtLounger": "Korttimaksu aurinkotuolilla",
     "cardNone": "Ei käytössä",
-    "cardTerminalApp": "Viva.com Terminal -sovellus",
     "cardTapToPay": "Tap to Pay henkilökunnan puhelimella",
     "notAvailableInCountry": "Ei saatavilla maassasi.",
     "select": "Valitse",

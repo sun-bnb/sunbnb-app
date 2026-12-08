@@ -16,6 +16,7 @@ import { SiteProps } from '@/types/shared'
 import {
   OP_RETURNED,
   RENTAL_CANCELED,
+  RENTAL_REFUNDED,
   RESERVATION_CANCELED,
   RESERVATION_REFUNDED,
 } from '@repo/data/reservation-status'
@@ -113,6 +114,8 @@ export async function loadManageGrid(
           from: { lte: todayEnd },
           to: { gte: todayStart },
           operationalStatus: { notIn: [OP_RETURNED, RENTAL_CANCELED] },
+          // A cancelled / refunded rental no longer holds stock: it leaves the floor.
+          status: { notIn: [RENTAL_CANCELED, RENTAL_REFUNDED] },
         },
         include: {
           rentalItem: true,

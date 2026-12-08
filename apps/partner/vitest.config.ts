@@ -53,6 +53,7 @@ export default defineConfig({
       '@repo/data/reservations': path.resolve(__dirname, '__mocks__/@repo/data/reservations'),
       '@repo/data/refund': path.resolve(__dirname, '__mocks__/@repo/data/refund'),
       '@repo/data/reservation-payment': path.resolve(__dirname, '__mocks__/@repo/data/reservation-payment'),
+      '@repo/data/collect': path.resolve(__dirname, '__mocks__/@repo/data/collect'),
       '@repo/data/rental-payment': path.resolve(__dirname, '__mocks__/@repo/data/rental-payment'),
       '@repo/data/analytics': path.resolve(__dirname, '__mocks__/@repo/data/analytics'),
       '@repo/data/till': path.resolve(__dirname, '__mocks__/@repo/data/till'),

@@ -67,6 +67,8 @@ import {
   collectRentalPayment,
   getRentalCollectStatus,
   cancelRentalCollection,
+  refundRentalBooking,
+  getRentalRefundQuote,
   getTillStatus,
   closeTill,
   findReservations,
@@ -526,6 +528,18 @@ export const GATED_ACTIONS: GatedAction[] = [
     kind: 'action',
     gate: 'token-or-session',
     invoke: (accessKey?) => cancelRentalCollection(SITE_ID, BOOKING_ID, accessKey),
+  },
+  {
+    name: 'manage.refundRentalBooking',
+    kind: 'action',
+    gate: 'token-or-session',
+    invoke: (accessKey?) => refundRentalBooking(SITE_ID, BOOKING_ID, accessKey),
+  },
+  {
+    name: 'manage.getRentalRefundQuote',
+    kind: 'action',
+    gate: 'token-or-session',
+    invoke: (accessKey?) => getRentalRefundQuote(SITE_ID, BOOKING_ID, accessKey),
   },
   {
     name: 'manage.getTillStatus',

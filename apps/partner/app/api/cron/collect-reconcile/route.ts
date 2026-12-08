@@ -14,7 +14,7 @@
  *
  * Auth: `Authorization: Bearer $CRON_SECRET` only (503 when CRON_SECRET is unset, 401 otherwise).
  * Optional `?siteId=<cuid>` scopes the sweep to one site (harness seam, behind the secret).
- * Rentals have no card-present collect path (Mollie QR only), so only reservations are swept.
+ * Rentals have no card-present collect path (QR checkout only), so only reservations are swept.
  */
 import prisma from '@repo/data/PrismaCient'
 import { RESERVATION_PROCESSING } from '@repo/data/reservation-status'

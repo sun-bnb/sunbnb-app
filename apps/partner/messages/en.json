@@ -1127,7 +1127,16 @@
     "returned": "Returned",
     "collectPayment": "Collect payment",
     "paidOnline": "Paid online",
-    "paid": "Paid"
+    "paid": "Paid",
+    "refund": "Refund",
+    "refundTitle": "Refund this rental?",
+    "refundAmountLabel": "Guest gets back",
+    "refundIncludesFee": "includes {fee} service fee",
+    "refundItems": "{count, plural, one {This 1 item of the payment is cancelled and the full amount is refunded.} other {All # items of this payment are cancelled and the full amount is refunded.}}",
+    "refundConfirm": "Refund",
+    "refundKeep": "Keep rental",
+    "refundFailed": "Refund failed",
+    "enableRefunds": "Enable refunds"
   },
   "SiteRentals": {
     "title": "Equipment Rentals",
@@ -1293,11 +1302,7 @@
     "city": "City",
     "country": "Country",
     "selectCountry": "Select country…",
-    "saveChanges": "Save changes",
-    "vivaPayments": "Card terminal (Viva)",
-    "vivaConnected": "Connected",
-    "vivaNotConnected": "Not connected",
-    "connectViva": "Connect Viva"
+    "saveChanges": "Save changes"
   },
   "Viva": {
     "title": "Viva Card Terminal",
@@ -1864,7 +1869,7 @@
   },
   "Payments": {
     "title": "Payments",
-    "subtitle": "Choose how guests pay online and at the lounger.",
+    "subtitle": "Choose how guests pay online.",
     "menuTitle": "Payments",
     "countryMissing": "Set your country to see which payment providers are available to you.",
     "setCountry": "Set country",
@@ -1875,7 +1880,6 @@
     "onlineCheckout": "Online checkout",
     "cardAtLounger": "Card at the lounger",
     "cardNone": "None",
-    "cardTerminalApp": "Viva.com Terminal app",
     "cardTapToPay": "Tap to Pay on the staff phone",
     "notAvailableInCountry": "Not available in your country.",
     "select": "Select",

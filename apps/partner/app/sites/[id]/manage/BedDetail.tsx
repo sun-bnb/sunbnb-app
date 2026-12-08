@@ -328,7 +328,7 @@ export default function BedDetail({
   const isOnlinePaid = isRefundableOnlineRef(reservation?.paymentRef)
   const alreadyRefunded = refunded || !!reservation?.refundedAt
 
-  /** Issue the Mollie refund without closing the dialog — flip the button to "Refunded". */
+  /** Issue the refund without closing the dialog — flip the button to "Refunded". */
   function runRefund() {
     setError(null)
     setNeedsReconnect(false)
@@ -418,7 +418,7 @@ export default function BedDetail({
           ? t('confirmRemove')
           : t('confirmCancel')}
       </p>
-      {/* Refund control — only when canceling a real Mollie payment. Manual:
+      {/* Refund control — only when canceling a real online payment. Manual:
           tap to issue the refund, which flips to a static "Refunded" confirmation.
           Canceling afterwards terminates the booking as REFUNDED. */}
       {/* Unreserve always refunds a settled walk-in — the cash leaves the drawer
@@ -727,7 +727,7 @@ export default function BedDetail({
 
             {/* Walk-in payment fork — its OWN row on paid sites.
                 Cash → book + record till in one tap.
-                Card → book unsettled, then open CollectPaymentModal (QR/Mollie). */}
+                Card → book unsettled, then open CollectPaymentModal (QR). */}
             {siteIsPaid && (
               <div className="space-y-1.5">
                 <p className="text-xs text-gray-500 dark:text-gray-400 text-center">{t('payHow')}</p>
@@ -753,7 +753,7 @@ export default function BedDetail({
                   >
                     {isPending ? '...' : t('walkInCash')}
                   </button>
-                  {/* Card (QR): creates the walk-in unsettled, then opens Mollie collect */}
+                  {/* Card (QR): creates the walk-in unsettled, then opens the collect modal */}
                   <button
                     disabled={isPending}
                     onClick={() => {
@@ -1300,7 +1300,7 @@ export default function BedDetail({
                       </svg>
                       <span className="text-[10px] font-semibold leading-none">{t('settle')}</span>
                     </button>
-                    {/* Collect payment — card / Mollie QR */}
+                    {/* Collect payment — card / QR */}
                     <button
                       disabled={isPending}
                       onClick={() => {
@@ -1394,7 +1394,7 @@ export default function BedDetail({
                 </div>
                 {/* A cash walk-in is removed via Unreserve (delete, cash settled
                     offline). A walk-in PAID ONLINE (QR-collected → `complete`) is a
-                    real Mollie payment, so it's Canceled instead — routing through
+                    real online payment, so it's Canceled instead — routing through
                     the shared confirm panel, which surfaces the refund control just
                     like an online reservation (Unreserve wouldn't even match a
                     `complete` row). */}
@@ -1522,7 +1522,7 @@ export default function BedDetail({
         )}
       </div>
 
-      {/* Full-screen Collect payment (QR → Mollie) for the walk-in.
+      {/* Full-screen Collect payment (QR → the venue's provider) for the walk-in.
           collectTargetId is either the original reservation.id (Group mode / single-seat)
           or the newly split single-seat reservation id (Seat mode on a multi-seat walk-in).
           Seat-mode split happens before the modal opens — the QR always points at a

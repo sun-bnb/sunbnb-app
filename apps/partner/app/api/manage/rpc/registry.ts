@@ -56,6 +56,8 @@ import {
   collectRentalPayment,
   getRentalCollectStatus,
   cancelRentalCollection,
+  refundRentalBooking,
+  getRentalRefundQuote,
   createWalkInRental,
   markRentalPickedUp,
   markRentalReturned,
@@ -120,6 +122,8 @@ export const RPC_ACTIONS: Record<string, RpcHandler> = {
   collectRentalPayment,
   getRentalCollectStatus,
   cancelRentalCollection,
+  refundRentalBooking,
+  getRentalRefundQuote,
 
   // ── Rentals ─────────────────────────────────────────────────────────────
   createWalkInRental,

@@ -184,7 +184,7 @@ export default function CollectPaymentModal({
   const handleClose = useCallback(() => {
     if (raced) return // an authorization is racing the abort — never guess, keep polling
     if (!settledRef.current && (phase === 'awaiting' || phase === 'creating')) {
-      // The cancel now makes a network call (Mollie DELETE / Viva abort) — show
+      // The cancel now makes a network call (provider checkout close) — show
       // a 'canceling' spinner so the operator sees progress, not a frozen modal.
       setPhase('canceling')
       actions.cancel(isCard ? { terminalId: activeTerminalId } : undefined)

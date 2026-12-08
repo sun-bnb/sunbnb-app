@@ -1127,7 +1127,16 @@
     "returned": "Devuelto",
     "collectPayment": "Cobrar",
     "paidOnline": "Pagado online",
-    "paid": "Pagado"
+    "paid": "Pagado",
+    "refund": "Reembolsar",
+    "refundTitle": "¿Reembolsar este alquiler?",
+    "refundAmountLabel": "El cliente recupera",
+    "refundIncludesFee": "incluye {fee} de tarifa de servicio",
+    "refundItems": "{count, plural, one {Este artículo del pago se cancela y se reembolsa el importe completo.} other {Los # artículos de este pago se cancelan y se reembolsa el importe completo.}}",
+    "refundConfirm": "Reembolsar",
+    "refundKeep": "Mantener alquiler",
+    "refundFailed": "Error al reembolsar",
+    "enableRefunds": "Activar reembolsos"
   },
   "SiteRentals": {
     "title": "Alquiler de equipos",
@@ -1293,11 +1302,7 @@
     "city": "Ciudad",
     "country": "País",
     "selectCountry": "Seleccionar país…",
-    "saveChanges": "Guardar cambios",
-    "vivaPayments": "Terminal de tarjeta (Viva)",
-    "vivaConnected": "Conectado",
-    "vivaNotConnected": "No conectado",
-    "connectViva": "Conectar Viva"
+    "saveChanges": "Guardar cambios"
   },
   "Viva": {
     "title": "Terminal de tarjeta Viva",
@@ -1864,7 +1869,7 @@
   },
   "Payments": {
     "title": "Pagos",
-    "subtitle": "Elige cómo pagan los huéspedes en línea y en la tumbona.",
+    "subtitle": "Elige cómo pagan los huéspedes en línea.",
     "menuTitle": "Pagos",
     "countryMissing": "Indica tu país para ver qué proveedores de pago tienes disponibles.",
     "setCountry": "Indicar país",
@@ -1875,7 +1880,6 @@
     "onlineCheckout": "Pago en línea",
     "cardAtLounger": "Tarjeta en la tumbona",
     "cardNone": "Ninguna",
-    "cardTerminalApp": "App Viva.com Terminal",
     "cardTapToPay": "Tap to Pay en el móvil del personal",
     "notAvailableInCountry": "No disponible en tu país.",
     "select": "Seleccionar",
