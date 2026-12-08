@@ -34,7 +34,8 @@ What this playbook knows, by section. **Generated** from the entry headings and 
   - 2026-07-10 · getMonthlySourceSummary — rental cash-walk-in status shares RESERVATION_PAID_IN_CASH — analytics, rental-booking, status-constants
   - 2026-07-10 · Order.paymentAmount — non-null only for post-payment status rows — order, analytics, fixtures
   - 2026-07-10 · getMonthlyFiscalReport — site scoping for rental invoices via paymentRef-set join — invoice, fiscal-report, rental-booking, vat
-- **Payments** (2)
+- **Payments** (3)
+  - 2026-12-08 · Staff QR collect is provider-neutral — `collect.ts`, and most of the Stripe path already existed
   - 2026-12-05 · Guest-paid service fee — one resolver, snapshot at charge, invoice the snapshot — guest-service-fee, invoice, refund, commission-cap · track 035
   - 2026-12-05 · PaymentAttempt claim — decide "live" from the payable; claim with createMany skipDuplicates; the ref goes on the attempt first — payment-attempt, checkout, reservation-machine, payment-ref · track 036
 - **Till & receipts** (1)
@@ -176,6 +177,11 @@ tags: entities=invoice,fiscal-report,rental-booking,vat · files=packages/data/s
 **Prevention:** `fiscal.ts` needs only `RENTAL_REFUNDED`/`ORDER_REFUNDED`; importing more trips `no-unused-vars` at `--max-warnings 0`.
 
 ## Payments
+
+### 2026-12-08: Staff QR collect is provider-neutral — `collect.ts`, and most of the Stripe path already existed
+tags: collect, qr, stripe, mollie, rental-booking, reservation-machine, payment-attempt · track 028
+
+`runCollectStart`'s QR leg and the partner rental actions were hard-wired to Mollie, but the *outcome* side was already neutral: `getReservationPaymentStatus` / `getRentalBookingPaymentStatus` dispatch on ref prefix, `cancelReservationMolliePayment` expires a `stripe_cs_` session, and `failPaymentByRef` + machine `pay.fail {ref}` revert a collect (attempt `collect` flag) to cash. Only creation and the rental revert/abandon hand-rolling were Mollie-only. `src/collect.ts` (`@repo/data/collect`) adds `createCollectCheckout` (Mollie via its dedicated creators, Stripe/Viva via `createOnlineCheckout`, `metadataExtra.collect`) and the rental trio. Gotchas: a failed non-Mollie create leaves the payable `payment_failed`, so revert with a CAS on that status, never unconditionally (`createOnlineCheckout` fails `bad_state` when a ref already exists, and an unconditional revert would wipe it). Rental reverts are `updateMany where paymentRef = ref AND status = processing` so a late outcome of an old ref is a no-op. `reverifyCollectingRentalGroup` on a completed group returns `complete` (ref stays on the rows), not `changed`.
 
 ### 2026-12-05: Guest-paid service fee — one resolver, snapshot at charge, invoice the snapshot
 tags: entities=guest-service-fee,invoice,refund,commission-cap · files=packages/data/src/guest-charge.ts,packages/data/src/guest-fee-refund.ts,packages/data/src/payment.ts · track=035

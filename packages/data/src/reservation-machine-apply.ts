@@ -54,8 +54,8 @@ import {
 import { capSourceKey } from './commission-cap'
 import { guestTotal } from './guest-fee'
 import { guestChargeForReservation } from './guest-charge'
+import { createCollectCheckout } from './collect'
 import {
-  createReservationMolliePayment,
   reverifyAndFinalizeReservation,
   cancelReservationMolliePayment,
 } from './reservation-payment'
@@ -65,7 +65,7 @@ import {
 } from './payment-attempt'
 import {
   BLOCKING_STATUSES, OP_DEPARTED, OP_NO_SHOW,
-  RESERVATION_PAID_IN_CASH, RESERVATION_PROCESSING,
+  RESERVATION_PAID_IN_CASH, RESERVATION_PAYMENT_FAILED, RESERVATION_PROCESSING,
 } from './reservation-status'
 import {
   getVivaClient, isVivaPaymentRef, sessionFromVivaRef, vivaRefFromSession, toCents,
@@ -141,7 +141,10 @@ export interface ApplyOpts {
   collect?: {
     demo?: boolean
     buildRedirectUrl?: (anonId: string) => string
+    /** Mollie only (ignored on Stripe / Viva). Pass this OR `consumerAppUrl`. */
     webhookUrl?: string
+    /** Consumer app origin; the Mollie webhook URL is derived from it when `webhookUrl` is absent. */
+    consumerAppUrl?: string
     /** 'card' routes collect.start/abandon through the Viva rows (cardPresent
      * condition) instead of QR/Mollie. Defaults to 'qr'. */
     method?: 'qr' | 'card' | 'tap-to-pay'
@@ -653,34 +656,46 @@ async function runCollectStart(
     }
   }
 
-  if (!collect.buildRedirectUrl || !collect.webhookUrl) {
+  if (!collect.buildRedirectUrl) {
     return { outcome: 'effect-failed', effect: 'mollieCreate', event: row.event, error: 'redirect/webhook URL not configured' }
   }
 
-  const created = await createReservationMolliePayment(r.id, {
-    redirectUrl: collect.buildRedirectUrl(anonId),
-    webhookUrl: collect.webhookUrl,
-    metadataExtra: { collect: true },
-  })
+  // Provider-neutral: the site's effective rail (Mollie / Stripe / Viva) creates the checkout. The
+  // webhook URL is Mollie-only; callers may pass it (or the consumer app origin) regardless.
+  const created = await createCollectCheckout(
+    r.siteId,
+    { kind: 'reservation', reservationId: r.id },
+    {
+      redirectUrl: collect.buildRedirectUrl(anonId),
+      webhookUrl: collect.webhookUrl,
+      consumerAppUrl: collect.consumerAppUrl,
+    },
+  )
   if (created.status === 'error' && created.reason === 'in_progress') {
     // Another request owns the live payment for this walk-in: leave its state alone.
     return { outcome: 'effect-failed', effect: 'mollieCreate', event: row.event, error: created.error }
   }
+  if (created.status === 'error' && created.reason === 'not_configured') {
+    // Nothing was called or written: still the unsettled cash walk-in.
+    return { outcome: 'effect-failed', effect: 'mollieCreate', event: row.event, error: created.error }
+  }
   if (created.status === 'error') {
-    // The helper marks payment_failed on provider errors; a walk-in must stay a
-    // CASH walk-in (the guest is on the bed) — revert, never strand.
-    await prisma.reservation.update({
-      where: { id: r.id },
+    // A provider error marks the walk-in payment_failed; it must stay a CASH walk-in (the guest is
+    // on the bed) - revert, never strand. Mollie: unconditional (its creator owns the write). Other
+    // rails: only a row the failed checkout moved to payment_failed, so a ref/status that belongs to
+    // somebody else (e.g. "payment already created") is never wiped.
+    await prisma.reservation.updateMany({
+      where: { id: r.id, ...(created.provider === 'mollie' ? {} : { status: RESERVATION_PAYMENT_FAILED }) },
       data: { status: RESERVATION_PAID_IN_CASH, paymentRef: null, guestServiceFee: null },
     })
-    return { outcome: 'effect-failed', effect: 'mollieCreate', event: row.event, error: created.error ?? 'payment creation failed' }
+    return { outcome: 'effect-failed', effect: 'mollieCreate', event: row.event, error: created.error || 'payment creation failed' }
   }
 
   // Display values only (the fee was reserved and snapshotted by createReservationMolliePayment).
   const shown = await guestChargeForReservation(r.id, { mode: 'preview' })
   return {
     outcome: 'applied', transition: row, state,
-    data: { amount, guestServiceFee: shown.fee, guestTotal: shown.guestTotal, checkoutUrl: created.checkoutUrl },
+    data: { amount, guestServiceFee: shown.fee, guestTotal: shown.guestTotal, checkoutUrl: created.checkoutUrl, provider: created.provider },
   }
 }
 

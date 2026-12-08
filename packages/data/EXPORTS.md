@@ -10,6 +10,7 @@ subpath to its source (mostly `src/<name>.ts` or `src/<name>/index.ts`; `./Prism
 | `payment-refs` | PURE ref-prefix vocabulary | `providerFromRef`, `isDemoPayment`, `is*Ref`, `PaymentState` |
 | `payment-providers/*` | adapter contract, availability, readiness, selection, fee policy | `getOnlineAdapter`, `syncEffectiveProvider` |
 | `checkout` | neutral online checkout (Stripe/Viva) | `resolveCheckoutIntent`, `createOnlineCheckout` |
+| `collect` | staff QR collect on every online rail (sunbed machine leg + rental groups) | `createCollectCheckout`, `startRentalCollect`, `reverifyCollectingRentalGroup`, `abandonRentalCollect` |
 | `stripe/*` | server-only Stripe SDK home | `getStripeClient`, `getStripeConnectClient` |
 | `viva/checkout-*` | Viva Smart Checkout (online) | `vivaOnlineHttp` |
 | `reservation-machine(-apply)` | reservation state machine | `deriveState`, `TRANSITIONS`, `applyTransition` |

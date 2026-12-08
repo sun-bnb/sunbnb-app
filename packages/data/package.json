@@ -102,6 +102,7 @@
     "./payment-providers/readiness": "./src/payment-providers/readiness.ts",
     "./payment-providers/selection": "./src/payment-providers/selection.ts",
     "./checkout": "./src/checkout.ts",
+    "./collect": "./src/collect.ts",
     "./stripe": "./src/stripe/index.ts",
     "./payment-providers/fee-policy": "./src/payment-providers/fee-policy.ts",
     "./payment-providers/stripe-account": "./src/payment-providers/stripe-account.ts"
@@ -332,6 +333,9 @@
       ],
       "checkout": [
         "./src/checkout.ts"
+      ],
+      "collect": [
+        "./src/collect.ts"
       ],
       "lead-model": [
         "./src/lead-model.ts"
