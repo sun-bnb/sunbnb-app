@@ -5,7 +5,13 @@ import { signInPartner } from '../../support/auth'
 import { assertOnboardingSettled } from '../../support/invariants'
 import { partnerRow, seedOnboardingPartner, siteProviders } from '../../support/onboarding'
 
-// onboarding / Viva (in-repo accounts stub, packages/data/src/viva/accounts.ts) — `/account/viva`.
+// onboarding / Viva — PARKED 2026-12-08 (founder decision; `PARKED_PROVIDERS` in
+// packages/data/src/payment-providers/availability.ts). `/account/viva` redirects to
+// `/account/payments`, the hub offers Mollie and Stripe only, `selectPaymentProvider('viva')` and
+// `connectViva` refuse, `/api/onboarding-status` carries no Viva field. The parked expectation is
+// asserted by the first describe; the three original connect / verify / disconnect tests below are
+// `test.skip` ("Viva parked 2026-12-08") and stay for the day Viva is un-parked.
+// Original header: (in-repo accounts stub, packages/data/src/viva/accounts.ts) — `/account/viva`.
 // `connectViva` creates the merchant ONCE, the stub verifies it on its first status retrieve
 // (VIVA_STUB_AUTO_VERIFY is unset in the e2e overlay), `disconnectViva` clears the five columns.
 // The venue only moves to Viva when Viva is READY: the partner starts with Mollie connected and
@@ -31,8 +37,9 @@ async function seed(page: Page) {
   return partner
 }
 
-test.describe('Viva (stub)', () => {
-  test('connect -> pending -> verified switches the venue', async ({ page }) => {
+test.describe('Viva (stub) — parked 2026-12-08', () => {
+  // Viva parked 2026-12-08
+  test.skip('connect -> pending -> verified switches the venue', async ({ page }) => {
     const partner = await seed(page)
     await stubInvitationPage(page)
 
@@ -75,7 +82,8 @@ test.describe('Viva (stub)', () => {
     await assertOnboardingSettled(partner.userId)
   })
 
-  test('a second connect never creates a second merchant', async ({ page }) => {
+  // Viva parked 2026-12-08
+  test.skip('a second connect never creates a second merchant', async ({ page }) => {
     const partner = await seed(page)
     await stubInvitationPage(page)
 
@@ -105,7 +113,8 @@ test.describe('Viva (stub)', () => {
     await assertOnboardingSettled(partner.userId)
   })
 
-  test('disconnect clears the connection', async ({ page }) => {
+  // Viva parked 2026-12-08
+  test.skip('disconnect clears the connection', async ({ page }) => {
     const partner = await seed(page)
     await stubInvitationPage(page)
     page.on('dialog', (d) => void d.accept())
@@ -127,5 +136,50 @@ test.describe('Viva (stub)', () => {
     expect(row.vivaVerificationStatus).toBeNull()
     expect(row.vivaConnectedAt).toBeNull()
     await assertOnboardingSettled(partner.userId)
+  })
+})
+
+test.describe('Viva is parked (2026-12-08)', () => {
+  test('/account/viva redirects to the payments hub, which offers Mollie and Stripe only', async ({ page }) => {
+    const partner = await seedOnboardingPartner({ country: 'ES', connected: ['mollie-connected'], selected: 'mollie', site: 'mollie' })
+    await signInPartner(page.context(), partner.email, partner.password)
+
+    for (const url of [`${PARTNER_APP}/account/viva`, `${PARTNER_APP}/account/viva?connected=1`]) {
+      await page.goto(url)
+      await expect(page).toHaveURL(`${PARTNER_APP}/account/payments`)
+      await expect(page.getByRole('heading', { name: 'Payments', exact: true })).toBeVisible()
+      expect(await page.getByRole('heading', { level: 2 }).allTextContents()).toEqual(['Mollie', 'Stripe'])
+      await expect(page.locator('body')).not.toContainText(/viva/i)
+    }
+    // Nothing was written by landing there.
+    const row = await partnerRow(partner.userId)
+    expect(row.vivaAccountId).toBeNull()
+    expect(await siteProviders(partner.userId)).toEqual(['mollie'])
+    await assertOnboardingSettled(partner.userId)
+  })
+
+  test('the account page has no Viva card terminal row, and the onboarding status carries nothing about Viva', async ({ page }) => {
+    // A partner that connected Viva before it was parked: still nothing about Viva is surfaced.
+    const partner = await seedOnboardingPartner({
+      country: 'ES',
+      connected: ['mollie-connected', 'viva-verified'],
+      selected: 'viva',
+      site: 'viva',
+    })
+    await signInPartner(page.context(), partner.email, partner.password)
+
+    await page.goto(`${PARTNER_APP}/account`)
+    await expect(page.locator('h1, h2').first()).toBeVisible()
+    await expect(page.getByText('Card terminal (Viva)')).toHaveCount(0)
+    await expect(page.getByRole('link', { name: /viva/i })).toHaveCount(0)
+
+    const res = await page.request.get(`${PARTNER_APP}/api/onboarding-status`)
+    expect(res.status()).toBe(200)
+    const body = (await res.json()) as Record<string, unknown>
+    expect(JSON.stringify(body), 'no Viva field or value').not.toMatch(/viva/i)
+    // A stored parked selection reads as the first offered provider (Mollie).
+    expect(body.selected).toBe('mollie')
+    expect(body.provider).not.toBe('viva')
+    // (No assertOnboardingSettled here: the seeded state is a legacy stored Viva selection on purpose.)
   })
 })

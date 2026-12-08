@@ -1,5 +1,5 @@
 import { defineConfig, devices, type Project } from '@playwright/test'
-import { e2eMode, e2eTarget, isOnboardingRun, PARTNER_APP, USER_APP } from './support/env'
+import { e2eMode, e2eTarget, isOnboardingRun, PARTNER_APP, USER_APP, vivaIncluded } from './support/env'
 
 // E2E layer for the Sunbnb apps (track 036). Manual / on-demand only — NOT wired into turbo, CI,
 // the pre-push hook, or the promote/deploy scripts (see README.md).
@@ -9,7 +9,7 @@ import { e2eMode, e2eTarget, isOnboardingRun, PARTNER_APP, USER_APP } from './su
 // in the same app directory.
 //
 //   E2E_MODE=demo (default)  projects: smoke, demo, free, cash                       2 workers
-//   E2E_MODE=live            projects: viva, card-present (2) · mollie, stripe, failures (1)
+//   E2E_MODE=live            projects: card-present (2) · mollie, stripe, failures (1) — plus viva with E2E_VIVA=1 (parked)
 //   E2E_MODE=live E2E_ONBOARDING=1   project: onboarding (1) — partner app only, fake Mollie (npm run e2e:onboarding)
 //
 // A project is a directory under tests/<project>/ (smoke is the single tests/smoke.spec.ts). A
@@ -50,12 +50,15 @@ const demoProjects: Project[] = [
 // Real provider test modes: one worker (shared provider accounts, hosted pages), a retry for the
 // hosted-page projects only — never for `failures`, where a retry would hide the bug.
 const serial = { workers: 1, fullyParallel: false }
+// Viva is parked (support/env.ts `vivaIncluded`): without E2E_VIVA=1 its project is not listed and
+// its terminal specs are ignored; the Viva rail of the per-rail failure specs drops out of `RAILS`.
+const viva = vivaIncluded()
 const liveProjects: Project[] = [
-  dir('viva'),
-  dir('card-present'),
+  ...(viva ? [dir('viva')] : []),
+  dir('card-present', viva ? {} : { testIgnore: /viva-terminal\.spec\.ts/ }),
   dir('mollie', { ...serial, retries: 1 }),
   dir('stripe', { ...serial, retries: 1 }),
-  dir('failures', serial),
+  dir('failures', { ...serial, ...(viva ? {} : { testIgnore: /terminal-abandoned\.spec\.ts/ }) }),
 ]
 
 // The onboarding run (E2E_MODE=live E2E_ONBOARDING=1) has ONE project against the partner app only;

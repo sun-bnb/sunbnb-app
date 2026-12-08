@@ -16,3 +16,9 @@ test('user app boots and renders the landing page', async ({ page, pageErrors })
   // Clean boot — no uncaught exceptions during load.
   expect(pageErrors, `uncaught page errors: ${pageErrors.join(' | ')}`).toEqual([])
 })
+
+test('landing page names the payment providers: Mollie or Stripe, no Viva (parked 2026-12-08)', async ({ page }) => {
+  await page.goto('/')
+  await expect(page.getByText(/licensed payment provider \(Mollie or Stripe\)/)).toBeAttached({ timeout: 30_000 })
+  await expect(page.getByText(/Mollie, Stripe or Viva/)).toHaveCount(0)
+})

@@ -23,29 +23,41 @@ export interface OnboardingPartner {
   siteId: string | null
 }
 
-/** Columns of a pre-connected provider, so a test can start from "Viva verified" etc. */
-export type SeededProvider = 'viva-verified' | 'viva-pending' | 'mollie-connected'
+/** Columns of a pre-connected provider, so a test can start from "Mollie connected", "Stripe ready" etc. */
+export type SeededProvider = 'viva-verified' | 'viva-pending' | 'mollie-connected' | 'stripe-ready'
 
-const PROVIDER_COLUMNS: Record<SeededProvider, Record<string, unknown>> = {
-  'viva-verified': {
+const PROVIDER_COLUMNS: Record<SeededProvider, () => Record<string, unknown>> = {
+  // Viva is parked (2026-12-08): kept only so a test can seed a partner that STORED Viva before.
+  'viva-verified': () => ({
     vivaAccountId: 'e2e-onb-viva-account',
     vivaMerchantId: 'e2e-onb-viva-merchant',
     vivaVerificationStatus: 'verified',
     vivaConnectedAt: new Date(),
-  },
-  'viva-pending': {
+  }),
+  'viva-pending': () => ({
     vivaAccountId: 'e2e-onb-viva-account',
     vivaVerificationStatus: 'pending',
     vivaConnectedAt: new Date(),
-  },
+  }),
   // Fake tokens: only the fake Mollie (or nobody) ever sees them; the expiry is in the future.
-  'mollie-connected': {
+  'mollie-connected': () => ({
     mollieAccessToken: 'access_e2eseed_1',
     mollieRefreshToken: 'refresh_e2eseed_1',
     mollieTokenExpiresAt: new Date(Date.now() + 3_600_000),
     mollieProfileId: 'pfl_e2eseed01',
     mollieOnboardingStatus: 'completed',
-  },
+  }),
+  // A READY Stripe connection by columns alone (readiness reads the DB: charges enabled). The
+  // account id is a made-up one (unique per partner — the column is `@unique`); nothing calls Stripe
+  // for it because the onboarding status is already 'complete'. Never use it where Stripe is asked.
+  'stripe-ready': () => ({
+    stripeConnectAccountId: `acct_e2eonb${e2eId().slice(-12)}`,
+    stripeConnectChargesEnabled: true,
+    stripeConnectPayoutsEnabled: true,
+    stripeConnectDetailsSubmitted: true,
+    stripeConnectOnboardingStatus: 'complete',
+    stripeConnectConnectedAt: new Date(),
+  }),
 }
 
 export interface SeedOnboardingPartnerInput {
@@ -82,7 +94,7 @@ export async function seedOnboardingPartner(input: SeedOnboardingPartnerInput): 
       businessId: 'ESB00000000',
       isTestAccount: true,
       ...(input.selected !== undefined ? { paymentProvider: input.selected } : {}),
-      ...Object.assign({}, ...(input.connected ?? []).map((k) => PROVIDER_COLUMNS[k])),
+      ...Object.assign({}, ...(input.connected ?? []).map((k) => PROVIDER_COLUMNS[k]())),
     },
   })
   await prisma.subscription.create({ data: { partnerAccountId: userId, planId: plan.id, status: 'ACTIVE' } })

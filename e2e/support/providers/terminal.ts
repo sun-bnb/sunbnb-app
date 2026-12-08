@@ -103,3 +103,54 @@ export async function pollCollect(
     .toBe(wanted)
   return seen
 }
+
+// ─── Staff "collect by QR" on an online rail (walk-in → the guest pays on their own phone) ──────
+// `collectReservationPayment` / `collectRentalPayment` without `method: 'card'`: the product starts a
+// normal checkout on the venue's EFFECTIVE provider and answers the hosted `checkoutUrl`; the
+// staff modal then polls `getCollectStatus` / `getRentalCollectStatus`.
+
+export interface QrCollectStarted extends RpcResult {
+  /** The venue amount (DB prices). */
+  amount?: number
+  guestServiceFee?: number
+  guestTotal?: number
+  checkoutUrl?: string
+  /** Rentals: the booking the poll / cancel address. */
+  bookingId?: string
+}
+
+/** `collectReservationPayment(siteId, reservationId, accessKey, { method: 'qr' })`. */
+export function collectByQr(siteId: string, reservationId: string, key: string) {
+  return rpc<QrCollectStarted>('collectReservationPayment', [siteId, reservationId, key, { method: 'qr' }])
+}
+
+/** `createWalkInRental` — an UNSETTLED cash walk-in rental (1 hour, 1 unit of each item, no till entry). */
+export async function createWalkInRentalCash(siteId: string, rentalItemIds: string[], key: string): Promise<string[]> {
+  const res = await rpc<RpcResult & { bookingIds?: string[] }>('createWalkInRental', [
+    {
+      siteId,
+      items: rentalItemIds.map((rentalItemId) => ({ rentalItemId, quantity: 1 })),
+      durationType: 'hours',
+      hours: 1,
+      paymentType: 'cash',
+      accessKey: key,
+    },
+  ])
+  expect(res, `createWalkInRental: ${JSON.stringify(res)}`).toMatchObject({ status: 'ok' })
+  return res.bookingIds!
+}
+
+/** `collectRentalPayment(siteId, bookingIds, accessKey)` — start a QR collect for a rental group. */
+export function collectRentalByQr(siteId: string, bookingIds: string[], key: string) {
+  return rpc<QrCollectStarted>('collectRentalPayment', [siteId, bookingIds, key])
+}
+
+/** `getRentalCollectStatus(siteId, bookingId, accessKey)` — the poll the rental collect modal runs. */
+export function getRentalCollectStatus(siteId: string, bookingId: string, key: string) {
+  return rpc<RpcResult & { paymentStatus?: CollectPaymentStatus }>('getRentalCollectStatus', [siteId, bookingId, key])
+}
+
+/** `cancelRentalCollection(siteId, bookingId, accessKey)` — staff closed the rental collect modal. */
+export function cancelRentalCollection(siteId: string, bookingId: string, key: string) {
+  return rpc<RpcResult & { paymentStatus?: CollectPaymentStatus }>('cancelRentalCollection', [siteId, bookingId, key])
+}

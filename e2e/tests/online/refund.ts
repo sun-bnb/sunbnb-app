@@ -8,7 +8,9 @@ import {
   cancelRentalOnItsPage,
   rentItemsAndPayNow,
 } from '../../support/rental'
-import { bookAnonymousPaid, expectPaidTicket, payNowHosted, reservationOfSite } from '../../support/booking'
+import { openManage } from '../../support/manage'
+import { hydrated } from '../../support/pos'
+import { bookAnonymousPaid, euro, expectPaidTicket, payNowHosted, reservationOfSite } from '../../support/booking'
 import { emailsTo } from '../../support/outbox'
 import { outboxAvailable, webhook } from '../../support/remote'
 import { railDriver, railReadiness, type Rail } from '../../support/providers/rail'
@@ -50,7 +52,7 @@ export function refundSpecs(rail: Rail): void {
   test.skip(!readiness.ready, readiness.reason)
 
   /** Rent two items, pay on the hosted page, settle, then "Cancel booking" on the booking's page. */
-  async function rentPayAndCancel(page: Page, context: BrowserContext, label: string) {
+  async function rentPayAndCancel(page: Page, context: BrowserContext, label: string, opts: { cancel?: boolean } = {}) {
     const site = await seedSite({
       provider: driver.partner,
       paid: true,
@@ -80,8 +82,10 @@ export function refundSpecs(rail: Rail): void {
       guestEmail: email,
     })
 
-    const outcome = await cancelRentalOnItsPage(page, ids[0]!, anonId)
-    expect(outcome, 'the booking is canceled (the refund went through)').toBe('canceled')
+    if (opts.cancel ?? true) {
+      const outcome = await cancelRentalOnItsPage(page, ids[0]!, anonId)
+      expect(outcome, 'the booking is canceled (the refund went through)').toBe('canceled')
+    }
     return { site, kayak: kayak!, board: board!, email, checkout, bookings, ids }
   }
 
@@ -147,6 +151,70 @@ export function refundSpecs(rail: Rail): void {
       'no invoice added by the refund notification',
     ).toBe(invoices.length)
     if (outbox) expect(emailsTo(email, /^Rental Cancelled/).length, 'still one cancellation email').toBe(1)
+  })
+
+  test('partner refunds a paid rental from the manage floor: full refund incl. fee, GUEST credit note, stock freed', async ({
+    page,
+    context,
+  }) => {
+    const { site, kayak, board, email, checkout, ids, bookings } = await rentPayAndCancel(page, context, `${rail}-refund-staff`, {
+      cancel: false,
+    })
+    const key = (await seedManageToken(PARTNERS[driver.partner])).id
+    const outbox = outboxAvailable('no cancellation email on a staff refund')
+    const mailsBefore = outbox ? emailsTo(email, /./).length : 0
+
+    // Staff: manage floor -> Rentals -> the rental card -> Refund -> confirm.
+    await openManage(page, site.id, key)
+    const refund = page.getByTestId('rental-refund-button').first()
+    await expect(refund, 'the paid rental is on the floor with a Refund button').toBeVisible({ timeout: 60_000 })
+    await hydrated(refund)
+    await refund.click()
+    const dialog = page.getByTestId('rental-refund-dialog')
+    await expect(dialog).toBeVisible()
+    await expect(dialog.getByText('Refund this rental?')).toBeVisible()
+    await expect(page.getByTestId('rental-refund-amount'), 'the dialog names the guest total').toContainText(euro(VENUE_TOTAL + FEE))
+    await page.getByTestId('rental-refund-confirm').click()
+    await expect(dialog).toHaveCount(0, { timeout: 60_000 })
+    await expect(page.getByTestId('rental-refund-button'), 'the refunded rental is gone from the floor').toHaveCount(0, { timeout: 30_000 })
+
+    // Every booking of the group is refunded (the partner path ends `refunded`, not `canceled`).
+    const after = await prisma.rentalBooking.findMany({ where: { id: { in: ids } }, orderBy: { id: 'asc' } })
+    for (const b of after) expect(b.status, `rental ${b.id} status`).toBe('refunded')
+
+    // The provider: the whole payment (venue + fee) is back.
+    if (driver.read) {
+      const provider = await driver.read(checkout.paymentRef)
+      expect(cents(provider.amount), 'the provider charged venue total + fee').toBe(cents(VENUE_TOTAL + FEE))
+      expect(provider.refunded, 'the provider reports the payment refunded in full').toBe(true)
+    }
+
+    // Books: the GUEST fee invoice is credited once.
+    const invoices = await prisma.invoice.findMany({ where: { paymentRef: checkout.paymentRef } })
+    const feeInvoice = invoices.find((i) => i.issuerType === 'PLATFORM' && i.recipientType === 'GUEST' && i.creditsInvoiceId === null)
+    expect(feeInvoice, 'the GUEST fee invoice is kept').toBeTruthy()
+    const guestCredit = invoices.filter((i) => i.creditsInvoiceId !== null && i.issuerType === 'PLATFORM' && i.recipientType === 'GUEST')
+    expect(guestCredit.length, 'exactly one GUEST credit note').toBe(1)
+    expect(guestCredit[0]!.creditsInvoiceId).toBe(feeInvoice!.id)
+    expect(cents(guestCredit[0]!.totalAmount), 'credit note total = -fee (cents)').toBe(-cents(FEE))
+    const numbers = invoices.map((i) => i.invoiceNumber)
+    expect(new Set(numbers).size, 'invoice numbers are unique').toBe(numbers.length)
+
+    // The provider's refund event adds nothing and revives nothing.
+    await webhook(driver, checkout.paymentRef, 'refunded')
+    for (const b of await prisma.rentalBooking.findMany({ where: { id: { in: ids } } })) expect(b.status).toBe('refunded')
+    expect(await prisma.invoice.count({ where: { paymentRef: checkout.paymentRef } }), 'no invoice added by the notification').toBe(invoices.length)
+
+    // Stock is available again.
+    const stock = await publicRentalAvailability(site.id, bookings[0]!.from, bookings[0]!.to)
+    expect(stock.find((s) => s.rentalItemId === kayak.id)?.availableQuantity, 'kayaks free again').toBe(3)
+    expect(stock.find((s) => s.rentalItemId === board.id)?.availableQuantity, 'boards free again').toBe(2)
+
+    // A staff refund sends NO cancellation email (the guest path does).
+    if (outbox) {
+      expect(emailsTo(email, /^Rental Cancelled/).length, 'no cancellation email on a staff refund').toBe(0)
+      expect(emailsTo(email, /./).length, 'no email at all after the confirmation').toBe(mailsBefore)
+    }
   })
 
   test('a canceled (refunded) rental frees its stock', async ({ page, context }) => {

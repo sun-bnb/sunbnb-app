@@ -1,7 +1,7 @@
 import type { Page } from '@playwright/test'
 import { psql } from '../db'
 import { expectedProcessingPassThrough } from '../invariants'
-import { capabilities, e2eMode } from '../env'
+import { capabilities, e2eMode, vivaIncluded, VIVA_PARKED_REASON } from '../env'
 import {
   PROVIDER_PARTNER_STATE_SQL,
   isProviderPartner,
@@ -308,7 +308,8 @@ export interface RailReadiness {
 }
 
 /**
- * Can this rail run on this machine? `viva` (the stub) always can. A real-provider rail needs its
+ * Can this rail run on this machine? `viva` (the stub) is parked and runs only with `E2E_VIVA=1`
+ * (support/env.ts `vivaIncluded`). A real-provider rail needs its
  * persistent partner connected in the dev database (`e2e/scripts/setup-provider-partners.mjs`).
  * SYNCHRONOUS on purpose: spec files decide their tests while they are being collected, in the
  * runner AND in every worker, and both must get the same answer — so this is a plain `psql` read
@@ -318,6 +319,7 @@ export interface RailReadiness {
 export function railReadiness(rail: Rail): RailReadiness {
   const only = process.env.E2E_RAILS?.split(',').map((r) => r.trim()).filter(Boolean)
   if (only?.length && !only.includes(rail)) return { ready: false, reason: `E2E_RAILS=${process.env.E2E_RAILS} leaves ${rail} out` }
+  if (rail === 'viva' && !vivaIncluded()) return { ready: false, reason: VIVA_PARKED_REASON }
   if (rail === 'viva' && !capabilities().stubAvailable) {
     return { ready: false, reason: 'the Viva checkout stub is not available on the test environment (VIVA_MODE there is unknown; the stub store is per app process)' }
   }

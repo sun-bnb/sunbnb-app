@@ -29,7 +29,7 @@ runs as two separate passes, each booting its own servers:
 | `E2E_MODE` | Projects (`tests/<project>/`) | Workers |
 |---|---|---|
 | `demo` (default) | `smoke`, `demo`, `free`, `cash` | 2 |
-| `live` | `viva`, `card-present` (2) · `mollie`, `stripe`, `failures` (1) | as shown |
+| `live` | `card-present` (2) · `mollie`, `stripe`, `failures` (1) — `viva` only with `E2E_VIVA=1` | as shown |
 | `live` + `E2E_ONBOARDING=1` | `onboarding` only (partner app only; `npm run e2e:onboarding`) | 1 |
 
 A project is a directory; a directory that does not exist yet just has no tests (today: `smoke`,
@@ -50,10 +50,10 @@ npm run e2e:all             # demo, then live
 npm run e2e:critical        # @critical tests, demo mode
 npm run e2e:smoke           # boot smoke only
 E2E_MODE=demo npx playwright test --project=demo     # one project
-E2E_MODE=live npx playwright test --project=viva --project=card-present   # live mode, stub rails only
+E2E_VIVA=1 E2E_MODE=live npx playwright test --project=viva --project=card-present   # parked Viva stub rails (opt-in)
 E2E_MODE=live npx playwright test --project=mollie                        # the real Mollie test mode
 E2E_MODE=live npx playwright test --project=stripe                        # the real Stripe test mode
-E2E_RAILS=viva npm run e2e:live                                           # live pass without the real providers
+E2E_VIVA=1 E2E_RAILS=viva npm run e2e:live                                # parked Viva stub only, no real providers
 npm run e2e:headed / :ui / :report
 ```
 
@@ -173,9 +173,13 @@ tests/
   online/table-deposit.ts       # deposit held, no fee (no platform cut on the payment), no invoice
   online/refund.ts              # rental "Cancel booking" → full refund, GUEST credit note, stock freed;
                                 # partner refund of an online sunbed booking (real rails only); 1 fixme
+  online/qr-collect.ts          # staff "collect by QR" of a cash walk-in (sunbed + rental) on the venue's provider
+                                # (mollie + stripe; no viva thin file): paid; failed -> cash again + re-collect; staff abandon
+                                # (Stripe closes the session); guest pays after abandon (impossible / refunded)
   online/failure-baseline.ts    # failed / canceled (poll / webhook only), declined-then-retried (Mollie), forged
                                 # webhook, duplicate webhook ×3, 3 concurrent webhooks
   viva/<order-type>.spec.ts     # thin: `<fn>('viva')`   — the in-repo Viva stub
+  mollie/qr-collect.spec.ts, stripe/qr-collect.spec.ts  # thin: `qrCollectSpecs('<rail>')`
   mollie/<order-type>.spec.ts   # thin: `<fn>('mollie')` — the real Mollie test mode (1 worker, 1 retry)
   stripe/<order-type>.spec.ts   # thin: `<fn>('stripe')` — the real Stripe test mode (1 worker, 1 retry)
   card-present/viva-terminal.spec.ts # approve, decline (…13), never resolves (…14) + cancel, wrong
@@ -332,11 +336,18 @@ Browser tests of the onboarding pages the PARTNER app owns; the providers' own h
 - **Seeds:** a FRESH `ce2e…` partner per test (`support/onboarding.ts` `seedOnboardingPartner`: User with a bcrypt password + PartnerAccount in a chosen country + PRO subscription, optionally pre-connected providers and a venue). The sweep deletes them by id (everything `ce2e…` that is not one of the four persistent `ce2e0partner0…` partners). Sign in with `signInPartner` (credentials callback on the partner app, once per identity).
 - **`assertOnboardingSettled(partnerUserId)`** (`support/invariants.ts`) ends every spec: one selected provider (or none), every venue's effective `Site.paymentProvider` a fixed point of `effectiveProviderFor`, no half-written provider columns per rail.
 - **Fake Mollie** (`support/fake-mollie.ts`, started by global setup on `https://local.sunbnb.app:3955`): authorize (consent / `denied` / tampered `state`), token (ok / fail), and the `/v2` calls the callback, bootstrap, readiness and permissions make; control with `fakeMollie.set({...})`, inspect with `fakeMollie.requests()`. It is HTTPS because the Mollie SDK cannot call plain http, so the partner process runs with `NODE_TLS_REJECT_UNAUTHORIZED=0` (onboarding run only).
-- **Specs** (`tests/onboarding/`): `provider-choice` (ES / FI / NO / US / no country; not-ready selection keeps the previous provider and says so; ready selection flips, and back), `viva` (stub: connect -> pending -> verified switches the venue; a stale second Connect never re-creates the merchant; disconnect), `mollie` (connect, needs-data bootstrap, non-fatal method failure, denied, bad state, missing params, token failure, `returnTo`, unauthenticated, refresh, disconnect), `stripe` (real Stripe test platform: Start creates one Stripe-managed account, Stripe's embedded onboarding iframe is mounted, reload resumes the same account, Disconnect; every created account is deleted in `afterEach`; the Complete state is checked READ-ONLY by signing in as the persistent Stripe partner).
+- **Specs** (`tests/onboarding/`): `provider-choice` (Viva is PARKED 2026-12-08: the hub shows Mollie + Stripe only for ES / FI / NO / US / no country; Mollie's "Card at the lounger" reads None everywhere, only Stripe shows Tap to Pay; not-ready selection keeps the previous provider and says so; a partner connected to both Mollie and Stripe switches both ways with one click and all venues flip; onboarding the second provider keeps venues on the first until ready, then flips; a legacy stored Viva selection renders none selected), `viva` (parked: `/account/viva` redirects to the hub, the account page and `/api/onboarding-status` carry nothing about Viva; the three stub tests -- connect / second connect / disconnect -- are `test.skip` "Viva parked 2026-12-08"), `mollie` (connect, needs-data bootstrap, non-fatal method failure, denied, bad state, missing params, token failure, `returnTo`, unauthenticated, refresh, disconnect), `stripe` (real Stripe test platform: Start creates one Stripe-managed account, Stripe's embedded onboarding iframe is mounted, reload resumes the same account, Disconnect; every created account is deleted in `afterEach`; the Complete state is checked READ-ONLY by signing in as the persistent Stripe partner).
 - **Not covered:** the inside of Stripe's embedded onboarding and Mollie's real consent screen (L5 manual checklist); Stripe `account.updated` webhook transitions (L2 integration tests); Mollie token refresh / revoked refresh token (L2).
 - A known-red product defect is committed as `test.fixme` (see the spec comment for file:line).
 
 ### Live mode on the Viva stub (`viva`, `card-present`)
+
+> **Viva is parked (2026-12-08) and its e2e tests are EXCLUDED by default.** Without `E2E_VIVA=1`
+> the `viva` project is not listed, `card-present/viva-terminal.spec.ts` and
+> `failures/terminal-abandoned.spec.ts` are ignored, and the Viva rail drops out of the per-rail
+> failure specs (`railReadiness('viva')` is not ready). `card-present` then holds only the Stripe
+> Tap to Pay specs. Everything below still applies when you opt in:
+> `E2E_VIVA=1 E2E_MODE=live npx playwright test --project=viva --project=card-present`.
 
 No real provider is involved: `VIVA_MODE=stub` swaps in the in-repo Viva clients
 (`packages/data/src/viva/checkout-stub.ts`, `stub-client.ts`), everything else is the real code path

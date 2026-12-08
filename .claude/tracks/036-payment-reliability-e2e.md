@@ -143,7 +143,7 @@ Small product seams (inert without their env var):
 |---|---|---|---|---|
 | sunbed-web `/sites/[id]` (anon + signed-in) | one-day, multi-seat, multi-day | via webhook; via return-page poll only | 4242 via signed event; poll only | Pay via return; webhook only |
 | sunbed-qr: `/q/[site]`, `/q/[site]/[unit]`, legacy `/sites/[id]/pos`, `/pos/[itemId]`, brand `/s/[slug]` | each entry | each entry | unit QR + brand | unit QR |
-| partner QR collect (walk-in → guest pays) | ✓ | ✓ | n/a (Mollie-only) | n/a |
+| partner QR collect (walk-in → guest pays) | ✓ | ✓ | ✓ (2026-12-08: provider-neutral) | n/a |
 | fnb-order | ✓ | ✓ | ✓ | ✓ |
 | dine-in-tab `/tables/[tableId]` | 2 rounds, close & pay | + second payer 409 | ✓ | ✓ |
 | rental (online; walk-in collect) | both | both | online | online |

@@ -97,6 +97,17 @@ export function e2eMode(): E2EMode {
 }
 
 /** `E2E_ONBOARDING=1` (live mode only): the provider-onboarding run — see env/onboarding.env. */
+/**
+ * Viva is PARKED as a product (founder 2026-12-08, `PARKED_PROVIDERS` in @repo/data), so its e2e
+ * tests are excluded by default: the `viva` project, the Viva Cloud Terminal specs and the Viva
+ * rail of the failure specs. The tests stay in the repo; `E2E_VIVA=1` runs them again (the stub
+ * rail still works — seeds write `Site.paymentProvider = 'viva'` directly).
+ */
+export const VIVA_PARKED_REASON = 'Viva is parked (2026-12-08): its e2e tests are excluded — run them with E2E_VIVA=1'
+export function vivaIncluded(): boolean {
+  return process.env.E2E_VIVA === '1'
+}
+
 export function isOnboardingRun(): boolean {
   return process.env.E2E_ONBOARDING === '1'
 }
