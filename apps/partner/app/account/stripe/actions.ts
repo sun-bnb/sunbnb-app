@@ -16,7 +16,7 @@ import {
   type AccountSnapshot,
   type BusinessProfileInput,
 } from '@repo/data/stripe'
-import { syncEffectiveProviderSafe } from '@/app/api/_lib/sync-effective-provider'
+import { reselectAfterDisconnect, syncEffectiveProviderSafe } from '@/app/api/_lib/sync-effective-provider'
 
 export type StripeActionResult =
   | { status: 'ok'; snapshot: AccountSnapshot }
@@ -367,8 +367,11 @@ export async function disconnectStripe(): Promise<{ status: 'ok' } | { status: '
         stripeConnectConnectedAt: null,
       },
     })
+    // Selected provider removed + another one ready -> move the selection, then let the venues follow.
+    await reselectAfterDisconnect(userId, 'stripe')
     await syncEffectiveProviderSafe(userId)
     revalidatePath('/account/stripe')
+    revalidatePath('/account/payments')
     return { status: 'ok' }
   } catch (err) {
     console.error('[Stripe] disconnect failed:', err)

@@ -6,6 +6,7 @@ import prisma from '@repo/data/PrismaCient'
 import { calculateTabTotal } from '@repo/data/payment'
 import { checkFoodOrderingAllowed } from '@repo/data/plan-gate'
 import { isValidEntityId } from '@/app/api/_lib/payment-ids'
+import { effectiveProviderForRestaurant, RESTAURANT_PROVIDER_SELECT } from '@/app/api/_lib/restaurant-provider'
 import {
   ORDER_COMPLETE,
   TAB_OPEN,
@@ -444,7 +445,7 @@ export interface DineContext {
     number: number
     label: string | null
   }
-  /** Effective payment provider: linked site's, else the standalone restaurant's PartnerAccount selection. */
+  /** Effective payment provider: linked site's, else derived from the standalone restaurant's PartnerAccount readiness. */
   paymentProvider: string
   products: Array<{
     id: string
@@ -500,7 +501,7 @@ export async function getDineContext(tableId: string): Promise<GetDineContextRes
           name: true,
           dineInEnabled: true,
           siteId: true,
-          partnerAccount: { select: { paymentProvider: true } },
+          partnerAccount: { select: RESTAURANT_PROVIDER_SELECT },
         },
       },
     },
@@ -527,7 +528,7 @@ export async function getDineContext(tableId: string): Promise<GetDineContextRes
     })
     paymentProvider = linked?.paymentProvider ?? 'mollie'
   } else {
-    paymentProvider = table.restaurant.partnerAccount?.paymentProvider ?? 'mollie'
+    paymentProvider = effectiveProviderForRestaurant(table.restaurant.partnerAccount)
   }
 
   // ── Menu ─────────────────────────────────────────────────────────────────

@@ -7,6 +7,7 @@ import { isParkedProvider, offeredProviders } from '@repo/data/payment-providers
 import { retrieveAccountSnapshot, snapshotToColumns } from '@repo/data/stripe'
 import {
   READINESS_SELECT,
+  effectiveProviderFor,
   isSelectableProvider,
   providerReadiness,
   selectedProvider,
@@ -97,14 +98,28 @@ export async function GET() {
   // offered provider (Mollie), so the banner prompts a real, selectable provider.
   const unparked = (p: SelectableProvider): SelectableProvider => (isParkedProvider(p) ? (offeredProviders()[0] ?? 'mollie') : p)
   const selected = unparked(selectedProvider(readinessAccount))
-  const firstSite = account
-    ? await prisma.site.findFirst({
-        where: { userId: session.user.id },
-        orderBy: { createdAt: 'asc' },
-        select: { paymentProvider: true },
-      })
-    : null
-  const provider = isSelectableProvider(firstSite?.paymentProvider) ? unparked(firstSite.paymentProvider) : selected
+  const readFirstSite = () =>
+    prisma.site.findFirst({
+      where: { userId: session.user.id },
+      orderBy: { createdAt: 'asc' },
+      select: { paymentProvider: true },
+    })
+  let firstSite = account ? await readFirstSite() : null
+  // Self-heal: a provider can vanish without any of the syncing paths above running (e.g. Mollie
+  // clears a dead refresh token inside `getValidMollieToken`). If the stored effective provider
+  // is no longer what `effectiveProviderFor` would pick, let the sites follow (idempotent).
+  const storedEffective = firstSite?.paymentProvider ?? null
+  if (account && isSelectableProvider(storedEffective) && effectiveProviderFor(readinessAccount, storedEffective) !== storedEffective) {
+    await syncEffectiveProviderSafe(session.user.id)
+    firstSite = await readFirstSite()
+  }
+  // The stored `Site.paymentProvider` IS the effective provider; with no site yet, ask the same
+  // rule the sync uses (never a private one).
+  const provider = unparked(
+    isSelectableProvider(firstSite?.paymentProvider)
+      ? firstSite.paymentProvider
+      : effectiveProviderFor(readinessAccount, null),
+  )
 
   return NextResponse.json({
     hasAccount: !!account?.company,

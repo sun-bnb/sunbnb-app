@@ -81,6 +81,7 @@ describe('stripe readiness', () => {
 
 describe('selection + effective provider', () => {
   const mollieReady = { hasMollieToken: true, mollieOnboardingStatus: 'completed' }
+  const vivaReady = { vivaAccountId: 'v1', vivaMerchantId: 'm1', vivaVerificationStatus: 'verified' }
   const stripeReady = { stripeConnectAccountId: 'acct_1', stripeConnectChargesEnabled: true }
 
   it('isSelectableProvider / selectedProvider', () => {
@@ -101,9 +102,32 @@ describe('selection + effective provider', () => {
   it('neither ready → selected', () => {
     expect(effectiveProviderFor(acc({ paymentProvider: 'stripe' }), 'mollie')).toBe('stripe')
   })
-  it('previous not selectable → selected', () => {
-    expect(effectiveProviderFor(acc({ paymentProvider: 'stripe', ...mollieReady }), 'demo')).toBe('stripe')
-    expect(effectiveProviderFor(acc({ paymentProvider: 'stripe', ...mollieReady }), null)).toBe('stripe')
+  it('previous not selectable → falls through to the first ready offered provider, else the selection', () => {
+    expect(effectiveProviderFor(acc({ paymentProvider: 'stripe', ...mollieReady }), 'demo')).toBe('mollie')
+    expect(effectiveProviderFor(acc({ paymentProvider: 'stripe' }), 'demo')).toBe('stripe')
+  })
+  it('selected + previous not ready, another offered provider ready → that one (the fallback)', () => {
+    expect(effectiveProviderFor(acc({ paymentProvider: 'mollie', ...stripeReady }), 'mollie')).toBe('stripe') // mollie disconnected
+    expect(effectiveProviderFor(acc({ paymentProvider: 'stripe', ...mollieReady }), 'stripe')).toBe('mollie')
+    expect(effectiveProviderFor(acc({ paymentProvider: 'stripe', ...mollieReady }), null)).toBe('mollie')
+  })
+  it('the fallback is the FIRST ready offered provider in display order', () => {
+    expect(effectiveProviderFor(acc({ paymentProvider: 'viva', ...mollieReady, ...stripeReady }), null)).toBe('mollie')
+  })
+  it('Viva ready but parked is never a fallback', () => {
+    expect(effectiveProviderFor(acc({ paymentProvider: 'mollie', ...vivaReady }), 'mollie')).toBe('mollie')
+    expect(effectiveProviderFor(acc({ paymentProvider: 'stripe', ...vivaReady }), null)).toBe('stripe')
+    // ...but a ready Mollie still beats it
+    expect(effectiveProviderFor(acc({ paymentProvider: 'stripe', ...vivaReady, ...mollieReady }), null)).toBe('mollie')
+  })
+  it('a provider not available in the partner country is not a fallback', () => {
+    // Stripe is not offered in IS (Mollie is); a ready Stripe there must not be picked
+    expect(effectiveProviderFor(acc({ country: 'IS', paymentProvider: 'mollie', ...stripeReady }), null)).toBe('mollie')
+    expect(effectiveProviderFor(acc({ country: null, paymentProvider: 'mollie', ...stripeReady }), null)).toBe('mollie')
+  })
+  it('nothing ready anywhere → the selection', () => {
+    expect(effectiveProviderFor(acc({ paymentProvider: 'stripe' }), 'mollie')).toBe('stripe')
+    expect(effectiveProviderFor(acc({ paymentProvider: 'mollie' }), null)).toBe('mollie')
   })
   it('legacy null selection → mollie', () => {
     expect(effectiveProviderFor(acc({ paymentProvider: null }), null)).toBe('mollie')

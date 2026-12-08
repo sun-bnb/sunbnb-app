@@ -201,3 +201,58 @@ describe('refreshMollieTokens', () => {
     expect(mockSync).toHaveBeenCalledWith(OWNER_ID)
   })
 })
+
+// ─── disconnect -> re-select + effective-provider fallback ──────────────────
+
+describe('disconnectMollie — selection follows to the other ready provider', () => {
+  const READY_STRIPE = {
+    country: 'ES',
+    stripeConnectAccountId: 'acct_1',
+    stripeConnectChargesEnabled: true,
+    stripeConnectOnboardingStatus: 'complete',
+  }
+  const update = () => vi.mocked(prisma.partnerAccount.update)
+  const selectionWrites = () => update().mock.calls.filter((c) => 'paymentProvider' in (c[0] as any).data)
+
+  beforeEach(() => {
+    mockAuth.mockResolvedValue({ user: { id: OWNER_ID } } as any)
+    update().mockResolvedValue({} as any)
+  })
+
+  it('selected Mollie + Stripe ready -> selection moves to Stripe, THEN the sites sync', async () => {
+    vi.mocked(prisma.partnerAccount.findUnique).mockResolvedValue({ ...READY_STRIPE, paymentProvider: 'mollie' } as any)
+    expect(await disconnectMollie()).toEqual({ status: 'ok' })
+    expect(selectionWrites()).toHaveLength(1)
+    expect(selectionWrites()[0][0]).toEqual({ where: { userId: OWNER_ID }, data: { paymentProvider: 'stripe' } })
+    expect(mockSync).toHaveBeenCalledWith(OWNER_ID)
+    expect(update().mock.invocationCallOrder.at(-1)!).toBeLessThan(mockSync.mock.invocationCallOrder[0])
+  })
+
+  it('legacy null selection counts as Mollie', async () => {
+    vi.mocked(prisma.partnerAccount.findUnique).mockResolvedValue({ ...READY_STRIPE, paymentProvider: null } as any)
+    await disconnectMollie()
+    expect(selectionWrites()).toHaveLength(1)
+  })
+
+  it('selected Mollie, nothing else ready -> selection unchanged, sync still runs', async () => {
+    vi.mocked(prisma.partnerAccount.findUnique).mockResolvedValue({
+      country: 'ES', paymentProvider: 'mollie', stripeConnectAccountId: 'acct_1', stripeConnectChargesEnabled: false,
+    } as any)
+    await disconnectMollie()
+    expect(selectionWrites()).toHaveLength(0)
+    expect(mockSync).toHaveBeenCalledWith(OWNER_ID)
+  })
+
+  it('Stripe ready but NOT offered in the partner\'s country -> selection unchanged', async () => {
+    vi.mocked(prisma.partnerAccount.findUnique).mockResolvedValue({ ...READY_STRIPE, country: 'IS', paymentProvider: 'mollie' } as any)
+    await disconnectMollie()
+    expect(selectionWrites()).toHaveLength(0)
+  })
+
+  it('disconnecting a NON-selected Mollie leaves the selection alone', async () => {
+    vi.mocked(prisma.partnerAccount.findUnique).mockResolvedValue({ ...READY_STRIPE, paymentProvider: 'stripe' } as any)
+    await disconnectMollie()
+    expect(selectionWrites()).toHaveLength(0)
+    expect(mockSync).toHaveBeenCalledWith(OWNER_ID)
+  })
+})

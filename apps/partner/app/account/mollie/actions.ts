@@ -5,7 +5,7 @@ import { auth } from '@/app/auth'
 import prisma from '@repo/data/PrismaCient'
 import { getValidMollieToken } from '@repo/data/mollie-tokens'
 import { fetchMollieProfile } from '@/app/api/_lib/mollie'
-import { syncEffectiveProviderSafe } from '@/app/api/_lib/sync-effective-provider'
+import { reselectAfterDisconnect, syncEffectiveProviderSafe } from '@/app/api/_lib/sync-effective-provider'
 
 /**
  * Disconnect the partner's Mollie account.
@@ -26,8 +26,11 @@ export async function disconnectMollie() {
     },
   })
 
+  // Selected provider removed + another one ready -> move the selection, then let the venues follow.
+  await reselectAfterDisconnect(session.user.id, 'mollie')
   await syncEffectiveProviderSafe(session.user.id)
   revalidatePath('/account/mollie')
+  revalidatePath('/account/payments')
   return { status: 'ok' }
 }
 

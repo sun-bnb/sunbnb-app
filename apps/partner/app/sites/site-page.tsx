@@ -5,7 +5,7 @@ import { resolveServiceFee } from '@repo/data/payment'
 import {
   isSelectableProvider,
   providerReadiness,
-  selectedProvider,
+  effectiveProviderFor,
   toReadinessAccount,
 } from '@repo/data/payment-providers/readiness'
 import { availabilityFor } from '@repo/data/payment-providers/availability'
@@ -99,7 +99,7 @@ export default async function SitePage(
     const readinessAccount = toReadinessAccount(ctx.partnerAccount ?? {})
     const effectiveProvider = isSelectableProvider(site.paymentProvider)
       ? site.paymentProvider
-      : selectedProvider(readinessAccount)
+      : effectiveProviderFor(readinessAccount, null)
     site.paymentReadiness = providerReadiness(readinessAccount, effectiveProvider)
     site.cardPresent = availabilityFor(effectiveProvider, readinessAccount.country).cardPresent
 

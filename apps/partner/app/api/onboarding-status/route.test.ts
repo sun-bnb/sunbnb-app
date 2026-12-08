@@ -224,6 +224,33 @@ describe('GET /api/onboarding-status', () => {
       expect(JSON.stringify(data)).not.toMatch(/viva/i)
     })
 
+    it('self-heals: a stored effective provider that is no longer ready triggers a sync and is re-read', async () => {
+      mockAuth.mockResolvedValue({ user: { id: USER_ID } } as any)
+      // Mollie token was cleared by a dead refresh token (no sync ran); Stripe is ready.
+      mockAccountFindUnique.mockResolvedValue({
+        company: 'Acme', country: 'ES', paymentProvider: 'mollie', mollieAccessToken: null,
+        stripeConnectAccountId: 'acct_1', stripeConnectChargesEnabled: true, stripeConnectOnboardingStatus: 'complete',
+      } as any)
+      mockSiteFindFirst
+        .mockResolvedValueOnce({ paymentProvider: 'mollie' } as any)
+        .mockResolvedValueOnce({ paymentProvider: 'stripe' } as any) // after the sync
+      const data = await (await GET()).json()
+      expect(mockSync).toHaveBeenCalledWith(USER_ID)
+      expect(data.provider).toBe('stripe')
+      expect(data.selected).toBe('mollie')
+      expect(data.selectedDiffersFromEffective).toBe(true)
+    })
+
+    it('does not sync when the stored effective provider is already what the rule picks', async () => {
+      mockAuth.mockResolvedValue({ user: { id: USER_ID } } as any)
+      mockAccountFindUnique.mockResolvedValue({
+        company: 'Acme', country: 'ES', paymentProvider: 'mollie', mollieAccessToken: 'tok', mollieOnboardingStatus: 'completed',
+      } as any)
+      mockSiteFindFirst.mockResolvedValue({ paymentProvider: 'mollie' } as any)
+      await GET()
+      expect(mockSync).not.toHaveBeenCalled()
+    })
+
     it('falls back to the selected provider when the account has no site', async () => {
       mockAuth.mockResolvedValue({ user: { id: USER_ID } } as any)
       mockAccountFindUnique.mockResolvedValue({ company: 'Acme', paymentProvider: 'stripe' } as any)

@@ -173,6 +173,60 @@ describe('POST /api/payment/create', () => {
       expect(res.status).toBe(200)
       expect(mockCreate.mock.calls[0]![0].provider).toBe('stripe')
     })
+    it('standalone restaurant with selected-but-disconnected Mollie and ready Stripe checks out on Stripe', async () => {
+      vi.mocked(prisma.tableTab.findUnique).mockResolvedValue({
+        siteId: null,
+        restaurant: {
+          siteId: null,
+          partnerAccount: {
+            country: 'ES',
+            paymentProvider: 'mollie',
+            mollieAccessToken: null,
+            stripeConnectAccountId: 'acct_1',
+            stripeConnectChargesEnabled: true,
+          },
+        },
+      } as any)
+      const res = await POST(req(tabBody))
+      expect(res.status).toBe(200)
+      expect(mockCreate.mock.calls[0]![0].provider).toBe('stripe')
+    })
+    it('standalone table-deposit falls back the same way, ignoring a client-supplied provider', async () => {
+      vi.mocked(prisma.tableReservation.findUnique).mockResolvedValue({
+        userId: null,
+        anonId: ANON,
+        restaurant: {
+          siteId: null,
+          partnerAccount: {
+            country: 'ES',
+            paymentProvider: 'mollie',
+            mollieAccessToken: null,
+            stripeConnectAccountId: 'acct_1',
+            stripeConnectChargesEnabled: true,
+          },
+        },
+      } as any)
+      const res = await POST(
+        req({ kind: 'table-deposit', tableReservationId: RES_ID, anonId: ANON, redirectUrl: REDIRECT, provider: 'mollie' }),
+      )
+      expect(res.status).toBe(200)
+      expect(mockCreate.mock.calls[0]![0].provider).toBe('stripe')
+    })
+    it('standalone restaurant with nothing ready keeps the selection and surfaces the not-ready error', async () => {
+      vi.mocked(prisma.tableTab.findUnique).mockResolvedValue({
+        siteId: null,
+        restaurant: {
+          siteId: null,
+          partnerAccount: { country: 'ES', paymentProvider: 'stripe', mollieAccessToken: null, stripeConnectAccountId: null },
+        },
+      } as any)
+      mockCreate.mockResolvedValue({ status: 'error', reason: 'provider_not_ready', error: 'x' })
+      const res = await POST(req(tabBody))
+      expect(mockCreate.mock.calls[0]![0].provider).toBe('stripe')
+      expect(res.status).toBe(400)
+      expect((await res.json()).error).toMatch(/not finished setting up payments/)
+      expect(mockRelease).toHaveBeenCalledWith(TAB_ID)
+    })
     it('releases the claim on a non-provider_error failure', async () => {
       mockCreate.mockResolvedValue({ status: 'error', reason: 'provider_unavailable', error: 'x' })
       await POST(req(tabBody))

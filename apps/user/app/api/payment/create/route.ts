@@ -25,6 +25,7 @@ import { NextRequest } from 'next/server'
 import { getRequestIdentity, verifyOwnership } from '@/app/api/_lib/auth'
 import { isValidEntityId } from '@/app/api/_lib/payment-ids'
 import { isFlagEnabled } from '@/app/flags'
+import { effectiveProviderForRestaurant, RESTAURANT_PROVIDER_SELECT } from '@/app/api/_lib/restaurant-provider'
 
 const KINDS: readonly CheckoutKind[] = ['reservation', 'order', 'rental', 'tab', 'table-deposit']
 
@@ -38,14 +39,18 @@ async function providerForSite(siteId: string | null | undefined): Promise<strin
   return site?.paymentProvider ?? 'mollie'
 }
 
-/** Linked site's effective provider; standalone restaurant (no site) -> its PartnerAccount's selection. */
+/**
+ * Linked site's effective provider; standalone restaurant (no site) -> derived from its
+ * PartnerAccount's readiness via `effectiveProviderFor` (same fallback venues get), never the raw
+ * selection.
+ */
 async function providerForRestaurant(
   directSiteId: string | null | undefined,
-  restaurant: { siteId: string | null; partnerAccount: { paymentProvider: string | null } | null } | null | undefined,
+  restaurant: { siteId: string | null; partnerAccount: Parameters<typeof effectiveProviderForRestaurant>[0] } | null | undefined,
 ): Promise<string> {
   const siteId = directSiteId ?? restaurant?.siteId
   if (siteId) return providerForSite(siteId)
-  return restaurant?.partnerAccount?.paymentProvider ?? 'mollie'
+  return effectiveProviderForRestaurant(restaurant?.partnerAccount)
 }
 
 export async function POST(request: NextRequest) {
@@ -137,7 +142,7 @@ export async function POST(request: NextRequest) {
         where: { id: ids.tabId! },
         select: {
           siteId: true,
-          restaurant: { select: { siteId: true, partnerAccount: { select: { paymentProvider: true } } } },
+          restaurant: { select: { siteId: true, partnerAccount: { select: RESTAURANT_PROVIDER_SELECT } } },
         },
       })
       if (!tab) return bail('Tab not found', 404)
@@ -172,7 +177,7 @@ export async function POST(request: NextRequest) {
           select: {
             userId: true,
             anonId: true,
-            restaurant: { select: { siteId: true, partnerAccount: { select: { paymentProvider: true } } } },
+            restaurant: { select: { siteId: true, partnerAccount: { select: RESTAURANT_PROVIDER_SELECT } } },
           },
         })
         if (!tr) return err('Reservation not found', 404)

@@ -73,6 +73,22 @@ describe('POST /api/stripe-connect/webhook', () => {
     expect(syncEffectiveProvider).toHaveBeenCalledWith('u1')
   })
 
+  it('a restriction (charges disabled) syncs the sites but never touches the partner\'s SELECTION', async () => {
+    constructEvent.mockReturnValue({ type: 'account.updated', account: 'acct_1', data: { object: account } })
+    findUnique.mockResolvedValue({ userId: 'u1' } as any)
+    retrieve.mockResolvedValue({
+      ...account,
+      charges_enabled: false,
+      requirements: { currently_due: ['x'], eventually_due: [], past_due: ['x'], errors: [], disabled_reason: 'requirements.past_due' },
+    })
+    expect((await POST(req())).status).toBe(200)
+    expect(update).toHaveBeenCalledTimes(1)
+    const data = update.mock.calls[0][0].data as Record<string, unknown>
+    expect(data.stripeConnectChargesEnabled).toBe(false)
+    expect(data).not.toHaveProperty('paymentProvider') // only the effective provider may fall back
+    expect(syncEffectiveProvider).toHaveBeenCalledWith('u1')
+  })
+
   it('capability.updated re-retrieves the account', async () => {
     constructEvent.mockReturnValue({ type: 'capability.updated', account: 'acct_1', data: { object: { id: 'card_payments' } } })
     findUnique.mockResolvedValue({ userId: 'u1' } as any)

@@ -7,6 +7,7 @@
  * copies the token itself.
  */
 import type { SelectableProvider } from '../payment-refs'
+import { availabilityFor, offeredProviders } from './availability'
 
 export interface ReadinessAccount {
   country: string | null
@@ -144,9 +145,14 @@ export function providerReadiness(account: ReadinessAccount, provider: Selectabl
 }
 
 /**
- * Which provider a venue's sites should currently charge through. The selected one
- * once it is ready; until then keep the previous effective one if it still works
- * (so switching never strands a venue mid-onboarding); else the selection.
+ * Which provider a venue's sites should currently charge through:
+ *   1. the SELECTED provider once it is ready;
+ *   2. else the previous effective one while it still works (switching never strands a venue
+ *      mid-onboarding);
+ *   3. else the first READY provider that is offered (parked ones never) and available in the
+ *      partner's country, in display order - so disconnecting the provider a venue is on while
+ *      another one is connected does not leave its paid bookings pointed at a dead rail;
+ *   4. else the selection (nothing works anywhere; unchanged).
  */
 export function effectiveProviderFor(
   account: ReadinessAccount,
@@ -157,5 +163,8 @@ export function effectiveProviderFor(
   if (isSelectableProvider(previousEffective) && providerReadiness(account, previousEffective).ready) {
     return previousEffective
   }
-  return sel
+  const fallback = offeredProviders().find(
+    (p) => availabilityFor(p, account.country).online && providerReadiness(account, p).ready
+  )
+  return fallback ?? sel
 }

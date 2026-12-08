@@ -522,3 +522,33 @@ describe('Stripe status persistence per onboarding status', () => {
     expect((update.mock.calls[0][0].data as any).stripeConnectRequirementsDue).toEqual(['a', 'b', 'c'])
   })
 })
+
+describe('disconnectStripe — selection follows to the other ready provider', () => {
+  const READY_MOLLIE = { country: 'ES', mollieAccessToken: 'tok', mollieOnboardingStatus: 'completed' }
+  const selectionWrites = () => update.mock.calls.filter((c) => 'paymentProvider' in (c[0] as any).data)
+
+  it('selected Stripe + Mollie ready -> selection moves to Mollie, THEN the sites sync', async () => {
+    signIn()
+    findUnique.mockResolvedValue({ ...READY_MOLLIE, paymentProvider: 'stripe' } as any)
+    expect(await disconnectStripe()).toEqual({ status: 'ok' })
+    expect(selectionWrites()).toHaveLength(1)
+    expect(selectionWrites()[0][0]).toEqual({ where: { userId: 'u1' }, data: { paymentProvider: 'mollie' } })
+    expect(syncEffectiveProvider).toHaveBeenCalledWith('u1')
+    expect(update.mock.invocationCallOrder.at(-1)!).toBeLessThan(vi.mocked(syncEffectiveProvider).mock.invocationCallOrder[0])
+  })
+
+  it('selected Stripe, nothing else ready -> selection unchanged, sync still runs', async () => {
+    signIn()
+    findUnique.mockResolvedValue({ country: 'ES', paymentProvider: 'stripe', mollieAccessToken: 'tok', mollieOnboardingStatus: 'needs-data' } as any)
+    await disconnectStripe()
+    expect(selectionWrites()).toHaveLength(0)
+    expect(syncEffectiveProvider).toHaveBeenCalledWith('u1')
+  })
+
+  it('disconnecting a NON-selected Stripe leaves the selection alone', async () => {
+    signIn()
+    findUnique.mockResolvedValue({ ...READY_MOLLIE, paymentProvider: 'mollie' } as any)
+    await disconnectStripe()
+    expect(selectionWrites()).toHaveLength(0)
+  })
+})

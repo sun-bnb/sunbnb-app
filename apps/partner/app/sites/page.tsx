@@ -5,7 +5,7 @@ import {
   READINESS_SELECT,
   isSelectableProvider,
   providerReadiness,
-  selectedProvider,
+  effectiveProviderFor,
   toReadinessAccount,
 } from '@repo/data/payment-providers/readiness'
 import Link from 'next/link'
@@ -243,7 +243,7 @@ export default async function Sites() {
   const paymentsReadyFor = (provider: string | null | undefined) =>
     providerReadiness(
       readinessAccount,
-      isSelectableProvider(provider) ? provider : selectedProvider(readinessAccount)
+      isSelectableProvider(provider) ? provider : effectiveProviderFor(readinessAccount, null)
     ).ready
 
   return (

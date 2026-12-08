@@ -6,7 +6,7 @@
  */
 import prisma from '@repo/data/PrismaCient'
 import { availabilityFor, PROVIDER_LABELS } from '@repo/data/payment-providers/availability'
-import { isSelectableProvider, providerReadiness, READINESS_SELECT, selectedProvider, toReadinessAccount } from '@repo/data/payment-providers/readiness'
+import { effectiveProviderFor, isSelectableProvider, providerReadiness, READINESS_SELECT, selectedProvider, toReadinessAccount } from '@repo/data/payment-providers/readiness'
 import { getSiteItemCounts } from '@/app/sites/[id]/item-counts'
 import type { InspectProvider } from './types'
 
@@ -74,7 +74,7 @@ export const readinessProvider: InspectProvider = {
     if (account) {
       const acc = toReadinessAccount(account)
       const selected = selectedProvider(acc)
-      const effective = isSelectableProvider(site.paymentProvider) ? site.paymentProvider : selected
+      const effective = isSelectableProvider(site.paymentProvider) ? site.paymentProvider : effectiveProviderFor(acc, null)
       const r = providerReadiness(acc, effective)
       const avail = availabilityFor(effective, acc.country)
       paymentReady = r.ready
