@@ -360,16 +360,19 @@ describe('refunds (D4: the fee is refunded only on a FULL refund)', () => {
     expect(r.creditNote).toMatchObject({ status: 'created' })
     expect(r.venueCredit).toEqual({ status: 'not-applicable' })
     expect(credit).not.toHaveBeenCalled()
-    // only the fee invoice is credited; the venue's processing-only invoice is untouched
-    expect(await prisma.invoice.count({ where: { reservationId: res.id, creditsInvoiceId: { not: null } } })).toBe(1)
+    // PLATFORM side: only the fee invoice is credited; the venue's processing-only invoice is untouched
+    expect(await prisma.invoice.count({ where: { reservationId: res.id, issuerType: 'PLATFORM', creditsInvoiceId: { not: null } } })).toBe(1)
+    // and the venue's own PARTNER invoice is credited once (partner-credit-note.integration.test.ts)
+    expect(await prisma.invoice.count({ where: { reservationId: res.id, issuerType: 'PARTNER', creditsInvoiceId: { not: null } } })).toBe(1)
   })
 
-  it('a LEGACY payable is untouched by the guest-fee refund path', async () => {
+  it('a LEGACY payable gets no fee credit / venue credit; only its PARTNER invoice is credited, its B2B commission stands', async () => {
     const { res } = await reservation(undefined, { paymentRef: 'tr_leg2', status: 'processing' })
     await processConfirmedReservation(res.id)
     expect(await findGuestFeePayable('tr_leg2')).toBeNull()
     expect(await settleGuestFeeRefund('tr_leg2', { full: true }, { credit: vi.fn() })).toMatchObject({ status: 'skipped' })
-    expect(await prisma.invoice.count({ where: { reservationId: res.id, creditsInvoiceId: { not: null } } })).toBe(0)
+    expect(await prisma.invoice.count({ where: { reservationId: res.id, issuerType: 'PLATFORM', creditsInvoiceId: { not: null } } })).toBe(0)
+    expect(await prisma.invoice.count({ where: { reservationId: res.id, issuerType: 'PARTNER', creditsInvoiceId: { not: null } } })).toBe(1)
   })
 
   it('cap ledger: a partial refund of a guest-fee payable never reverses; a full Mollie refund does', async () => {

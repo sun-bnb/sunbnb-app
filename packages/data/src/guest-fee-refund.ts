@@ -12,8 +12,11 @@
  *   balance (`creditCustomerBalance`), idempotent per payment.
  * - Every provider: a credit note (negative PLATFORM invoice, `R` series) against the guest-fee
  *   invoice, so collected - refunded === invoiced - credited.
+ * - Every payable, guest-fee or legacy: a credit note (negative PARTNER invoice, `PARTNER-CN-`
+ *   series) against each of the venue's own PARTNER invoices (`settlePartnerCreditNotes`).
  *
- * A legacy payable (`guestServiceFee` NULL) is untouched: nothing here applies to it.
+ * A legacy payable (`guestServiceFee` NULL) gets only the PARTNER credit note: no fee invoice,
+ * no venue balance credit, and its B2B commission invoice is left standing.
  * `settleGuestFeeRefund` never throws: the money has already moved at the provider, so failures
  * are logged and reported in the result for reconciliation.
  */
@@ -29,7 +32,7 @@ import {
   PLATFORM_SERIES_PREFIX,
   SERIES_RECTIFICATIVA,
 } from './invoice-series'
-import { apportionCreditByVatRate } from './payment'
+import { apportionCreditByVatRate, issuePartnerCreditNotes, type PartnerCreditNotesResult } from './payment'
 import { INVOICE_RECIPIENT_GUEST, GUEST_FEE_PRODUCT_CODE } from './guest-fee'
 import { creditCustomerBalance } from './stripe/billing-credit'
 
@@ -242,9 +245,50 @@ export async function creditVenueForRefundedGuestFee(
   }
 }
 
+/**
+ * The PARTNER-invoice link of whatever payable currently holds `paymentRef` (guest-fee OR legacy,
+ * any kind, incl. a table deposit), or null. A payment that never became a payable (an orphan
+ * refund) has none: nothing was invoiced, so nothing is credited.
+ */
+export async function findPartnerInvoiceLink(
+  paymentRef: string,
+): Promise<Parameters<typeof issuePartnerCreditNotes>[0] | null> {
+  const reservation = await prisma.reservation.findFirst({ where: { paymentRef }, select: { id: true } })
+  if (reservation) return { reservationId: reservation.id }
+  if (await prisma.rentalBooking.findFirst({ where: { paymentRef }, select: { id: true } })) return { paymentRef }
+  const tab = await prisma.tableTab.findFirst({ where: { paymentRef }, select: { id: true } })
+  if (tab) return { tableTabId: tab.id }
+  const order = await prisma.order.findFirst({ where: { paymentRef }, select: { id: true } })
+  if (order) return { orderId: order.id }
+  const deposit = await prisma.tableReservation.findFirst({ where: { paymentRef }, select: { id: true } })
+  if (deposit) return { tableReservationId: deposit.id }
+  return null
+}
+
+/**
+ * A FULL refund of an invoiced payable ends with a credit note against each of the venue's PARTNER
+ * invoices for it (negative PARTNER invoice, `PARTNER-CN-` series, same hash chain). Idempotent;
+ * never throws. The legacy B2B commission invoice and the Stripe processing pass-through invoice
+ * are PLATFORM invoices and are NOT touched here (open founder / accountant decisions).
+ */
+export async function settlePartnerCreditNotes(
+  paymentRef: string,
+): Promise<PartnerCreditNotesResult | { error: string }> {
+  try {
+    const link = await findPartnerInvoiceLink(paymentRef)
+    if (!link) return { notes: [], skipped: 0 }
+    return await issuePartnerCreditNotes(link)
+  } catch (err) {
+    console.error('[guest-fee-refund] partner credit note failed', paymentRef, err)
+    return { error: err instanceof Error ? err.message : 'partner credit note failed' }
+  }
+}
+
 export interface GuestFeeRefundSettlement {
   status: 'settled' | 'skipped'
   reason?: 'partial' | 'not-guest-fee-payable'
+  /** Credit notes against the venue's PARTNER invoice(s) of the payable (every payable, legacy too). */
+  partnerCreditNotes?: PartnerCreditNotesResult | { error: string }
   creditNote?: GuestFeeCreditNoteResult | { status: 'error'; error: string }
   venueCredit?: VenueCreditResult | { status: 'not-applicable' }
 }
@@ -260,14 +304,16 @@ export async function settleGuestFeeRefund(
 ): Promise<GuestFeeRefundSettlement> {
   if (!paymentRef) return { status: 'skipped', reason: 'not-guest-fee-payable' }
   if (!opts.full) return { status: 'skipped', reason: 'partial' }
+  // Every full refund, guest-fee or legacy payable alike, credits the venue's own PARTNER invoice(s).
+  const partnerCreditNotes = await settlePartnerCreditNotes(paymentRef)
   let payable: GuestFeePayable | null
   try {
     payable = await findGuestFeePayable(paymentRef)
   } catch (err) {
     console.error('[guest-fee-refund] payable lookup failed', paymentRef, err)
-    return { status: 'skipped', reason: 'not-guest-fee-payable' }
+    return { status: 'skipped', reason: 'not-guest-fee-payable', partnerCreditNotes }
   }
-  if (!payable) return { status: 'skipped', reason: 'not-guest-fee-payable' }
+  if (!payable) return { status: 'skipped', reason: 'not-guest-fee-payable', partnerCreditNotes }
 
   let creditNote: GuestFeeRefundSettlement['creditNote']
   try {
@@ -281,5 +327,5 @@ export async function settleGuestFeeRefund(
     providerFromRef(paymentRef) === 'mollie'
       ? await creditVenueForRefundedGuestFee(payable, deps)
       : ({ status: 'not-applicable' } as const)
-  return { status: 'settled', creditNote, venueCredit }
+  return { status: 'settled', creditNote, venueCredit, partnerCreditNotes }
 }

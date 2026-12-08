@@ -171,7 +171,9 @@ tests/
   online/dine-in-tab.ts         # two rounds, claim, pay, receipt; the paid screen after the return
   online/rental.ts              # two items, one payment; the anonymous landing page
   online/table-deposit.ts       # deposit held, no fee (no platform cut on the payment), no invoice
-  online/refund.ts              # rental "Cancel booking" → full refund, GUEST credit note, stock freed;
+  online/refund.ts              # rental "Cancel booking" → full refund, GUEST credit note, stock freed; every online refund
+                                # also asserts `assertRefundCreditNotes` (one PARTNER credit note per PARTNER invoice, -R- series,
+                                # amounts cancel + the GUEST fee note; support/invariants.ts);
                                 # partner refund of an online sunbed booking (real rails only); 1 fixme
   online/qr-collect.ts          # staff "collect by QR" of a cash walk-in (sunbed + rental) on the venue's provider
                                 # (mollie + stripe; no viva thin file): paid; failed -> cash again + re-collect; staff abandon

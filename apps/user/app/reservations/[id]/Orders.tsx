@@ -4,6 +4,7 @@ import { useState, useEffect } from 'react'
 import { useSession } from 'next-auth/react'
 import { useTranslations } from 'next-intl'
 import { Invoice } from '@/app/types/types'
+import { pickSaleInvoices } from './invoices'
 import {
   ORDER_PENDING,
   ORDER_PROCESSING,
@@ -104,10 +105,9 @@ export default function Orders({ orders, reservationId }: { orders: OrderData[],
 
     // Consumer display: PARTNER invoice is the gross amount the consumer paid.
     // The PLATFORM invoice is a B2B commission billed to the partner — not shown here.
-    const partnerInvoice = selected.invoices?.find(i => i.issuerType === 'PARTNER')
-    const displayInvoice = partnerInvoice ?? selected.invoices?.[0]
+    const { partnerInvoice, guestFeeInvoice } = pickSaleInvoices(selected.invoices)
+    const displayInvoice = partnerInvoice ?? selected.invoices?.find(i => !i.creditsInvoiceId)
     // Track 035: the guest's own B2C Sunbnb service-fee invoice (PLATFORM -> GUEST) is part of what they paid.
-    const guestFeeInvoice = selected.invoices?.find(i => i.issuerType === 'PLATFORM' && i.recipientType === 'GUEST')
     const guestFee = guestFeeInvoice?.totalAmount ?? 0
 
     // A guest reads what they ordered and what it cost — prices are VAT-inclusive,

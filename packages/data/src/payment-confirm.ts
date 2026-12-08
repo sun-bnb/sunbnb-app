@@ -662,7 +662,8 @@ export async function settleRefundedByRef(ref: string): Promise<{ settled: boole
     const res = await settleGuestFeeRefund(ref, { full: true })
     const noteFailed = res.creditNote?.status === 'error'
     const creditFailed = res.venueCredit?.status === 'error'
-    settled = res.status === 'settled' && !noteFailed && !creditFailed
+    const partnerFailed = res.partnerCreditNotes != null && 'error' in res.partnerCreditNotes
+    settled = res.status === 'settled' && !noteFailed && !creditFailed && !partnerFailed
   } catch (err) {
     console.error('[payment-confirm] settleRefundedByRef failed', ref, err)
   }

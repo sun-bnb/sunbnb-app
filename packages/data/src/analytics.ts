@@ -316,7 +316,7 @@ export async function getRevenueByDay(
       invoicedAt: { gte: rangeStart, lt: rangeEndExcl },
       OR: [{ reservation: { siteId } }, { order: { siteId } }],
     },
-    select: { invoicedAt: true, totalAmount: true },
+    select: { invoicedAt: true, totalAmount: true, creditsInvoiceId: true },
   })
 
   const byDay = new Map<string, { revenue: number; count: number }>()
@@ -324,7 +324,9 @@ export async function getRevenueByDay(
     const key = siteDayKey(tz, inv.invoicedAt)
     const cur = byDay.get(key) ?? { revenue: 0, count: 0 }
     cur.revenue += inv.totalAmount
-    cur.count += 1
+    // A credit note (negative PARTNER invoice: cash refund or full online refund) nets the revenue
+    // but is not a sale, so it never inflates the sale count.
+    if (inv.creditsInvoiceId == null) cur.count += 1
     byDay.set(key, cur)
   }
 

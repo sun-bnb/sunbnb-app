@@ -66,6 +66,8 @@ export interface Invoice {
   issuerType?: string
   /** 'GUEST' on the Sunbnb service-fee invoice the guest paid (track 035); null otherwise. */
   recipientType?: string | null
+  /** Set on a credit note (refund); the id of the sale invoice it reverses. */
+  creditsInvoiceId?: string | null
   totalCharge: number
   totalTax: number
   totalAmount: number

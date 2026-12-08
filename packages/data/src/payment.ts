@@ -28,7 +28,7 @@ import { activeLaunchPromotion, isCommissionWaived, type PromotionState } from '
 import { stampPromotionClock } from './promotion-db'
 import prisma from '../index'
 import { markAttemptPaid } from './payment-attempt'
-import { ServiceFee, SubscriptionTier } from '@prisma/client'
+import { ServiceFee, SubscriptionTier, type Prisma } from '@prisma/client'
 import { getBusinessEntity, isPlatformIssuable, type BusinessEntity } from './business-entity'
 import { guestFeeInvoiceModel, guestTotal } from './guest-fee'
 import {
@@ -281,6 +281,27 @@ export function apportionCreditByVatRate(
   }
 
   const entries = Array.from(byRate.entries()).sort(([, a], [, b]) => b - a)
+
+  // A credit of the WHOLE original is its exact negative twin: carry each rate's stored base / VAT
+  // instead of re-deriving them from the summed gross, which can differ by a cent from the
+  // original's per-line roundings (a 2-booking rental group: 2 x 8.26 base vs 16.53).
+  if (Math.round(amount * 100) === Math.round(totalGross * 100)) {
+    const exact = new Map<number | null, { base: number; vat: number }>()
+    for (const line of lines) {
+      const cur = exact.get(line.vatRate) ?? { base: 0, vat: 0 }
+      cur.base += line.charge
+      cur.vat += line.tax
+      exact.set(line.vatRate, cur)
+    }
+    return entries
+      .map(([rate, gross]) => ({
+        vatRate: rate,
+        gross: round(gross),
+        base: round(exact.get(rate)!.base),
+        vat: round(exact.get(rate)!.vat),
+      }))
+      .filter((b) => b.gross !== 0)
+  }
 
   // Cents, so the remainder arithmetic is exact.
   const targetCents = Math.round(amount * 100)
@@ -1237,8 +1258,27 @@ export async function issueCashCreditNote(
   })
   if (!receipt) return { status: 'skipped', reason: 'no-receipt' }
 
-  const invoicedAt = opts?.invoicedAt ?? new Date()
+  return creditPartnerReceipt(receipt, {
+    amount: opts?.amount,
+    invoicedAt: opts?.invoicedAt ?? new Date(),
+    productCode: 'cash-refund-credit',
+    label: 'cash refund',
+  })
+}
 
+type PartnerReceipt = Prisma.InvoiceGetPayload<{ include: { invoiceLines: true } }>
+
+/**
+ * The shared credit-note writer behind `issueCashCreditNote` (cash refund of a walk-in receipt)
+ * and `issuePartnerCreditNotes` (full refund of an online payment). One transaction: the issuer's
+ * series lock first, then the balance check, so a concurrent / replayed call finds the committed
+ * credit and is a no-op ('fully-credited').
+ */
+async function creditPartnerReceipt(
+  receipt: PartnerReceipt,
+  opts: { amount?: number; invoicedAt: Date; productCode: string; label: string },
+): Promise<CashCreditNoteResult> {
+  const invoicedAt = opts.invoicedAt
   const result = await prisma.$transaction(async (tx) => {
     // Serialise this issuer BEFORE the balance check. The old comment claimed
     // the number lock below did this, but that lock was taken after the check —
@@ -1256,7 +1296,7 @@ export async function issueCashCreditNote(
     const creditable = round(receipt.totalAmount - alreadyCredited)
     if (creditable <= 0) return { status: 'skipped' as const, reason: 'fully-credited' as const }
 
-    const requested = opts?.amount !== undefined ? round(opts.amount) : creditable
+    const requested = opts.amount !== undefined ? round(opts.amount) : creditable
     if (requested <= 0) return { status: 'skipped' as const, reason: 'zero-amount' as const }
     const amount = Math.min(requested, creditable)
 
@@ -1271,8 +1311,11 @@ export async function issueCashCreditNote(
     // to what each contributed, with the remainder going to the largest bucket
     // so the parts always sum back to `amount` exactly.
     const buckets = apportionCreditByVatRate(receipt.invoiceLines, amount)
-    const baseAmount = round(buckets.reduce((sum, b) => sum + b.base, 0))
-    const vatAmount = round(buckets.reduce((sum, b) => sum + b.vat, 0))
+    // A whole-document credit mirrors the original's header too (its stored base / VAT), so sale +
+    // note net to exactly zero on every aggregate; a partial credit sums its buckets.
+    const whole = amount === receipt.totalAmount
+    const baseAmount = whole ? receipt.totalCharge : round(buckets.reduce((sum, b) => sum + b.base, 0))
+    const vatAmount = whole ? receipt.totalTax : round(buckets.reduce((sum, b) => sum + b.vat, 0))
 
     const creditNoteIdentityKey = receipt.accountId
     const creditNoteIdentity = await allocateInvoiceIdentity(tx, {
@@ -1287,7 +1330,11 @@ export async function issueCashCreditNote(
     const creditNote = await tx.invoice.create({
       data: {
         accountId: receipt.accountId,
-        reservationId,
+        reservationId: receipt.reservationId,
+        orderId: receipt.orderId,
+        tableTabId: receipt.tableTabId,
+        tableReservationId: receipt.tableReservationId,
+        paymentRef: receipt.paymentRef,
         creditsInvoiceId: receipt.id,
         totalCharge: -baseAmount,
         totalTax: -vatAmount,
@@ -1313,8 +1360,8 @@ export async function issueCashCreditNote(
           tax: -bucket.vat,
           amount: -bucket.gross,
           vatRate: bucket.vatRate,
-          productCode: 'cash-refund-credit',
-          description: `Credit note for ${receipt.invoiceNumber ?? receipt.id} — cash refund`,
+          productCode: opts.productCode,
+          description: `Credit note for ${receipt.invoiceNumber ?? receipt.id} — ${opts.label}`,
         },
       })
     }
@@ -1341,6 +1388,41 @@ export async function issueCashCreditNote(
   })
 
   return result
+}
+
+export type PartnerCreditNotesResult = { notes: Extract<CashCreditNoteResult, { status: 'created' }>[]; skipped: number }
+
+/**
+ * FULL refund of an online-paid payable: one credit note against EACH positive PARTNER invoice
+ * linked by `link` (exactly one field: `reservationId` | `orderId` | `tableTabId` |
+ * `tableReservationId` | `paymentRef` for a rental group). Per-rate VAT is carried from the
+ * invoice's own lines (orders / tabs are multi-rate). Idempotent: a replay, a webhook echo or a
+ * second refund path finds every invoice fully credited and writes nothing. A payable that was
+ * never invoiced (orphan refund, held deposit) has no PARTNER invoice and is a no-op.
+ * The legacy B2B commission and the Stripe processing invoices are PLATFORM and untouched.
+ */
+export async function issuePartnerCreditNotes(
+  link: { reservationId?: string; orderId?: string; tableTabId?: string; tableReservationId?: string; paymentRef?: string },
+  opts: { invoicedAt?: Date } = {},
+): Promise<PartnerCreditNotesResult> {
+  const entries = Object.entries(link).filter(([, v]) => v != null)
+  if (entries.length !== 1) throw new Error('issuePartnerCreditNotes needs exactly one link field')
+  const receipts = await prisma.invoice.findMany({
+    where: { ...link, issuerType: 'PARTNER', creditsInvoiceId: null, totalAmount: { gt: 0 } },
+    orderBy: { invoicedAt: 'asc' },
+    include: { invoiceLines: true },
+  })
+  const out: PartnerCreditNotesResult = { notes: [], skipped: 0 }
+  for (const receipt of receipts) {
+    const res = await creditPartnerReceipt(receipt, {
+      invoicedAt: opts.invoicedAt ?? new Date(),
+      productCode: 'refund-credit',
+      label: 'refund',
+    })
+    if (res.status === 'created') out.notes.push(res)
+    else out.skipped++
+  }
+  return out
 }
 
 // ─── Idempotent Rental Booking Processing ───────────────────────────────────

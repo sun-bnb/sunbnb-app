@@ -736,3 +736,59 @@ export async function assertOnboardingSettled(partnerUserId: string): Promise<vo
 
   expect(problems, `onboarding state of ${partnerUserId} is inconsistent`).toEqual([])
 }
+
+/**
+ * The books after a FULL refund of an ONLINE payment (the "refund -> credit notes" rule; not the
+ * cash walk-in rule, which `assertSettled` handles with its own single receipt credit):
+ *   - every PARTNER sale invoice has exactly ONE PARTNER credit note, linked by `creditsInvoiceId`,
+ *     totalling its negated amount (the pair cancels out), in the partner's own `-R-` series;
+ *   - the GUEST PLATFORM fee invoice (when there is a fee) has exactly one GUEST credit note, -fee;
+ *   - a credit note credits exactly one sale and no sale is credited twice; numbers are unique;
+ *   - nothing else is credited (no credit note against another PLATFORM invoice).
+ * `where` selects the payable's invoices (`{ paymentRef }`, `{ reservationId }`, `{ orderId }`, ...).
+ * Pass `fee` (the guest fee snapshot) to also pin the GUEST credit note; omit it to only require
+ * the pairing for whatever GUEST invoice exists.
+ */
+export async function assertRefundCreditNotes(
+  where: Record<string, unknown>,
+  opts: { venueAmount?: number; fee?: number } = {},
+): Promise<void> {
+  const all = await prisma.invoice.findMany({ where, orderBy: { createdAt: 'asc' } })
+  const sales = all.filter((i) => i.creditsInvoiceId === null)
+  const notes = all.filter((i) => i.creditsInvoiceId !== null)
+  const partnerSales = sales.filter((i) => i.issuerType === 'PARTNER')
+  const guestSales = sales.filter((i) => i.issuerType === 'PLATFORM' && i.recipientType === 'GUEST')
+
+  expect(partnerSales.length, 'refund books: at least one PARTNER sale invoice to credit').toBeGreaterThan(0)
+  if (opts.venueAmount !== undefined) {
+    expect(
+      partnerSales.reduce((sum, i) => sum + cents(i.totalAmount), 0),
+      'refund books: PARTNER sales = the venue amount (cents)',
+    ).toBe(cents(opts.venueAmount))
+  }
+  const pairs: [typeof sales, 'PARTNER' | 'GUEST'][] = [[partnerSales, 'PARTNER'], [guestSales, 'GUEST']]
+  for (const [group, who] of pairs) {
+    for (const sale of group) {
+      const credits = notes.filter((n) => n.creditsInvoiceId === sale.id)
+      expect(credits.length, `refund books: exactly one ${who} credit note against ${who} invoice ${sale.invoiceNumber}`).toBe(1)
+      const note = credits[0]!
+      expect(note.issuerType, `${who} credit note is issued by the same party as the sale`).toBe(sale.issuerType)
+      expect(note.recipientType ?? null, `${who} credit note keeps the sale's recipient`).toBe(sale.recipientType ?? null)
+      expect(cents(note.totalAmount), `${who} credit note = the negated sale total (cents)`).toBe(-cents(sale.totalAmount))
+      expect(cents(note.totalAmount) + cents(sale.totalAmount), `${who} sale + credit note cancel out`).toBe(0)
+      if (who === 'PARTNER') {
+        expect(note.invoiceNumber ?? '', 'PARTNER credit note is in the partner\'s own -R- series').toMatch(/-R-\d{4}-\d+$/)
+      }
+    }
+  }
+  if (opts.fee !== undefined) {
+    expect(guestSales.length, 'refund books: GUEST fee invoice iff fee > 0').toBe(opts.fee > 0 ? 1 : 0)
+    if (opts.fee > 0) expect(cents(guestSales[0]!.totalAmount)).toBe(cents(opts.fee))
+  }
+  const credited = new Set([...partnerSales, ...guestSales].map((i) => i.id))
+  for (const n of notes) expect(credited.has(n.creditsInvoiceId!), `credit note ${n.invoiceNumber} credits a PARTNER or GUEST sale`).toBe(true)
+  expect(notes.length, 'no credit note beyond one per credited sale').toBe(
+    partnerSales.length + guestSales.length,
+  )
+  expectUniqueNumbers(all, 'refund books')
+}

@@ -15,7 +15,7 @@ import { emailsTo } from '../../support/outbox'
 import { outboxAvailable, webhook } from '../../support/remote'
 import { railDriver, railReadiness, type Rail } from '../../support/providers/rail'
 import { cancelReservation, refundReservation } from '../../support/providers/terminal'
-import { assertSettled, publicAvailability, publicRentalAvailability } from '../../support/invariants'
+import { assertRefundCreditNotes, assertSettled, publicAvailability, publicRentalAvailability } from '../../support/invariants'
 
 /**
  * <rail> / refund — the FULL refund leg on an online rail.
@@ -112,6 +112,8 @@ export function refundSpecs(rail: Rail): void {
     expect(cents(guestCredit[0]!.totalAmount), 'credit note total = −fee (cents)').toBe(-cents(FEE))
     const numbers = invoices.map((i) => i.invoiceNumber)
     expect(new Set(numbers).size, 'invoice numbers are unique').toBe(numbers.length)
+    // The venue's own PARTNER invoice is credited too (one note, the amounts cancel out).
+    await assertRefundCreditNotes({ paymentRef: checkout.paymentRef }, { venueAmount: VENUE_TOTAL, fee: FEE })
 
     // ── One cancellation email ────────────────────────────────────────────────
     const outbox = outboxAvailable('one "Rental Cancelled" email')
@@ -199,6 +201,7 @@ export function refundSpecs(rail: Rail): void {
     expect(cents(guestCredit[0]!.totalAmount), 'credit note total = -fee (cents)').toBe(-cents(FEE))
     const numbers = invoices.map((i) => i.invoiceNumber)
     expect(new Set(numbers).size, 'invoice numbers are unique').toBe(numbers.length)
+    await assertRefundCreditNotes({ paymentRef: checkout.paymentRef }, { venueAmount: VENUE_TOTAL, fee: FEE })
 
     // The provider's refund event adds nothing and revives nothing.
     await webhook(driver, checkout.paymentRef, 'refunded')
@@ -272,8 +275,10 @@ export function refundSpecs(rail: Rail): void {
     )
     expect(guestCredit.length, 'the fee is credited to the guest, once').toBe(1)
     expect(cents(guestCredit[0]!.totalAmount), 'credit note total = −fee (cents)').toBe(-cents(SUNBED_FEE))
+    await assertRefundCreditNotes({ reservationId: reservation.id }, { venueAmount: SUNBED_PRICE, fee: SUNBED_FEE })
     // A second press refunds nothing more (idempotent).
     expect(await refundReservation(site.id, seats[0]!.id, key)).toMatchObject({ status: 'ok' })
+    await assertRefundCreditNotes({ reservationId: reservation.id }, { venueAmount: SUNBED_PRICE, fee: SUNBED_FEE })
     expect((await driver.read!(checkout.paymentRef)).refunded, 'still refunded exactly once').toBe(true)
 
     // Cancel frees the bed; the terminal status says the money went back.

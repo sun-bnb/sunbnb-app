@@ -34,11 +34,12 @@ What this playbook knows, by section. **Generated** from the entry headings and 
   - 2026-12-06 · Stripe payables carry a third invoice, and an open session hides its fee — payment, invoice, service-fee · track 036
   - 2026-12-06 · Stripe embedded onboarding — what the partner page lets you assert, and cleanup — partnerAccount · track 036
 - **Flakes & fixes** — _none yet_
-- **Rejected approaches** (4)
+- **Rejected approaches** (5)
   - 2026-12-05 · Fake provider servers for Mollie and Stripe — payment · track 036
   - 2026-12-06 · Stripe failure specs needed no spec change; the harness startup retry is the only flake source — payment · track 036
   - 2026-12-06 · Tap to Pay can be tested on the server leg only — payment · track 036
   - 2026-12-06 · Remote target: invoices of reservations/orders do not carry paymentRef; never networkidle on deployed pages — payment, invoice · track 036
+  - 2026-12-08 · Refund books are asserted by `assertRefundCreditNotes`, selected by the payable's own link — invoice, payment · track 036
 <!-- nav:end -->
 
 ## Harness & modes
@@ -317,3 +318,9 @@ tags: entities=payment,invoice · files=e2e/support/remote.ts,e2e/tests/online/r
 **Problem:** First `E2E_TARGET=test` run: `webhook()` timed out "real Stripe webhook confirms …" although the DB was right, because its default predicate counted invoices with `paymentRef = ref` and sunbed/F&B-order invoices link by `reservationId`/`orderId` (only tab and rental invoices carry a ref; deposits have none). `waitForLoadState('networkidle')` never settles on a deployed page (status polling + analytics). A dine-in "Review order" click landing before hydration was swallowed (4 min timeout, then green on retry).
 **Solution:** `paidEffectVisible(ref)` in `support/remote.ts`: attempt `paid` AND the payable (by `attempt.kind`) settled with invoices found by its own link. Wait for the real UI state (URL + "Paid" text) instead of networkidle; retry the click until its dialog opens (`expect(async…).toPass`).
 **Prevention:** Any remote-only wait keys off DB state per kind or a visible UI element, never network quiescence or `paymentRef` on invoices. A silent 4-minute test timeout with a half-finished UI in `error-context.md` is a swallowed pre-hydration click.
+
+### 2026-12-08: Refund books are asserted by `assertRefundCreditNotes`, selected by the payable's own link
+tags: entities=invoice, payment · files=e2e/support/invariants.ts,e2e/tests/online/refund.ts · track=036
+**Problem:** a full refund now writes a PARTNER credit note (venue's `-R-` series) besides the GUEST fee note; reservation/order invoices do not reliably carry `paymentRef`.
+**Solution:** `assertRefundCreditNotes(where, {venueAmount, fee})` takes an Invoice filter (`{ paymentRef }` for rentals, `{ reservationId }` for sunbeds): one note per PARTNER sale and per GUEST fee sale, negated totals, unique numbers. It is separate from `assertSettled` (which asserts the settled, pre-refund state) and cash refunds keep their own single-receipt rule.
+**Prevention:** call it after the refund AND after a repeated refund / late webhook to pin idempotency.

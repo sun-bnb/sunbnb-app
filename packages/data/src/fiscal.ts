@@ -129,10 +129,12 @@ export interface MonthlyFiscalReport {
    * Refunds that never became a credit note — source records flagged refunded
    * with no crediting document anywhere in the ledger.
    *
-   * A watchdog, not an accounting figure. Rentals and orders can only ever land
-   * here today: `issueCashCreditNote` covers reservations only. Anything here is
-   * money that moved without a document, which is exactly what a fiscal register
-   * must not hide.
+   * A watchdog, not an accounting figure. A full refund of an online payment
+   * credits the venue's PARTNER invoice (`issuePartnerCreditNotes`, every payable
+   * kind); only a refund with no PARTNER credit note lands here - historical
+   * refunds (never back-filled) and payables that were never invoiced. Anything
+   * here is money that moved without a document, which a fiscal register must
+   * not hide.
    */
   unInvoicedRefunds: { count: number; amount: number }
 
@@ -316,7 +318,7 @@ export async function getMonthlyFiscalReport(
         status: RENTAL_REFUNDED,
         createdAt: { gte: rangeStart, lt: rangeEnd },
       },
-      select: { paymentAmount: true },
+      select: { paymentAmount: true, paymentRef: true },
     }),
     prisma.order.findMany({
       where: {
@@ -324,29 +326,31 @@ export async function getMonthlyFiscalReport(
         status: ORDER_REFUNDED,
         createdAt: { gte: rangeStart, lt: rangeEnd },
       },
-      select: { paymentAmount: true },
+      select: { id: true, paymentAmount: true },
     }),
   ])
 
   // Which of those reservations DO have a credit note — searched across all time,
   // not just this window: a July sale refunded in August is fully documented, and
   // reporting it as un-invoiced in July would be a false alarm every month-end.
-  const refundedReservationIds = refundedReservations.map((r) => r.id)
-  const creditedReservationIds = new Set(
-    refundedReservationIds.length > 0
-      ? (
-          await prisma.invoice.findMany({
-            where: {
-              reservationId: { in: refundedReservationIds },
-              creditsInvoiceId: { not: null },
-            },
-            select: { reservationId: true },
-          })
-        )
-          .map((inv) => inv.reservationId)
-          .filter((id): id is string => id !== null)
-      : [],
-  )
+  // Only a PARTNER credit note counts: the guest-fee credit note (PLATFORM, same reservationId /
+  // orderId) rectifies Sunbnb's fee invoice, not the venue's sale, and must not mask a missing one.
+  const creditedBy = async (
+    field: 'reservationId' | 'orderId' | 'paymentRef',
+    values: string[],
+  ): Promise<Set<string>> => {
+    if (values.length === 0) return new Set()
+    const rows = await prisma.invoice.findMany({
+      where: { [field]: { in: values }, issuerType: 'PARTNER', creditsInvoiceId: { not: null } },
+      select: { [field]: true } as never,
+    })
+    return new Set(rows.map((r) => (r as Record<string, string | null>)[field]).filter((v): v is string => v !== null))
+  }
+  const [creditedReservationIds, creditedOrderIds, creditedRentalRefs] = await Promise.all([
+    creditedBy('reservationId', refundedReservations.map((r) => r.id)),
+    creditedBy('orderId', refundedOrders.map((o) => o.id)),
+    creditedBy('paymentRef', refundedRentals.map((r) => r.paymentRef).filter((r): r is string => r !== null)),
+  ])
 
   let unInvoicedCount = 0
   let unInvoicedAmount = 0
@@ -355,13 +359,15 @@ export async function getMonthlyFiscalReport(
     unInvoicedCount += 1
     unInvoicedAmount += r.paymentAmount ?? 0
   }
-  // Rentals and orders have no credit-note path at all yet, so every refunded one
-  // is by definition un-invoiced.
+  // A full refund of an online payment now credits the PARTNER invoice (rentals by their group
+  // paymentRef, orders by id); only a refund with no such document is un-invoiced.
   for (const r of refundedRentals) {
+    if (r.paymentRef && creditedRentalRefs.has(r.paymentRef)) continue
     unInvoicedCount += 1
     unInvoicedAmount += r.paymentAmount ?? 0
   }
   for (const o of refundedOrders) {
+    if (creditedOrderIds.has(o.id)) continue
     unInvoicedCount += 1
     unInvoicedAmount += o.paymentAmount ?? 0
   }

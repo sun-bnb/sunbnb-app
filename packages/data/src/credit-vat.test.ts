@@ -71,3 +71,26 @@ describe('apportionCreditByVatRate', () => {
     expect(Math.round(buckets[0]!.gross * 100)).toBe(5000)
   })
 })
+
+describe('apportionCreditByVatRate — a whole-document credit is the exact negative twin', () => {
+  it('carries each rate\'s stored base / VAT instead of re-deriving it from the summed gross', () => {
+    // Two 10.00 lines at 21%: stored base 8.26 each (16.52 total). Re-deriving from the 20.00
+    // gross would give 16.53 and leave the sale + note one cent apart.
+    const lines = [
+      { vatRate: 21, charge: 8.26, tax: 1.74, amount: 10 },
+      { vatRate: 21, charge: 8.26, tax: 1.74, amount: 10 },
+    ]
+    expect(apportionCreditByVatRate(lines, 20)).toEqual([{ vatRate: 21, gross: 20, base: 16.52, vat: 3.48 }])
+  })
+
+  it('keeps one exact bucket per rate for a multi-rate document', () => {
+    const lines = [
+      { vatRate: 10, charge: 9.09, tax: 0.91, amount: 10 },
+      { vatRate: 21, charge: 12.4, tax: 2.6, amount: 15 },
+    ]
+    const out = apportionCreditByVatRate(lines, 25)
+    expect(out).toHaveLength(2)
+    expect(out.find((b) => b.vatRate === 10)).toEqual({ vatRate: 10, gross: 10, base: 9.09, vat: 0.91 })
+    expect(out.find((b) => b.vatRate === 21)).toEqual({ vatRate: 21, gross: 15, base: 12.4, vat: 2.6 })
+  })
+})

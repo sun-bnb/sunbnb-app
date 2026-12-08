@@ -34,7 +34,8 @@ What this playbook knows, by section. **Generated** from the entry headings and 
   - 2026-07-10 · getMonthlySourceSummary — rental cash-walk-in status shares RESERVATION_PAID_IN_CASH — analytics, rental-booking, status-constants
   - 2026-07-10 · Order.paymentAmount — non-null only for post-payment status rows — order, analytics, fixtures
   - 2026-07-10 · getMonthlyFiscalReport — site scoping for rental invoices via paymentRef-set join — invoice, fiscal-report, rental-booking, vat
-- **Payments** (3)
+- **Payments** (4)
+  - 2026-12-08 · Full online refund credits the PARTNER invoice — hook is `settleGuestFeeRefund`, and a full credit must be the exact twin
   - 2026-12-08 · Staff QR collect is provider-neutral — `collect.ts`, and most of the Stripe path already existed
   - 2026-12-05 · Guest-paid service fee — one resolver, snapshot at charge, invoice the snapshot — guest-service-fee, invoice, refund, commission-cap · track 035
   - 2026-12-05 · PaymentAttempt claim — decide "live" from the payable; claim with createMany skipDuplicates; the ref goes on the attempt first — payment-attempt, checkout, reservation-machine, payment-ref · track 036
@@ -177,6 +178,11 @@ tags: entities=invoice,fiscal-report,rental-booking,vat · files=packages/data/s
 **Prevention:** `fiscal.ts` needs only `RENTAL_REFUNDED`/`ORDER_REFUNDED`; importing more trips `no-unused-vars` at `--max-warnings 0`.
 
 ## Payments
+
+### 2026-12-08: Full online refund credits the PARTNER invoice — hook is `settleGuestFeeRefund`, and a full credit must be the exact twin
+tags: credit-note, refund, partner-invoice, invoice, vat, fiscal, analytics, guest-fee · track 035
+
+Every full-refund path (`issueReservationRefund`, user `issueRefund`, `settleRefundedByRef`, orphan refunds) already ends in `settleGuestFeeRefund`, so `settlePartnerCreditNotes` lives there and runs BEFORE the guest-fee payable lookup (legacy payables return early afterwards but still need the PARTNER note). Writer: `issuePartnerCreditNotes(link)` in `payment.ts`, sharing `creditPartnerReceipt` with `issueCashCreditNote`; link = exactly one of reservationId / orderId / tableTabId / tableReservationId / paymentRef (rental groups: the PARTNER invoice has no FK, only paymentRef; reservation and order PARTNER invoices carry NO paymentRef). Series is the partner's own `<prefix>-R-YYYY-NNNNN` (not "PARTNER-CN"). Traps: (1) a credit of the WHOLE original must copy the stored per-rate base/VAT and the header, not re-derive from the summed gross — a 2-booking rental group differed by a cent; (2) `fiscal.ts` un-invoiced watchdog counted ANY credit note, so the PLATFORM guest-fee note masked a missing PARTNER one — filter issuerType PARTNER; (3) `getRevenueByDay` counted credit notes as sales. Also: `effectiveProviderFor` now falls back to the first READY offered provider available in the country.
 
 ### 2026-12-08: Staff QR collect is provider-neutral — `collect.ts`, and most of the Stripe path already existed
 tags: collect, qr, stripe, mollie, rental-booking, reservation-machine, payment-attempt · track 028
