@@ -3,6 +3,7 @@
 import { revalidatePath } from 'next/cache'
 import { auth } from '@/app/auth'
 import prisma from '@repo/data/PrismaCient'
+import { isParkedProvider } from '@repo/data/payment-providers/availability'
 import { getVivaAccountsClient } from '@repo/data/viva'
 import { syncEffectiveProviderSafe } from '@/app/api/_lib/sync-effective-provider'
 
@@ -13,6 +14,10 @@ import { syncEffectiveProviderSafe } from '@/app/api/_lib/sync-effective-provide
  */
 const VIVA_PARTNER_NAME = 'Sunbnb'
 const VIVA_LOGO_PATH = '/logo-lila.png'
+
+/** Viva is parked (founder 2026-12-08): every action refuses until it is removed from PARKED_PROVIDERS. */
+const PARKED_MESSAGE = 'Viva is not available'
+const parked = () => isParkedProvider('viva')
 
 function appOrigin(): string | null {
   return process.env.NEXT_PUBLIC_APP_URL ?? null
@@ -35,6 +40,7 @@ export async function connectViva(): Promise<
 > {
   const session = await auth()
   if (!session?.user) return { status: 'error', message: 'Not authenticated' }
+  if (parked()) return { status: 'error', message: PARKED_MESSAGE }
 
   const origin = appOrigin()
   if (!origin) {
@@ -117,6 +123,7 @@ export async function refreshVivaStatus(): Promise<
 > {
   const session = await auth()
   if (!session?.user) return { status: 'error', message: 'Not authenticated' }
+  if (parked()) return { status: 'error', message: PARKED_MESSAGE }
 
   const account = await prisma.partnerAccount.findUnique({
     where: { userId: session.user.id },
@@ -161,6 +168,7 @@ export async function disconnectViva(): Promise<
 > {
   const session = await auth()
   if (!session?.user) return { status: 'error', message: 'Not authenticated' }
+  if (parked()) return { status: 'error', message: PARKED_MESSAGE }
 
   await prisma.partnerAccount.update({
     where: { userId: session.user.id },

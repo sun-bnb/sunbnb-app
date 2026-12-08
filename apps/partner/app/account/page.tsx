@@ -1,5 +1,6 @@
 import { auth } from '@/app/auth'
 import prisma from '@repo/data/PrismaCient'
+import { isParkedProvider } from '@repo/data/payment-providers/availability'
 import { isSelectableProvider, selectedProvider } from '@repo/data/payment-providers/readiness'
 import { AccountProps } from './view'
 import AccountView from './view'
@@ -28,8 +29,6 @@ export default async function Account() {
       bankAccount: true,
       mollieAccessToken: true,
       mollieOnboardingStatus: true,
-      vivaAccountId: true,
-      vivaVerificationStatus: true,
       paymentProvider: true,
     },
   })
@@ -78,16 +77,14 @@ export default async function Account() {
     onboardingStatus: dbAccount?.mollieOnboardingStatus ?? null,
   }
 
-  const vivaStatus = {
-    isConnected: !!dbAccount?.vivaAccountId,
-    verificationStatus: dbAccount?.vivaVerificationStatus ?? null,
-  }
-
+  // Parked providers (Viva) are never surfaced: a stored parked selection reads as "none".
+  const offered = (p: unknown): p is 'mollie' | 'stripe' => isSelectableProvider(p) && !isParkedProvider(p)
+  const selectedRaw = selectedProvider({ paymentProvider: dbAccount?.paymentProvider ?? null })
   const providerStatus = {
-    selected: selectedProvider({ paymentProvider: dbAccount?.paymentProvider ?? null }),
-    effective: isSelectableProvider(firstSite?.paymentProvider) ? firstSite.paymentProvider : null,
+    selected: offered(selectedRaw) ? selectedRaw : null,
+    effective: offered(firstSite?.paymentProvider) ? firstSite.paymentProvider : null,
   }
 
-  return <AccountView account={account} mollieStatus={mollieStatus} vivaStatus={vivaStatus} providerStatus={providerStatus} />
+  return <AccountView account={account} mollieStatus={mollieStatus} providerStatus={providerStatus} />
 
 }

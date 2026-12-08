@@ -2,7 +2,7 @@
 
 import { useState } from 'react'
 import { setCustomBrand, setCustomBrandKey, updatePaymentProvider } from './actions'
-import { PROVIDER_LABELS } from '@repo/data/payment-providers/availability'
+import { PROVIDER_LABELS, isParkedProvider } from '@repo/data/payment-providers/availability'
 import type { SelectableProvider } from '@repo/data/payment-refs'
 import { BRAND_KEYS, type BrandRenderReason } from '@repo/data/brand-manifest'
 
@@ -143,7 +143,8 @@ function ProviderSelect({ site }: { site: SiteRow }) {
         onChange={(e) => handleChange(e.target.value)}
         className="bg-gray-900 border border-gray-700 rounded-sm px-2 py-1 text-xs text-gray-300 focus:outline-hidden focus:border-gray-500 disabled:opacity-40"
       >
-        {(['mollie', 'viva', 'stripe'] as const).map((p) => (
+        {/* Parked providers (Viva) are not offered; one already set on a site stays visible. */}
+        {(['mollie', 'viva', 'stripe'] as const).filter((p) => !isParkedProvider(p) || p === value).map((p) => (
           <option key={p} value={p} disabled={!site.readiness[p]}>
             {PROVIDER_LABELS[p]}
             {!site.readiness[p] ? ' (not ready)' : ''}

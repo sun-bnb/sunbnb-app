@@ -3,6 +3,9 @@ import {
   PROVIDER_AVAILABILITY,
   availabilityFor,
   availableProviders,
+  PARKED_PROVIDERS,
+  isParkedProvider,
+  offeredProviders,
 } from './availability'
 
 describe('availability', () => {
@@ -15,27 +18,38 @@ describe('availability', () => {
     }
   })
 
-  it('Spain: all online; Mollie no card-present, Viva terminal app, Stripe tap-to-pay', () => {
-    expect(availabilityFor('mollie', 'ES')).toMatchObject({ online: true, cardPresent: 'none' })
-    expect(availabilityFor('mollie', 'ES').note).toBe('Mollie Tap to Pay is not available in Spain')
-    expect(availabilityFor('viva', 'ES')).toMatchObject({ online: true, cardPresent: 'terminal-app' })
+  it('Spain: Mollie online without card-present, Stripe tap-to-pay; parked Viva is not offered', () => {
+    expect(availabilityFor('mollie', 'ES')).toEqual({ online: true, cardPresent: 'none' })
+    expect(availabilityFor('viva', 'ES')).toEqual({ online: false, cardPresent: 'none', note: 'not-available' })
     expect(availabilityFor('stripe', 'ES')).toMatchObject({ online: true, cardPresent: 'tap-to-pay' })
-    expect(availableProviders('ES')).toEqual(['mollie', 'viva', 'stripe'])
+    expect(availableProviders('ES')).toEqual(['mollie', 'stripe'])
   })
 
-  it('Finland: Stripe online + tap-to-pay; Mollie tap-to-pay too', () => {
+  it('Mollie never offers in-person card payment (Tap to Pay is Stripe only)', () => {
+    for (const a of Object.values(PROVIDER_AVAILABILITY.mollie)) expect(a.cardPresent).toBe('none')
     expect(availabilityFor('stripe', 'FI')).toMatchObject({ online: true, cardPresent: 'tap-to-pay' })
-    expect(availabilityFor('mollie', 'FI').cardPresent).toBe('tap-to-pay')
+    expect(availabilityFor('mollie', 'FI').cardPresent).toBe('none')
+  })
+
+  it('Viva is parked: hidden and unselectable in every country, its data kept', () => {
+    expect(PARKED_PROVIDERS).toEqual(['viva'])
+    expect(isParkedProvider('viva')).toBe(true)
+    expect(isParkedProvider('stripe')).toBe(false)
+    expect(offeredProviders()).toEqual(['mollie', 'stripe'])
+    for (const country of Object.keys(PROVIDER_AVAILABILITY.viva)) {
+      expect(availabilityFor('viva', country).online).toBe(false)
+      expect(availableProviders(country)).not.toContain('viva')
+    }
   })
 
   it('country is case-insensitive', () => {
-    expect(availabilityFor('viva', 'es')).toEqual(availabilityFor('viva', 'ES'))
+    expect(availabilityFor('stripe', 'es')).toEqual(availabilityFor('stripe', 'ES'))
     expect(availableProviders('es')).toEqual(availableProviders('ES'))
   })
 
-  it('Mollie-only markets: Viva/Stripe not offered', () => {
+  it('Mollie-only markets: Stripe not offered', () => {
     expect(availableProviders('IS')).toEqual(['mollie'])
-    expect(availabilityFor('viva', 'NO')).toEqual({ online: false, cardPresent: 'none', note: 'not-available' })
+    expect(availabilityFor('stripe', 'IS')).toEqual({ online: false, cardPresent: 'none', note: 'not-available' })
   })
 
   it('null / empty country → none, flagged country-unknown', () => {

@@ -134,7 +134,7 @@ function PaymentsBanner({
     )
   }
 
-  // Viva / Stripe: generic banner from readiness.status + nextStep.
+  // Stripe: generic banner from readiness.status + nextStep.
   if (provider !== 'mollie') {
     if (readiness.nextStep === 'connect') {
       return (

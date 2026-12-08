@@ -4,7 +4,7 @@ import { useState, useTransition } from 'react'
 import Link from 'next/link'
 import { useTranslations } from 'next-intl'
 import type { SelectableProvider } from '@repo/data/payment-refs'
-import type { ProviderAvailability } from '@repo/data/payment-providers/availability'
+import { PROVIDER_LABELS, type ProviderAvailability } from '@repo/data/payment-providers/availability'
 import type { ProviderReadiness, ReadinessStatus } from '@repo/data/payment-providers/readiness'
 import { selectPaymentProvider } from './actions'
 
@@ -14,7 +14,7 @@ export interface ProviderCardData {
   availability: ProviderAvailability
 }
 
-const NAMES: Record<SelectableProvider, string> = { mollie: 'Mollie', viva: 'Viva', stripe: 'Stripe' }
+const NAMES = PROVIDER_LABELS
 
 const STATUS_STYLE: Record<ReadinessStatus, string> = {
   ready: 'bg-green-50 text-green-700',
@@ -41,7 +41,7 @@ export default function PaymentsView({
   country,
 }: {
   providers: ProviderCardData[]
-  selected: SelectableProvider
+  selected: SelectableProvider | null
   effective: SelectableProvider | null
   country: string | null
 }) {
@@ -53,7 +53,7 @@ export default function PaymentsView({
 
   const readinessOf = (p: SelectableProvider) => providers.find((c) => c.provider === p)?.readiness
   const effectiveReady = eff ? !!readinessOf(eff)?.ready : false
-  const selectedReady = !!readinessOf(selected)?.ready
+  const selectedReady = selected ? !!readinessOf(selected)?.ready : false
 
   function select(p: SelectableProvider) {
     setError(null)
@@ -79,9 +79,7 @@ export default function PaymentsView({
   }
 
   const cardPresentLabel = (a: ProviderAvailability) =>
-    a.cardPresent === 'terminal-app' ? t('cardTerminalApp')
-      : a.cardPresent === 'tap-to-pay' ? t('cardTapToPay')
-      : t('cardNone')
+    a.cardPresent === 'tap-to-pay' ? t('cardTapToPay') : t('cardNone')
 
   return (
     <div className="page-container py-6">
@@ -97,12 +95,12 @@ export default function PaymentsView({
         </div>
       )}
 
-      {eff && selected !== eff && (
+      {eff && selected && selected !== eff && (
         <div role="status" className="mb-4 bg-amber-50 border border-amber-200 rounded-xl p-4 text-sm text-amber-800">
           {t('switchPending', { selected: NAMES[selected], effective: NAMES[eff] })}
         </div>
       )}
-      {!selectedReady && !effectiveReady && (
+      {selected && !selectedReady && !effectiveReady && (
         <div role="status" className="mb-4 bg-amber-50 border border-amber-200 rounded-xl p-4 text-sm text-amber-800">
           {t('finishSetup', { selected: NAMES[selected] })}
         </div>
@@ -113,7 +111,7 @@ export default function PaymentsView({
         </div>
       )}
 
-      <div className="grid gap-4 sm:grid-cols-2 lg:grid-cols-3">
+      <div className="grid gap-4 sm:grid-cols-2 max-w-3xl">
         {providers.map(({ provider, readiness, availability }) => {
           const isSelected = provider === selected
           const isEffective = provider === eff

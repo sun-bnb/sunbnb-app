@@ -14,6 +14,14 @@ vi.mock('@repo/data/viva', () => ({
   getVivaAccountsClient: vi.fn(),
 }))
 
+// Viva is parked (founder 2026-12-08). The suites below test Viva's own logic, so un-park it by
+// default; the 'parked' suite at the bottom flips it back on.
+const mockParked = vi.hoisted(() => ({ value: false }))
+vi.mock('@repo/data/payment-providers/availability', async (importActual) => ({
+  ...(await importActual<typeof import('@repo/data/payment-providers/availability')>()),
+  isParkedProvider: () => mockParked.value,
+}))
+
 import { connectViva, refreshVivaStatus, disconnectViva } from './actions'
 import { auth } from '@/app/auth'
 import prisma from '@repo/data/PrismaCient'
@@ -37,6 +45,7 @@ const mockClient = {
 
 beforeEach(() => {
   vi.clearAllMocks()
+  mockParked.value = false
   mockAuth.mockResolvedValue(null)
   mockGetVivaAccountsClient.mockReturnValue(mockClient as any)
   process.env.NEXT_PUBLIC_APP_URL = 'https://local.sunbnb.app:3001'
@@ -448,5 +457,27 @@ describe('Viva onboarding — extra state logic', () => {
     const res = await connectViva()
     expect(res.status).toBe('error')
     expect(vi.mocked(prisma.partnerAccount.update).mock.calls[0][0].data).toEqual({ vivaAccountId: 'a1' })
+  })
+})
+
+// ─── parked (founder 2026-12-08) ─────────────────────────────────────────────
+
+describe('Viva actions while parked', () => {
+  beforeEach(() => {
+    mockParked.value = true
+    mockAuth.mockResolvedValue({ user: { id: OWNER_ID } } as any)
+  })
+
+  it.each([
+    ['connectViva', () => connectViva()],
+    ['refreshVivaStatus', () => refreshVivaStatus()],
+    ['disconnectViva', () => disconnectViva()],
+  ])('%s refuses and touches neither Viva nor the database', async (_name, run) => {
+    const res = await run()
+    expect(res).toEqual({ status: 'error', message: 'Viva is not available' })
+    expect(mockGetVivaAccountsClient).not.toHaveBeenCalled()
+    expect(prisma.partnerAccount.findUnique).not.toHaveBeenCalled()
+    expect(prisma.partnerAccount.update).not.toHaveBeenCalled()
+    expect(mockSync).not.toHaveBeenCalled()
   })
 })

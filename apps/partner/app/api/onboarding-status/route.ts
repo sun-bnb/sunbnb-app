@@ -1,8 +1,9 @@
+import type { SelectableProvider } from '@repo/data/payment-refs'
 import { NextResponse } from 'next/server'
 import { auth } from '@/app/auth'
 import prisma from '@repo/data/PrismaCient'
 import { fetchMollieProfile } from '@/app/api/_lib/mollie'
-import { getVivaAccountsClient } from '@repo/data/viva'
+import { isParkedProvider, offeredProviders } from '@repo/data/payment-providers/availability'
 import { retrieveAccountSnapshot, snapshotToColumns } from '@repo/data/stripe'
 import {
   READINESS_SELECT,
@@ -16,7 +17,7 @@ import { syncEffectiveProviderSafe } from '@/app/api/_lib/sync-effective-provide
 export async function GET() {
   const session = await auth()
   if (!session?.user) {
-    return NextResponse.json({ hasAccount: false, hasMollie: false, hasViva: false })
+    return NextResponse.json({ hasAccount: false, hasMollie: false })
   }
 
   const [account, integratedPaymentsSites] = await Promise.all([
@@ -65,28 +66,6 @@ export async function GET() {
     }
   }
 
-  // Same live-sync shape for Viva: no push events for connected-account
-  // verification either, so poll while not yet verified and stop once it is.
-  let vivaVerificationStatus = account?.vivaVerificationStatus ?? null
-  if (account?.vivaAccountId && vivaVerificationStatus !== 'verified') {
-    try {
-      const connected = await getVivaAccountsClient().getConnectedAccount(account.vivaAccountId)
-      if (connected.verificationStatus !== 'unknown' && connected.verificationStatus !== vivaVerificationStatus) {
-        await prisma.partnerAccount.update({
-          where: { userId: session.user.id },
-          data: {
-            vivaVerificationStatus: connected.verificationStatus,
-            vivaMerchantId: connected.merchantId ?? null,
-          },
-        })
-        liveSyncedChange = true
-      }
-      vivaVerificationStatus = connected.verificationStatus
-    } catch (err: any) {
-      console.error('[OnboardingStatus] Viva live sync failed, using cached value:', err?.message)
-    }
-  }
-
   // Stripe Connect: webhooks are the primary path, but poll best-effort while onboarding
   // is incomplete so the UI never depends on webhook delivery alone.
   let stripeLive: Record<string, unknown> = {}
@@ -111,11 +90,13 @@ export async function GET() {
     ? toReadinessAccount({
         ...account,
         mollieOnboardingStatus,
-        vivaVerificationStatus,
         ...stripeLive,
       })
     : toReadinessAccount({})
-  const selected = selectedProvider(readinessAccount)
+  // Parked providers (Viva) are never surfaced: a stored parked selection reads as the first
+  // offered provider (Mollie), so the banner prompts a real, selectable provider.
+  const unparked = (p: SelectableProvider): SelectableProvider => (isParkedProvider(p) ? (offeredProviders()[0] ?? 'mollie') : p)
+  const selected = unparked(selectedProvider(readinessAccount))
   const firstSite = account
     ? await prisma.site.findFirst({
         where: { userId: session.user.id },
@@ -123,14 +104,12 @@ export async function GET() {
         select: { paymentProvider: true },
       })
     : null
-  const provider = isSelectableProvider(firstSite?.paymentProvider) ? firstSite.paymentProvider : selected
+  const provider = isSelectableProvider(firstSite?.paymentProvider) ? unparked(firstSite.paymentProvider) : selected
 
   return NextResponse.json({
     hasAccount: !!account?.company,
     hasMollie: !!account?.mollieAccessToken,
     mollieOnboardingStatus,
-    hasViva: !!account?.vivaAccountId,
-    vivaVerificationStatus,
     hasIntegratedPayments: integratedPaymentsSites.length > 0,
     // Track 028: provider-neutral contract. The fields above are legacy (kept one release).
     provider,

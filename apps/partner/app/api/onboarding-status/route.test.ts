@@ -49,7 +49,7 @@ describe('GET /api/onboarding-status', () => {
   it('returns hasAccount=false when not authenticated', async () => {
     const response = await GET()
     const data = await response.json()
-    expect(data).toEqual({ hasAccount: false, hasMollie: false, hasViva: false })
+    expect(data).toEqual({ hasAccount: false, hasMollie: false })
     expect(mockFetchMollieProfile).not.toHaveBeenCalled()
   })
 
@@ -168,24 +168,7 @@ describe('GET /api/onboarding-status', () => {
     expect(data.mollieOnboardingStatus).toBe('needs-data')
   })
 
-  it('does not call Viva when no vivaAccountId is connected', async () => {
-    mockAuth.mockResolvedValue({ user: { id: USER_ID } } as any)
-    mockAccountFindUnique.mockResolvedValue({
-      company: 'Acme',
-      mollieAccessToken: null,
-      mollieOnboardingStatus: null,
-      vivaAccountId: null,
-      vivaVerificationStatus: null,
-    } as any)
-
-    const response = await GET()
-    const data = await response.json()
-
-    expect(data.hasViva).toBe(false)
-    expect(mockGetConnectedAccount).not.toHaveBeenCalled()
-  })
-
-  it('live-syncs Viva verification status and writes merchantId on change', async () => {
+  it('never calls Viva nor surfaces Viva fields, even for a connected, unverified Viva account (parked)', async () => {
     mockAuth.mockResolvedValue({ user: { id: USER_ID } } as any)
     mockAccountFindUnique.mockResolvedValue({
       company: 'Acme',
@@ -194,59 +177,13 @@ describe('GET /api/onboarding-status', () => {
       vivaAccountId: 'acct-1',
       vivaVerificationStatus: 'pending',
     } as any)
-    mockGetConnectedAccount.mockResolvedValue({
-      accountId: 'acct-1',
-      verificationStatus: 'verified',
-      merchantId: 'merchant-xyz',
-      raw: {},
-    })
 
-    const response = await GET()
-    const data = await response.json()
+    const data = await (await GET()).json()
 
-    expect(mockGetConnectedAccount).toHaveBeenCalledWith('acct-1')
-    expect(mockAccountUpdate).toHaveBeenCalledWith({
-      where: { userId: USER_ID },
-      data: { vivaVerificationStatus: 'verified', vivaMerchantId: 'merchant-xyz' },
-    })
-    expect(data.hasViva).toBe(true)
-    expect(data.vivaVerificationStatus).toBe('verified')
-    expect(mockSync).toHaveBeenCalledWith(USER_ID)
-  })
-
-  it('does not poll Viva once verification status is already verified', async () => {
-    mockAuth.mockResolvedValue({ user: { id: USER_ID } } as any)
-    mockAccountFindUnique.mockResolvedValue({
-      company: 'Acme',
-      mollieAccessToken: null,
-      mollieOnboardingStatus: null,
-      vivaAccountId: 'acct-1',
-      vivaVerificationStatus: 'verified',
-    } as any)
-
-    const response = await GET()
-    const data = await response.json()
-
+    expect(mockGetVivaAccountsClient).not.toHaveBeenCalled()
     expect(mockGetConnectedAccount).not.toHaveBeenCalled()
-    expect(data.vivaVerificationStatus).toBe('verified')
-  })
-
-  it('falls back to cached Viva status when the lookup throws', async () => {
-    mockAuth.mockResolvedValue({ user: { id: USER_ID } } as any)
-    mockAccountFindUnique.mockResolvedValue({
-      company: 'Acme',
-      mollieAccessToken: null,
-      mollieOnboardingStatus: null,
-      vivaAccountId: 'acct-1',
-      vivaVerificationStatus: 'pending',
-    } as any)
-    mockGetConnectedAccount.mockRejectedValue(new Error('network failure'))
-
-    const response = await GET()
-    const data = await response.json()
-
     expect(mockAccountUpdate).not.toHaveBeenCalled()
-    expect(data.vivaVerificationStatus).toBe('pending')
+    expect(Object.keys(data).filter((k) => /viva/i.test(k))).toEqual([])
   })
 
   describe('provider-neutral contract (track 028)', () => {
@@ -254,28 +191,37 @@ describe('GET /api/onboarding-status', () => {
       mockAuth.mockResolvedValue({ user: { id: USER_ID } } as any)
       mockAccountFindUnique.mockResolvedValue({
         company: 'Acme',
-        paymentProvider: 'viva',
+        paymentProvider: 'stripe',
         mollieAccessToken: 'access_xxx',
         mollieOnboardingStatus: 'completed',
-        vivaAccountId: 'acct-1',
-        vivaMerchantId: null,
-        vivaVerificationStatus: 'verified',
       } as any)
       mockSiteFindFirst.mockResolvedValue({ paymentProvider: 'mollie' } as any)
 
       const data = await (await GET()).json()
 
       expect(data.provider).toBe('mollie')
-      expect(data.selected).toBe('viva')
+      expect(data.selected).toBe('stripe')
       expect(data.readiness).toMatchObject({ provider: 'mollie', ready: true, connectPath: '/account/mollie' })
-      // verified but no merchant id yet -> still in review, so Viva is selected-but-not-ready.
-      expect(data.selectedReadiness).toMatchObject({ provider: 'viva', ready: false, status: 'in_review' })
+      expect(data.selectedReadiness).toMatchObject({ provider: 'stripe', ready: false, status: 'not_connected' })
       expect(data.selectedDiffersFromEffective).toBe(true)
       // Legacy fields stay.
       expect(data.hasMollie).toBe(true)
       expect(data.mollieOnboardingStatus).toBe('completed')
       // The token never leaks into the response.
       expect(JSON.stringify(data)).not.toContain('access_xxx')
+    })
+
+    it('reads a stored parked (viva) selection / effective provider as Mollie, never as Viva', async () => {
+      mockAuth.mockResolvedValue({ user: { id: USER_ID } } as any)
+      mockAccountFindUnique.mockResolvedValue({ company: 'Acme', paymentProvider: 'viva' } as any)
+      mockSiteFindFirst.mockResolvedValue({ paymentProvider: 'viva' } as any)
+
+      const data = await (await GET()).json()
+
+      expect(data.selected).toBe('mollie')
+      expect(data.provider).toBe('mollie')
+      expect(data.readiness.provider).toBe('mollie')
+      expect(JSON.stringify(data)).not.toMatch(/viva/i)
     })
 
     it('falls back to the selected provider when the account has no site', async () => {

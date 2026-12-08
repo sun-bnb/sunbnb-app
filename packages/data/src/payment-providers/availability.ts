@@ -11,7 +11,7 @@
  *
  * `online`      — hosted online checkout can be offered to a venue in this country.
  * `cardPresent` — how the venue's staff can take a card in person:
- *                   'tap-to-pay'   phone-as-terminal (no hardware)
+ *                   'tap-to-pay'   phone-as-terminal (no hardware) — Stripe only
  *                   'terminal-app' Viva Terminal app on the staff phone
  *                   'none'         not available
  */
@@ -54,11 +54,9 @@ const STRIPE_ONLINE =
   'AT BE BG HR CY CZ DK EE FI FR DE GR HU IE IT LV LI LT LU MT NL NO PL PT RO SK SI ES SE CH GB'
 
 export const PROVIDER_AVAILABILITY: Record<SelectableProvider, Record<string, ProviderAvailability>> = {
-  mollie: build(
-    MOLLIE_ONLINE,
-    { countries: 'NL BE DE FI PL PT CH DK LU', kind: 'tap-to-pay', note: 'Mollie Tap to Pay on iPhone' },
-    { ES: 'Mollie Tap to Pay is not available in Spain' }
-  ),
+  // Mollie Tap to Pay is NOT implemented in the Floor app: a Mollie venue has no in-person card
+  // payment (founder 2026-12-08). Guests still pay by card online through Mollie's checkout.
+  mollie: build(MOLLIE_ONLINE, { countries: '', kind: 'none' }),
   viva: build('AT BE BG HR CY CZ DK EE FI FR DE GR HU IE IT LU MT NL PL PT RO ES SE GB', {
     countries: 'AT BE BG HR CY CZ DK EE FI FR DE GR HU IE IT LU MT NL PL PT RO ES SE GB',
     kind: 'terminal-app',
@@ -73,12 +71,30 @@ export const PROVIDER_AVAILABILITY: Record<SelectableProvider, Record<string, Pr
 
 const PROVIDER_ORDER: SelectableProvider[] = ['mollie', 'viva', 'stripe']
 
+/**
+ * PARKED providers (founder 2026-12-08: Viva is parked until further notice). A parked provider
+ * is hidden from every partner-facing surface and cannot be selected: `availabilityFor` reports it
+ * as unavailable everywhere and `offeredProviders` omits it. The rail's code, refs and webhooks
+ * stay intact (existing payments keep working); un-park by removing it from this list.
+ */
+export const PARKED_PROVIDERS: readonly SelectableProvider[] = ['viva']
+
+export function isParkedProvider(provider: SelectableProvider): boolean {
+  return PARKED_PROVIDERS.includes(provider)
+}
+
+/** Providers a partner can be shown and can select, in display order (parked ones omitted). */
+export function offeredProviders(): SelectableProvider[] {
+  return PROVIDER_ORDER.filter((p) => !isParkedProvider(p))
+}
+
 export function availabilityFor(
   provider: SelectableProvider,
   country: string | null | undefined
 ): ProviderAvailability {
   const code = typeof country === 'string' ? country.trim().toUpperCase() : ''
   if (!code) return { online: false, cardPresent: 'none', note: 'country-unknown' }
+  if (isParkedProvider(provider)) return { online: false, cardPresent: 'none', note: 'not-available' }
   return (
     PROVIDER_AVAILABILITY[provider][code] ?? { online: false, cardPresent: 'none', note: 'not-available' }
   )

@@ -214,7 +214,9 @@ account** from those available in their country (`/account/payments`, select-the
   onboarding (`requirement_collection: application`) + embedded components; commission + a
   processing pass-through ride in `application_fee_amount`. Stripe also still bills **partner
   subscriptions** (platform-as-merchant, `STRIPE_SECRET_KEY`).
-- **Viva Smart Checkout** online — stub only until the Viva merchant account clears KYC.
+- **Viva** — PARKED until further notice (founder 2026-12-08): `PARKED_PROVIDERS` in
+  `@repo/data/payment-providers/availability` hides it from every partner surface and makes it
+  unselectable; the rail's code stays (stub-only online checkout + Cloud Terminal).
 - **Demo mode** (`NEXT_PUBLIC_DEMO_MODE`) mints `pi_demo_*` refs through the same invoicing path.
 
 **Guest fee model** ([[track:035]]) — the guest pays the venue's price + the Sunbnb service fee;
@@ -222,7 +224,9 @@ each payment yields a PARTNER invoice (venue price) plus a B2C PLATFORM fee invo
 summing to what the guest paid (legacy payables: B2B commission). The rule is canonical in
 `.claude/rules/payments.md`; the subsystem walkthrough is `.claude/wiki/subsystems/payments.md`.
 
-**Card-present** (`apps/mobile`): Viva Cloud Terminal ([[track:024]]) + Stripe Tap to Pay ([[track:028]]).
+**Card-present** (`apps/mobile`): Stripe Tap to Pay ([[track:028]]) only — Mollie venues have no
+in-person card payment; Viva Cloud Terminal ([[track:024]]) is parked. **Staff QR collect** (guest
+pays a walk-in on their own phone) runs on the venue's provider via `@repo/data/collect`.
 
 ### Settlements (retired)
 

@@ -8,7 +8,7 @@ import { auth } from '@/app/auth'
 import prisma from '@repo/data/PrismaCient'
 import { syncEffectiveProvider } from '@repo/data/payment-providers/selection'
 import { revalidatePath } from 'next/cache'
-import { PROVIDER_AVAILABILITY } from '@repo/data/payment-providers/availability'
+import { PROVIDER_AVAILABILITY, offeredProviders } from '@repo/data/payment-providers/availability'
 
 const mockAuth = vi.mocked(auth)
 const mockSync = vi.mocked(syncEffectiveProvider)
@@ -39,23 +39,39 @@ describe('selectPaymentProvider', () => {
 
   it.each([['US'], [null]])('rejects a provider not online in country %s', async (country) => {
     signIn(country)
-    expect(await selectPaymentProvider('viva')).toEqual({ status: 'error', errors: ['Not available in your country'] })
+    expect(await selectPaymentProvider('stripe')).toEqual({ status: 'error', errors: ['Not available in your country'] })
     expect(prisma.partnerAccount.update).not.toHaveBeenCalled()
     expect(mockSync).not.toHaveBeenCalled()
   })
 
   it('writes the selection, syncs sites with the user id and returns the sync result', async () => {
     signIn('NL')
-    mockSync.mockResolvedValueOnce({ selected: 'viva', effective: 'mollie', changed: 0 })
-    const res = await selectPaymentProvider('viva')
+    mockSync.mockResolvedValueOnce({ selected: 'stripe', effective: 'mollie', changed: 0 })
+    const res = await selectPaymentProvider('stripe')
     expect(prisma.partnerAccount.update).toHaveBeenCalledWith({
       where: { userId: 'u1' },
-      data: { paymentProvider: 'viva' },
+      data: { paymentProvider: 'stripe' },
     })
     expect(mockSync).toHaveBeenCalledWith('u1')
-    expect(res).toEqual({ status: 'ok', selected: 'viva', effective: 'mollie' })
+    expect(res).toEqual({ status: 'ok', selected: 'stripe', effective: 'mollie' })
     expect(revalidatePath).toHaveBeenCalledWith('/account/payments')
     expect(revalidatePath).toHaveBeenCalledWith('/sites')
+  })
+})
+
+describe('selectPaymentProvider — parked providers', () => {
+  it.each(['NL', 'ES', 'FI', 'GB'])('refuses Viva in %s with an explicit error and touches nothing', async (country) => {
+    signIn(country)
+    expect(await selectPaymentProvider('viva')).toEqual({ status: 'error', errors: ['This payment provider is not available'] })
+    expect(prisma.partnerAccount.update).not.toHaveBeenCalled()
+    expect(mockSync).not.toHaveBeenCalled()
+    expect(revalidatePath).not.toHaveBeenCalled()
+  })
+
+  it('is refused before the account is even read', async () => {
+    signIn('NL')
+    await selectPaymentProvider('viva')
+    expect(prisma.partnerAccount.findUnique).not.toHaveBeenCalled()
   })
 })
 
@@ -63,9 +79,8 @@ describe('selectPaymentProvider — country matrix', () => {
   // Hard-coded spot checks so a silent edit of the availability table is noticed here too.
   it.each([
     ['mollie', 'NL', true], ['mollie', 'ES', true], ['mollie', 'FI', true], ['mollie', 'IS', true],
-    ['viva', 'ES', true], ['viva', 'FI', true], ['viva', 'IS', false], ['viva', 'NO', false], ['viva', 'CH', false],
     ['stripe', 'ES', true], ['stripe', 'FI', true], ['stripe', 'IS', false],
-    ['mollie', 'US', false], ['viva', 'US', false], ['stripe', 'US', false],
+    ['mollie', 'US', false], ['stripe', 'US', false],
   ] as const)('%s in %s -> offered: %s', async (provider, country, offered) => {
     signIn(country)
     mockSync.mockResolvedValue({ selected: provider, effective: provider, changed: 0 })
@@ -81,7 +96,7 @@ describe('selectPaymentProvider — country matrix', () => {
   })
 
   it('every provider x country in the availability table is accepted exactly when online', async () => {
-    for (const provider of ['mollie', 'viva', 'stripe'] as const) {
+    for (const provider of offeredProviders()) {
       for (const country of ['NL', 'ES', 'FI', 'IS', 'NO', 'CH', 'US', 'GB']) {
         vi.clearAllMocks()
         signIn(country)
@@ -117,8 +132,8 @@ describe('selectPaymentProvider — selected vs effective', () => {
 
   it('switching only rewrites the selection column — other providers stay connected', async () => {
     signIn('NL')
-    mockSync.mockResolvedValue({ selected: 'viva', effective: 'mollie', changed: 0 })
-    await selectPaymentProvider('viva')
+    mockSync.mockResolvedValue({ selected: 'stripe', effective: 'mollie', changed: 0 })
+    await selectPaymentProvider('stripe')
     const data = vi.mocked(prisma.partnerAccount.update).mock.calls[0][0].data
     expect(Object.keys(data)).toEqual(['paymentProvider'])
   })
@@ -127,8 +142,8 @@ describe('selectPaymentProvider — selected vs effective', () => {
     signIn('NL')
     const order: string[] = []
     vi.mocked(prisma.partnerAccount.update).mockImplementation((async () => { order.push('update') }) as any)
-    mockSync.mockImplementation((async () => { order.push('sync'); return { selected: 'viva', effective: 'mollie', changed: 0 } }) as any)
-    await selectPaymentProvider('viva')
+    mockSync.mockImplementation((async () => { order.push('sync'); return { selected: 'stripe', effective: 'mollie', changed: 0 } }) as any)
+    await selectPaymentProvider('stripe')
     expect(order).toEqual(['update', 'sync'])
   })
 })
@@ -167,9 +182,9 @@ describe('selectPaymentProvider — sync failure', () => {
     signIn('NL')
     mockSync.mockRejectedValueOnce(new Error('db down'))
     const spy = vi.spyOn(console, 'error').mockImplementation(() => {})
-    const res = await selectPaymentProvider('viva')
+    const res = await selectPaymentProvider('stripe')
     expect(res.status).toBe('error')
-    expect(prisma.partnerAccount.update).toHaveBeenCalledWith({ where: { userId: 'u1' }, data: { paymentProvider: 'viva' } })
+    expect(prisma.partnerAccount.update).toHaveBeenCalledWith({ where: { userId: 'u1' }, data: { paymentProvider: 'stripe' } })
     expect(revalidatePath).toHaveBeenCalledWith('/account/payments')
     spy.mockRestore()
   })

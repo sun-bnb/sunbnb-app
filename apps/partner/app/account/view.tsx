@@ -139,11 +139,12 @@ function SubmitButton() {
 /* ── Payment provider card ─────────────────────────────────── */
 
 export interface ProviderStatus {
-  selected: 'mollie' | 'viva' | 'stripe'
-  effective: 'mollie' | 'viva' | 'stripe' | null
+  /** null when the stored selection is a parked provider (never shown) */
+  selected: 'mollie' | 'stripe' | null
+  effective: 'mollie' | 'stripe' | null
 }
 
-const PROVIDER_NAMES = { mollie: 'Mollie', viva: 'Viva', stripe: 'Stripe' } as const
+const PROVIDER_NAMES = { mollie: 'Mollie', stripe: 'Stripe' } as const
 
 function PaymentProviderCard({ providerStatus }: { providerStatus: ProviderStatus }) {
   const t = useTranslations('Payments')
@@ -163,7 +164,7 @@ function PaymentProviderCard({ providerStatus }: { providerStatus: ProviderStatu
       <p className="text-sm text-gray-700">
         {effective ? t('guestsPayWith', { provider: PROVIDER_NAMES[effective] }) : t('noEffective')}
       </p>
-      {effective && effective !== selected && (
+      {effective && selected && effective !== selected && (
         <p className="mt-2 text-xs text-amber-700 bg-amber-50 rounded-lg p-2.5">
           {t('selectedFinishing', { selected: PROVIDER_NAMES[selected] })}
         </p>
@@ -238,59 +239,9 @@ function MollieStatusCard({ mollieStatus }: { mollieStatus: MollieStatus }) {
   )
 }
 
-/* ── Viva status card ──────────────────────────────────────── */
-
-export interface VivaStatus {
-  isConnected: boolean
-  verificationStatus: string | null
-}
-
-function VivaStatusCard({ vivaStatus }: { vivaStatus: VivaStatus }) {
-  const t = useTranslations('Account')
-
-  return (
-    <div className="bg-white rounded-xl border border-gray-200 p-5 mb-4">
-      <div className="flex items-center justify-between gap-3 mb-3">
-        <h2 className="text-sm font-semibold text-gray-900">{t('vivaPayments')}</h2>
-        <Link
-          href="/account/viva"
-          className="shrink-0 py-2 -my-2 text-xs font-medium text-gray-500 hover:text-gray-700 transition-colors"
-        >
-          {t('manage')} &rarr;
-        </Link>
-      </div>
-
-      <div className="flex items-center gap-3">
-        {vivaStatus.isConnected ? (
-          <span className="inline-flex items-center gap-1.5 text-xs font-medium text-green-700">
-            <span className="w-2 h-2 rounded-full bg-green-500" />
-            {t('vivaConnected')}
-            {vivaStatus.verificationStatus && vivaStatus.verificationStatus !== 'verified' && (
-              <span className="badge bg-amber-50 text-amber-700 ml-1">{vivaStatus.verificationStatus}</span>
-            )}
-          </span>
-        ) : (
-          <div className="flex flex-wrap items-center justify-between gap-2 w-full">
-            <span className="inline-flex items-center gap-1.5 text-xs font-medium text-gray-400">
-              <span className="w-2 h-2 rounded-full bg-gray-300" />
-              {t('vivaNotConnected')}
-            </span>
-            <Link
-              href="/account/viva"
-              className="inline-flex items-center gap-1.5 px-3 py-2.5 sm:py-1.5 text-xs font-medium text-white bg-gray-900 rounded-lg hover:bg-gray-800 transition-colors"
-            >
-              {t('connectViva')}
-            </Link>
-          </div>
-        )}
-      </div>
-    </div>
-  )
-}
-
 /* ── Main view ─────────────────────────────────────────────── */
 
-export default function AccountView({ account, mollieStatus, vivaStatus, providerStatus }: { account: AccountProps; mollieStatus: MollieStatus; vivaStatus: VivaStatus; providerStatus: ProviderStatus }) {
+export default function AccountView({ account, mollieStatus, providerStatus }: { account: AccountProps; mollieStatus: MollieStatus; providerStatus: ProviderStatus }) {
   const t = useTranslations('Account')
   const [formState, formAction] = useActionState(submitForm, { status: '' })
 
@@ -338,8 +289,6 @@ export default function AccountView({ account, mollieStatus, vivaStatus, provide
       {/* Mollie payment status */}
       <MollieStatusCard mollieStatus={mollieStatus} />
 
-      {/* Viva card-present status */}
-      <VivaStatusCard vivaStatus={vivaStatus} />
       </aside>
 
       <form action={formAction} className="lg:col-span-2 lg:col-start-1 lg:row-start-1">

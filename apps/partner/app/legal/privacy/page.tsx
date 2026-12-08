@@ -55,7 +55,7 @@ export default async function PartnerPrivacyPage() {
         <section className="mb-8">
           <h2 className="text-base font-semibold text-gray-900 mb-2">4. Service Providers</h2>
           <p>
-            We share data with providers that help us run the service: hosting, email delivery, payment providers you connect (Mollie, Stripe, Viva) with your consent, Google and PostHog (analytics), and, if you use the AI assistant, Anthropic (see section 5). We require all providers to handle data in line with the GDPR.
+            We share data with providers that help us run the service: hosting, email delivery, payment providers you connect (Mollie, Stripe) with your consent, Google and PostHog (analytics), and, if you use the AI assistant, Anthropic (see section 5). We require all providers to handle data in line with the GDPR.
           </p>
         </section>
 
