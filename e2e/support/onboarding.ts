@@ -122,6 +122,11 @@ export async function seedOnboardingPartner(input: SeedOnboardingPartnerInput): 
 
 /** The persistent Stripe partner's login, read from the gitignored e2e/.env.e2e.local (never printed). */
 export function persistentStripePartnerLogin(): { email: string; password: string } | null {
+  return persistentPartnerLogin('stripe')
+}
+
+/** A persistent rail partner's login (all share E2E_PARTNER_PASSWORD), from the gitignored e2e/.env.e2e.local. */
+export function persistentPartnerLogin(kind: 'mollie' | 'stripe'): { email: string; password: string } | null {
   let text = ''
   try {
     text = readFileSync(path.join(E2E_DIR, '.env.e2e.local'), 'utf8')
@@ -132,7 +137,7 @@ export function persistentStripePartnerLogin(): { email: string; password: strin
     const line = raw.trim()
     if (line.startsWith('E2E_PARTNER_PASSWORD=')) {
       const password = line.slice('E2E_PARTNER_PASSWORD='.length).trim().replace(/^["']|["']$/g, '')
-      return password ? { email: PARTNERS.stripe.email, password } : null
+      return password ? { email: PARTNERS[kind].email, password } : null
     }
   }
   return null

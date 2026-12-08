@@ -1,4 +1,5 @@
 import { test as base, expect } from '@playwright/test'
+import { PARTNER_APP, USER_APP } from './support/env'
 
 // Shared fixtures for the e2e layer. Specs import `test` / `expect` from HERE, not from
 // `@playwright/test` directly, so every test gets the cookie-banner dismiss and the
@@ -33,6 +34,16 @@ export const test = base.extend<Fixtures>({
       }
     }
     page.on('load', () => void dismissCookie())
+    // The banner can mount AFTER the load event (seen on the deployed test environment, where
+    // hydration is slower) and then sits over bottom buttons. So the consent is ANSWERED before any
+    // page loads: the banner reads the `cookie_consent` cookie (packages/ui/src/cookie-consent.tsx)
+    // and never renders. `essential-only` = declined, the privacy-preserving answer. (A locator
+    // handler that clicked the banner whenever it appeared was tried on 2026-12-08: it broke the
+    // food-order spec on the test environment — the menu opened under a pending click.) The
+    // load-time click above stays as a fallback for a context that lost the cookie.
+    await page.context().addCookies(
+      [USER_APP, PARTNER_APP].map((url) => ({ name: 'cookie_consent', value: 'essential-only', url })),
+    )
     // `next dev` mounts its dev-tools overlay (<nextjs-portal>, bottom-left, with an "N Issues"
     // badge once the page logs an error). It is not part of the product and it intercepts
     // pointer events over whatever sits in that corner (the POS RESERVE button, the manage

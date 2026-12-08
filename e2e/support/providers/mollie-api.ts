@@ -1,6 +1,10 @@
 import { readFileSync } from 'fs'
 import path from 'path'
-import { REPO_ROOT, isRemote } from '../env'
+import { chromium } from '@playwright/test'
+import { PARTNER_APP, REPO_ROOT, isRemote } from '../env'
+import { prisma } from '../prisma'
+import { signInPartner } from '../auth'
+import { persistentPartnerLogin } from '../onboarding'
 import { DEV_DATABASE_URL } from '../prisma'
 import { PARTNERS } from '../seed'
 
@@ -56,8 +60,69 @@ function productTokenManager() {
   return tokenManager
 }
 
+// ── Remote target: the runner never refreshes ───────────────────────────────
+// On the test environment the e2e partner's tokens belong to THAT environment's own Mollie OAuth
+// app (one app per environment), so a refresh from this machine can never work and its client secret
+// is deliberately not here. The runner only READS the token from the target database; when it is
+// expired / about to be, the DEPLOYED partner app refreshes it through its own code: signing in as
+// the Mollie e2e partner and pressing "Refresh status" on /account/mollie runs `refreshMollieTokens`
+// -> `getValidMollieToken` (apps/partner/app/account/mollie/actions.ts) under the product's
+// per-partner lock. Margin: refresh when under 5 minutes are left (the product's own is 2).
+const REMOTE_TOKEN_MARGIN_MS = 5 * 60_000
+let remoteRefresh: Promise<void> | null = null
+
+async function remoteTokenRow() {
+  return prisma.partnerAccount.findUnique({
+    where: { userId: PARTNERS.mollie.userId },
+    select: { mollieAccessToken: true, mollieTokenExpiresAt: true },
+  })
+}
+
+const remoteTokenFresh = (row: { mollieAccessToken: string | null; mollieTokenExpiresAt: Date | null } | null): boolean =>
+  !!row?.mollieAccessToken && (!row.mollieTokenExpiresAt || row.mollieTokenExpiresAt.getTime() - Date.now() > REMOTE_TOKEN_MARGIN_MS)
+
+async function refreshThroughDeployedApp(): Promise<void> {
+  const login = persistentPartnerLogin('mollie')
+  if (!login) throw new Error('the Mollie e2e partner token is due and E2E_PARTNER_PASSWORD is not set in e2e/.env.e2e.local, so the deployed app cannot be asked to refresh it')
+  const before = (await remoteTokenRow())?.mollieTokenExpiresAt?.getTime() ?? 0
+  const browser = await chromium.launch()
+  try {
+    const context = await browser.newContext()
+    await signInPartner(context, login.email, login.password)
+    const page = await context.newPage()
+    await page.goto(`${PARTNER_APP}/account/mollie`)
+    const refresh = page.getByRole('button', { name: 'Refresh status' })
+    await refresh.waitFor({ state: 'visible', timeout: 60_000 })
+    await refresh.click()
+    // The action returns when the product has refreshed (or failed): wait for the stored expiry to move.
+    const deadline = Date.now() + 60_000
+    while (Date.now() < deadline) {
+      const row = await remoteTokenRow()
+      if (remoteTokenFresh(row) && (row!.mollieTokenExpiresAt?.getTime() ?? 0) !== before) return
+      await new Promise((r) => setTimeout(r, 1_000))
+    }
+  } finally {
+    await browser.close()
+  }
+}
+
+async function remoteMollieToken(): Promise<string> {
+  let row = await remoteTokenRow()
+  if (!remoteTokenFresh(row)) {
+    remoteRefresh ??= refreshThroughDeployedApp().finally(() => {
+      remoteRefresh = null
+    })
+    await remoteRefresh
+    row = await remoteTokenRow()
+  }
+  if (!remoteTokenFresh(row)) {
+    throw new Error('Mollie access token of the e2e partner is expired and the deployed app could not refresh it (the refresh token looks dead: reconnect the partner)')
+  }
+  return row!.mollieAccessToken!
+}
+
 async function mollieFetch(pathAndQuery: string): Promise<Record<string, any>> {
-  const token = await (await productTokenManager())(PARTNERS.mollie.userId)
+  const token = isRemote() ? await remoteMollieToken() : await (await productTokenManager())(PARTNERS.mollie.userId)
   const sep = pathAndQuery.includes('?') ? '&' : '?'
   const res = await fetch(`${MOLLIE_API}${pathAndQuery}${sep}testmode=true`, {
     headers: { Authorization: `Bearer ${token}` },
