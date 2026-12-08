@@ -422,7 +422,7 @@ describe('rejecting a PAID order refunds it in full, once', () => {
     return order
   }
 
-  it('demo-paid order: reject → refunded, guest fee credited, a second reject is refused (no second credit)', async () => {
+  it('demo-paid order: reject → refunded, guest fee and venue invoice credited, a second reject is refused (no second credit)', async () => {
     mockSession(owner.id)
     const order = await paidOrder('pi_demo_1700000000000')
     expect((await prisma.order.findUniqueOrThrow({ where: { id: order.id } })).status).toBe('complete')
@@ -435,11 +435,14 @@ describe('rejecting a PAID order refunds it in full, once', () => {
     expect(after.status).toBe('refunded')
     expect(after.rejectReason).toBe('sold out')
     const credits = await prisma.invoice.findMany({ where: { orderId: order.id, creditsInvoiceId: { not: null } } })
-    expect(credits, 'the guest-fee invoice is credited').toHaveLength(1)
+    expect(
+      credits.map((c) => c.issuerType).sort(),
+      "the guest-fee invoice and the venue's own invoice are each credited once",
+    ).toEqual(['PARTNER', 'PLATFORM'])
 
     const again = await setOrderStatus(site.id, order.id, 'rejected')
     expect(again.status).toBe('error')
-    expect(await prisma.invoice.count({ where: { orderId: order.id, creditsInvoiceId: { not: null } } })).toBe(1)
+    expect(await prisma.invoice.count({ where: { orderId: order.id, creditsInvoiceId: { not: null } } })).toBe(2)
   })
 
   it('a cash order (no payment ref) is rejected as before: nothing to refund', async () => {
