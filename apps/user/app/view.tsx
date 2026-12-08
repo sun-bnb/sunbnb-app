@@ -22,21 +22,15 @@
  */
 
 import Image from 'next/image'
-import { Fraunces } from 'next/font/google'
 import { useRouter } from 'next/navigation'
 import { useTranslations } from 'next-intl'
 import { useEffect, useRef, type CSSProperties, type ReactNode } from 'react'
 
+import { fraunces as display } from '@/fonts/fraunces'
 import SearchBar from '@/components/search/search-bar'
 import BeachStage from '@/components/landing/beach-stage'
 import sunbnbHorizontalBlack from './sunbnb-horizontal-black.png'
 import sunbnbWordmark from './sunbnb-wordmark-black.png'
-
-const display = Fraunces({
-  subsets: ['latin'],
-  axes: ['SOFT', 'WONK', 'opsz'],
-  variable: '--sb-display',
-})
 
 interface BusinessEntity {
   companyName: string

@@ -9,7 +9,8 @@ import MailOutlineIcon from '@mui/icons-material/MailOutlined'
 import CircularProgress from '@mui/material/CircularProgress'
 import { useTranslations } from 'next-intl'
 import { guestPaid } from '@/app/payment/guest-paid'
-import { Fraunces } from 'next/font/google'
+// `display` = the landing page's display face (Fraunces), for the venue name on the ticket.
+import { fraunces as display } from '@/fonts/fraunces'
 import { useSession } from 'next-auth/react'
 import { Reservation } from '@/app/sites/types'
 import {
@@ -42,9 +43,6 @@ const STATUS_CONFIG: Record<string, { text: string; tone: keyof typeof PILL }> =
   [RESERVATION_CANCELED]:  { text: 'Canceled', tone: 'red' },
   [RESERVATION_REFUNDED]:  { text: 'Refunded', tone: 'amber' },
 }
-
-// The landing page's display face, for the venue name on the ticket.
-const display = Fraunces({ subsets: ['latin'], axes: ['SOFT', 'opsz'], display: 'swap' })
 
 /** Small caps label above a value — ink at 70% keeps ≥4.5:1 on white. */
 const LABEL = 'text-[10px] font-medium uppercase tracking-[0.16em] text-brand-ink/70'

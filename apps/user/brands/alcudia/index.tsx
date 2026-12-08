@@ -25,7 +25,7 @@
  */
 
 import { useEffect } from 'react'
-import { Bricolage_Grotesque, Source_Serif_4, Spline_Sans_Mono } from 'next/font/google'
+import localFont from 'next/font/local'
 import Image from 'next/image'
 import dayjs from 'dayjs'
 import { useDispatch } from 'react-redux'
@@ -34,9 +34,29 @@ import BookingSurface from '@/components/booking/BookingSurface'
 import { setValue } from '@/store/features/sites/sitesSlice'
 import type { BrandPageProps } from '../types'
 
-const display = Bricolage_Grotesque({ subsets: ['latin'], weight: ['500', '700', '800'], variable: '--alc-display' })
-const serif = Source_Serif_4({ subsets: ['latin'], weight: ['400', '600'], style: ['normal', 'italic'], variable: '--alc-serif' })
-const mono = Spline_Sans_Mono({ subsets: ['latin'], weight: ['400', '500'], variable: '--alc-mono' })
+// Self-hosted (apps/user/fonts, see README there) — no Google fetch at build/dev time.
+const display = localFont({
+  src: '../../fonts/bricolage-grotesque/BricolageGrotesque-Roman-latin.woff2',
+  weight: '500 800',
+  style: 'normal',
+  variable: '--alc-display',
+  display: 'swap',
+})
+const serif = localFont({
+  src: [
+    { path: '../../fonts/source-serif-4/SourceSerif4-Roman-latin.woff2', weight: '400 600', style: 'normal' },
+    { path: '../../fonts/source-serif-4/SourceSerif4-Italic-latin.woff2', weight: '400 600', style: 'italic' },
+  ],
+  variable: '--alc-serif',
+  display: 'swap',
+})
+const mono = localFont({
+  src: '../../fonts/spline-sans-mono/SplineSansMono-Roman-latin.woff2',
+  weight: '400 500',
+  style: 'normal',
+  variable: '--alc-mono',
+  display: 'swap',
+})
 
 // ── Palette: water-first. Ink is pine-over-deep-water; straw is the thatch. ──
 const INK = '#16383B'
