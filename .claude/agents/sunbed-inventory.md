@@ -63,8 +63,9 @@ Shared (read-only for you, owned by `@repo/schematic`): `packages/schematic/src/
 
 ```bash
 cd apps/partner
-npm run test                    # unit (Prisma mocked) — includes inventory actions.test.ts
-npm run test:integration        # real DB
+npm run test -- <files>                 # unit (Prisma mocked): only the files covering your change
+npm run test:integration -- <files>     # real DB: only those covering your change
+# Full suites run only at promote-to-test, never as a routine check, unless the brief asks.
 ```
 Inventory tests live at `app/sites/[id]/inventory/actions.test.ts` and `inventory-actions.test.ts`.
 Write tests that assert correct behavior and **fail when the bug exists** — auth guards,

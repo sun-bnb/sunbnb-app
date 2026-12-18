@@ -32,7 +32,7 @@ A running dev server's HMR collides with file moves/creates and corrupts its rou
 - Test gotcha: reset `mockAuth.mockResolvedValue(null)` in `beforeEach` — `vi.clearAllMocks()` clears call history but not implementations, so auth leaks between tests otherwise.
 
 ## Verify before handing back
-`cd apps/partner && npx tsc --noEmit && npm run lint && npm run test` (+ `npm run test:integration` if the change touches the DB). Tests must be **bug-revealing** — they fail when the bug exists, never just validate current code. Report exactly what you ran and the result; never imply success you didn't observe. Tooling: npm only, no global installs, prefer existing scripts.
+`cd apps/partner && npx tsc --noEmit && npm run lint`, then **targeted tests only**. Run only the test files that cover what you changed (the files you added or edited plus the tests of code you touched): `npm run test -- <files>`, and `npm run test:integration -- <files>` for the integration tests of DB code you touched. Full suites run only at promote-to-test (`./promote-to-test.sh`), never as an agent's routine check, unless the brief asks for one. Tests must be **bug-revealing** — they fail when the bug exists, never just validate current code. Report exactly what you ran and the result; never imply success you didn't observe. Tooling: npm only, no global installs, prefer existing scripts.
 
 ## When done — retrospective (non-trivial tasks only; skip if trivial)
 - **Credit what helped:** `node .claude/context/engine/scripts/knowledge-recall.mjs --credit <id,id>` for the recall hits you actually used (raw → verified; credits feed `/context-loop:groom`). Say in the report if one misled you.
