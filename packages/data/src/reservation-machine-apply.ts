@@ -29,6 +29,7 @@
  * catches storage drift.
  */
 
+import { Prisma } from '@prisma/client'
 import prisma from '../index'
 import { siteDayBounds, siteDayKey, type SiteTimezone } from './site-day'
 import {
@@ -59,13 +60,15 @@ import {
   reverifyAndFinalizeReservation,
   cancelReservationMolliePayment,
 } from './reservation-payment'
+import { abandonCheckout } from './payment-abandon'
+import { parseCollectRollback, type CollectRollback, type RollbackKind } from './collect-rollback'
 import {
   ATTEMPT_ABANDONED, ATTEMPT_FAILED,
   attachRef, claimAttempt, closeAttemptByRef, releaseAttempt,
 } from './payment-attempt'
 import {
-  BLOCKING_STATUSES, OP_DEPARTED, OP_NO_SHOW,
-  RESERVATION_PAID_IN_CASH, RESERVATION_PAYMENT_FAILED, RESERVATION_PROCESSING,
+  BLOCKING_STATUSES, OP_DEPARTED, OP_EXPECTED, OP_NO_SHOW,
+  RESERVATION_COMPLETE, RESERVATION_HELD, RESERVATION_PAID_IN_CASH, RESERVATION_PAYMENT_FAILED, RESERVATION_PROCESSING,
 } from './reservation-status'
 import {
   getVivaClient, isVivaPaymentRef, sessionFromVivaRef, vivaRefFromSession, toCents,
@@ -175,7 +178,13 @@ export type ApplyResult =
   | { outcome: 'not_found' }
   | { outcome: 'unsupported'; effect: EffectKey; event: EventName }
   /** A provider-side effect failed AFTER guards passed; local state was reverted/kept safe. */
-  | { outcome: 'effect-failed'; effect: EffectKey; event: EventName; error: string }
+  | {
+      outcome: 'effect-failed'; effect: EffectKey; event: EventName; error: string
+      /** A payment is already in flight for this walk-in (another request owns it): nothing was written. */
+      inProgress?: boolean
+      /** The walk-in carried a rollback marker and the failed collect UNDID the seating: the row may no longer exist. */
+      rolledBack?: RollbackKind
+    }
 
 /** Effects this slice can execute. Everything else ⇒ outcome 'unsupported'. */
 const IMPLEMENTED: ReadonlySet<EffectKey> = new Set<EffectKey>([
@@ -187,6 +196,7 @@ const IMPLEMENTED: ReadonlySet<EffectKey> = new Set<EffectKey>([
   'amountFromDb', 'mintAnonId', 'mollieCreate', 'setPaymentRef',
   'reverifyOnce', 'mollieCancel', 'invoiceOnline', 'email', 'providerRefund',
   'vivaSale', 'vivaAbort', 'stripeTerminalIntent', 'stripeTerminalCancel',
+  'collectRollback',
 ])
 
 // ─── Loading ─────────────────────────────────────────────────────────────────
@@ -209,6 +219,8 @@ interface Loaded {
   anonId: string | null
   guestName: string | null
   employeeId: string | null
+  /** Parsed `Reservation.collectRollback` (null = legacy row / not a marked card walk-in). */
+  collectRollback: CollectRollback | null
   items: { id: string; price: number | null }[]
   tillEntries: { id: string; amount: number; settledAt: Date; employeeId: string | null; voidedAt: Date | null }[]
   site: { type: string | null; price: number | null; timeZone: string | null; locationLat: string | null; locationLng: string | null }
@@ -224,7 +236,7 @@ async function load(reservationId: string): Promise<Loaded | null> {
       id: true, siteId: true, userId: true, status: true, operationalStatus: true,
       isComp: true, from: true, to: true, createdAt: true, checkedInAt: true,
       departedAt: true, refundedAt: true, paymentAmount: true, paymentRef: true,
-      anonId: true, guestName: true, employeeId: true,
+      anonId: true, guestName: true, employeeId: true, collectRollback: true,
       items: { select: { id: true, price: true } },
       tillEntries: { select: { id: true, amount: true, settledAt: true, employeeId: true, voidedAt: true } },
       site: { select: { type: true, price: true, timeZone: true, locationLat: true, locationLng: true } },
@@ -241,7 +253,7 @@ async function load(reservationId: string): Promise<Loaded | null> {
     where: { reservationId_date: { reservationId, date: todayDate } },
     select: { operationalStatus: true },
   })
-  return { ...r, todayOp: today?.operationalStatus ?? null, todayDate, siteTz }
+  return { ...r, collectRollback: parseCollectRollback(r.collectRollback), todayOp: today?.operationalStatus ?? null, todayDate, siteTz }
 }
 
 // ─── Facts (auto-computed conditions — callers supply intent, never facts) ────
@@ -272,6 +284,11 @@ function computeConditions(r: Loaded, opts: ApplyOpts, now: Date): Condition[] {
   // tapToPay (Stripe Terminal) — same fact shape; a stripe_pi_ ref is never a Viva ref.
   if (opts.collect?.method === 'tap-to-pay' || isStripeTerminalRef(r.paymentRef)) {
     conds.push('tapToPay')
+  }
+
+  // Rollback marker (founder 2026-12-17): what undoing a failed card collect means for this row.
+  if (r.collectRollback) {
+    conds.push(r.collectRollback.mode === 'restoreHold' ? 'rollbackHold' : 'rollbackDelete')
   }
 
   // subset is a FACT about opts.itemIds vs the reservation's seats
@@ -484,6 +501,8 @@ async function runSplit(r: Loaded, row: TransitionSpec, opts: ApplyOpts): Promis
         ...(r.guestName ? { guestName: r.guestName } : {}),
         // lineageLink: conservation invariants (I1/I2) are checked across a lineage.
         splitFromId: r.id,
+        // The seats keep the card walk-in's rollback: each part undoes the same way if its payment fails.
+        ...(r.collectRollback ? { collectRollback: r.collectRollback as unknown as Prisma.InputJsonValue } : {}),
         items: { connect: subsetIds.map((id) => ({ id })) },
       },
       select: { id: true },
@@ -591,6 +610,124 @@ async function runSeatDisconnect(r: Loaded, row: TransitionSpec, opts: ApplyOpts
 }
 
 
+// ─── Collect rollback (founder 2026-12-17) ───────────────────────────────────
+
+type RollbackOutcome = RollbackKind | 'kept' | 'changed' | 'blocked'
+
+/**
+ * Undo a MARKED card walk-in whose payment did not succeed, so the sunbed is exactly as it was
+ * before the attempt. Reloads the row and acts by marker mode, always as a COMPARE-AND-SET on the
+ * status / ref the decision was made from (a concurrent confirm wins: 'changed').
+ *
+ *   delete          -> the row is deleted (day rows cascade; the seat is bookable again)
+ *   mergeIntoHold   -> the row is deleted and its seats reconnect to the parent hold (if it is
+ *                      still a hold; otherwise the seats are simply free)
+ *   restoreHold     -> the converted hold is restored field by field
+ *
+ * 'kept': the row has till / invoice / F&B-order history, so it must not disappear - the caller
+ * falls back to the legacy unsettled revert. 'blocked': an unpaid row still has an open checkout
+ * the provider could not be asked about / reports paid - nothing is written (the sweep retries).
+ * Never drops a payable with an open checkout: stray attempts are abandoned FIRST
+ * (`abandonCheckout`); a late payment of an abandoned attempt is refunded in full by
+ * `confirmPaidByRef` (the payable no longer holds the ref), never revived.
+ */
+async function rollbackMarked(reservationId: string): Promise<RollbackOutcome> {
+  const r = await load(reservationId)
+  if (!r) return 'changed'
+  const marker = r.collectRollback
+  if (!marker) return 'kept'
+
+  if (!r.paymentRef) {
+    const verdict = (await abandonCheckout('reservation', [r.id]))[r.id]
+    if (verdict?.verdict !== 'deletable') return 'blocked'
+  }
+  if ((await violatesI4(r)) || (await prisma.order.count({ where: { reservationId: r.id } })) > 0) return 'kept'
+
+  const where = {
+    id: r.id,
+    status: r.status,
+    paymentRef: r.paymentRef,
+    NOT: { collectRollback: { equals: Prisma.DbNull } },
+  }
+
+  if (marker.mode === 'restoreHold') {
+    const h = marker.hold
+    const restored = await prisma.$transaction(async (tx) => {
+      const res = await tx.reservation.updateMany({
+        where,
+        data: {
+          status: RESERVATION_HELD,
+          operationalStatus: OP_EXPECTED,
+          to: new Date(h.to),
+          checkedInAt: h.checkedInAt ? new Date(h.checkedInAt) : null,
+          departedAt: null,
+          paymentAmount: h.paymentAmount,
+          guestName: h.guestName,
+          employeeId: h.employeeId,
+          paymentRef: null,
+          guestServiceFee: null,
+          anonId: null, // minted by the QR collect; a staff hold never has one
+          collectRollback: Prisma.DbNull,
+        },
+      })
+      if (res.count === 0) return false
+      await tx.reservationDay.updateMany({
+        where: { reservationId: r.id, date: r.todayDate },
+        data: { operationalStatus: OP_EXPECTED, checkedInAt: null, departedAt: null },
+      })
+      return true
+    })
+    return restored ? 'restored' : 'changed'
+  }
+
+  const seatIds = r.items.map((i) => i.id)
+  const deleted = await prisma.$transaction(async (tx) => {
+    const res = await tx.reservation.deleteMany({ where })
+    if (res.count === 0) return false
+    if (marker.mode === 'mergeIntoHold' && seatIds.length > 0) {
+      const parent = await tx.reservation.findUnique({ where: { id: marker.parentId }, select: { status: true } })
+      if (parent?.status === RESERVATION_HELD) {
+        await tx.reservation.update({
+          where: { id: marker.parentId },
+          data: { items: { connect: seatIds.map((id) => ({ id })) } },
+        })
+      }
+    }
+    return true
+  })
+  return deleted ? (marker.mode === 'mergeIntoHold' ? 'merged' : 'deleted') : 'changed'
+}
+
+type RevertResult = { paymentStatus: 'cash' | 'rolled-back' | 'complete' | 'processing'; rollback?: RollbackKind }
+
+/**
+ * A collect ended WITHOUT payment (declined / expired / abandoned): close its attempt, then either
+ * undo the seating (marked card walk-in) or - legacy rows, or a marked row with money history -
+ * fall back to the unsettled cash walk-in. Every non-success end of a collect goes through here.
+ */
+async function revertCollect(
+  r: Loaded,
+  closeAs: typeof ATTEMPT_ABANDONED | typeof ATTEMPT_FAILED = ATTEMPT_ABANDONED,
+): Promise<RevertResult> {
+  if (r.paymentRef) await closeAttemptByRef(r.paymentRef, closeAs)
+  if (r.collectRollback) {
+    const out = await rollbackMarked(r.id)
+    if (out === 'deleted' || out === 'merged' || out === 'restored') return { paymentStatus: 'rolled-back', rollback: out }
+    if (out === 'blocked') return { paymentStatus: 'processing' }
+    if (out === 'changed') {
+      // Lost a race: a confirm that landed first wins; anything else is someone else's move.
+      const now = await prisma.reservation.findUnique({ where: { id: r.id }, select: { status: true } })
+      return { paymentStatus: now?.status === RESERVATION_COMPLETE ? 'complete' : now ? 'processing' : 'rolled-back' }
+    }
+    // 'kept' -> legacy revert below
+  }
+  await prisma.reservation.update({
+    where: { id: r.id },
+    data: { status: RESERVATION_PAID_IN_CASH, paymentRef: null, guestServiceFee: null },
+  })
+  return { paymentStatus: 'cash' }
+}
+
 // ─── Composite executor: collect.start (QR payment for a cash walk-in) ───────
 
 /**
@@ -602,6 +739,23 @@ async function runSeatDisconnect(r: Loaded, row: TransitionSpec, opts: ApplyOpts
  * unsettled cash walk-in — the seat is never stranded.
  */
 async function runCollectStart(
+  r: Loaded,
+  state: CompoundState,
+  row: TransitionSpec,
+  opts: ApplyOpts,
+): Promise<ApplyResult> {
+  const res = await runCollectStartInner(r, state, row, opts)
+  // A collect that could not be started leaves a MARKED card walk-in as it was before (founder
+  // 2026-12-17): the legs above already reverted their own writes to the unsettled walk-in, which
+  // is rolled back here. An in-flight payment owned by another request is left alone.
+  if (res.outcome === 'effect-failed' && !res.inProgress && r.collectRollback) {
+    const out = await revertCollect(r, ATTEMPT_FAILED)
+    if (out.rollback) return { ...res, rolledBack: out.rollback }
+  }
+  return res
+}
+
+async function runCollectStartInner(
   r: Loaded,
   state: CompoundState,
   row: TransitionSpec,
@@ -673,7 +827,7 @@ async function runCollectStart(
   )
   if (created.status === 'error' && created.reason === 'in_progress') {
     // Another request owns the live payment for this walk-in: leave its state alone.
-    return { outcome: 'effect-failed', effect: 'mollieCreate', event: row.event, error: created.error }
+    return { outcome: 'effect-failed', effect: 'mollieCreate', event: row.event, error: created.error, inProgress: true }
   }
   if (created.status === 'error' && created.reason === 'not_configured') {
     // Nothing was called or written: still the unsettled cash walk-in.
@@ -757,7 +911,7 @@ async function runCollectStartCard(
     now: opts.now,
   })
   if (claim.status === 'busy') {
-    return { outcome: 'effect-failed', effect: 'vivaSale', event: row.event, error: 'A payment is already in progress for this reservation' }
+    return { outcome: 'effect-failed', effect: 'vivaSale', event: row.event, error: 'A payment is already in progress for this reservation', inProgress: true }
   }
   const attemptId = claim.attempt.id
   try {
@@ -870,7 +1024,7 @@ async function runCollectStartTapToPay(
       now: opts.now,
     })
     if (claim.status === 'busy') {
-      return { outcome: 'effect-failed', effect: 'stripeTerminalIntent', event: row.event, error: 'A payment is already in progress for this reservation' }
+      return { outcome: 'effect-failed', effect: 'stripeTerminalIntent', event: row.event, error: 'A payment is already in progress for this reservation', inProgress: true }
     }
     attemptId = claim.attempt.id
 
@@ -933,15 +1087,26 @@ async function runCollectAbandon(
     data: { paymentStatus: 'complete' },
   })
 
+  // Every non-success end goes through `revertCollect`: a marked card walk-in is rolled back
+  // (founder 2026-12-17), anything else returns to the unsettled walk-in as before.
+  const revertToCash = async (closeAs: typeof ATTEMPT_ABANDONED | typeof ATTEMPT_FAILED = ATTEMPT_ABANDONED): Promise<ApplyResult> => {
+    const out = await revertCollect(r, closeAs)
+    if (out.paymentStatus === 'complete') return asConfirm()
+    return {
+      outcome: 'applied', transition: row, state,
+      data: { paymentStatus: out.paymentStatus, ...(out.rollback ? { rollback: out.rollback } : {}) },
+    }
+  }
+
   const fin = await reverifyAndFinalizeReservation(r.id)
   if (fin.settled === 'complete') return asConfirm()
 
   if (isVivaPaymentRef(r.paymentRef)) {
-    return runCollectAbandonCard(r, state, row, opts, asConfirm)
+    return runCollectAbandonCard(r, state, row, opts, asConfirm, revertToCash)
   }
 
   if (isStripeTerminalRef(r.paymentRef)) {
-    return runCollectAbandonTapToPay(r, state, row, opts, asConfirm)
+    return runCollectAbandonTapToPay(r, state, row, opts, asConfirm, revertToCash)
   }
 
   const cancel = await cancelReservationMolliePayment(r.id)
@@ -950,13 +1115,9 @@ async function runCollectAbandon(
     if (fin2.settled === 'complete') return asConfirm()
   }
 
-  // canceled, error, or uncertain → the guest keeps the bed as unsettled cash.
-  await prisma.reservation.update({
-    where: { id: r.id },
-    data: { status: RESERVATION_PAID_IN_CASH, paymentRef: null, guestServiceFee: null },
-  })
-  if (r.paymentRef) await closeAttemptByRef(r.paymentRef, ATTEMPT_ABANDONED)
-  return { outcome: 'applied', transition: row, state, data: { paymentStatus: 'cash' } }
+  // canceled, error, or uncertain → a marked card walk-in is rolled back; a legacy row keeps the
+  // bed as unsettled cash.
+  return revertToCash()
 }
 
 /**
@@ -992,6 +1153,7 @@ async function runCollectAbandonCard(
   row: TransitionSpec,
   opts: ApplyOpts,
   asConfirm: () => ApplyResult,
+  revertToCash: (closeAs?: typeof ATTEMPT_ABANDONED | typeof ATTEMPT_FAILED) => Promise<ApplyResult>,
 ): Promise<ApplyResult> {
   const sessionId = sessionFromVivaRef(r.paymentRef!)
   let cashRegisterId: string | undefined
@@ -1000,14 +1162,6 @@ async function runCollectAbandonCard(
     cashRegisterId = terminal?.cashRegisterId
   }
 
-  const revertToCash = async (closeAs: typeof ATTEMPT_ABANDONED | typeof ATTEMPT_FAILED = ATTEMPT_ABANDONED): Promise<ApplyResult> => {
-    await prisma.reservation.update({
-      where: { id: r.id },
-      data: { status: RESERVATION_PAID_IN_CASH, paymentRef: null, guestServiceFee: null },
-    })
-    await closeAttemptByRef(r.paymentRef!, closeAs)
-    return { outcome: 'applied', transition: row, state, data: { paymentStatus: 'cash' } }
-  }
 
   const cancel = await cancelReservationMolliePayment(r.id, cashRegisterId)
   if (cancel.status === 'paid') {
@@ -1045,17 +1199,10 @@ async function runCollectAbandonTapToPay(
   row: TransitionSpec,
   opts: ApplyOpts,
   asConfirm: () => ApplyResult,
+  revertToCash: (closeAs?: typeof ATTEMPT_ABANDONED | typeof ATTEMPT_FAILED) => Promise<ApplyResult>,
 ): Promise<ApplyResult> {
   const stillProcessing = (): ApplyResult =>
     ({ outcome: 'applied', transition: row, state, data: { paymentStatus: 'processing' } })
-  const revertToCash = async (closeAs: typeof ATTEMPT_ABANDONED | typeof ATTEMPT_FAILED = ATTEMPT_ABANDONED): Promise<ApplyResult> => {
-    await prisma.reservation.update({
-      where: { id: r.id },
-      data: { status: RESERVATION_PAID_IN_CASH, paymentRef: null, guestServiceFee: null },
-    })
-    await closeAttemptByRef(r.paymentRef!, closeAs)
-    return { outcome: 'applied', transition: row, state, data: { paymentStatus: 'cash' } }
-  }
 
   const piId = stripeIdFromRef(r.paymentRef!)
   const stripeAccount = await stripeAccountForSite(r.siteId)
@@ -1141,6 +1288,27 @@ export async function applyTransition(
   }
   if (event === 'collect.abandon') {
     return runCollectAbandon(r, state, row, { ...opts, now })
+  }
+  if (event === 'collect.rollback') {
+    // Collecting: ask the provider first (paid confirms; otherwise close the checkout) - exactly the
+    // abandon flow, which ends in `revertCollect`. Unsettled (the collect never started): no provider.
+    if (state.pay === 'collecting') return runCollectAbandon(r, state, row, { ...opts, now })
+    const out = await revertCollect(r, ATTEMPT_ABANDONED)
+    return {
+      outcome: 'applied', transition: row, state,
+      data: { paymentStatus: out.paymentStatus, ...(out.rollback ? { rollback: out.rollback } : {}) },
+    }
+  }
+  if (event === 'pay.fail' && row.effects.includes('collectRollback')) {
+    const out = await revertCollect(r, ATTEMPT_FAILED)
+    // A confirm (or any other move) won the compare-and-set: nothing was undone.
+    if (out.paymentStatus === 'complete' || out.paymentStatus === 'processing') {
+      return { outcome: 'rejected', state, event, reason: 'concurrent change' }
+    }
+    return {
+      outcome: 'applied', transition: row, state,
+      data: { paymentStatus: out.paymentStatus, ...(out.rollback ? { rollback: out.rollback } : {}) },
+    }
   }
   if (row.effects.includes('seatPartition')) {
     const { newReservationId } = await runSplit(r, row, { ...opts, now })
@@ -1237,6 +1405,8 @@ export async function applyTransition(
       ...(newStatus !== undefined ? { status: newStatus } : {}),
       // The fee snapshot belongs to the attempt: it goes when its ref goes (track 035).
       ...(row.effects.includes('clearPaymentRef') ? { paymentRef: null, guestServiceFee: null } : {}),
+      // Settled in cash: the card collect is no longer pending, so there is nothing to roll back.
+      ...(event === 'staff.settle' && r.collectRollback ? { collectRollback: Prisma.DbNull } : {}),
     }
     if (event === 'pay.fail') {
       // Track 036 G19: compare-and-set on the status and ref this decision was made from, so a

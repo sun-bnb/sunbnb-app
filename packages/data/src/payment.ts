@@ -28,7 +28,7 @@ import { activeLaunchPromotion, isCommissionWaived, type PromotionState } from '
 import { stampPromotionClock } from './promotion-db'
 import prisma from '../index'
 import { markAttemptPaid } from './payment-attempt'
-import { ServiceFee, SubscriptionTier, type Prisma } from '@prisma/client'
+import { Prisma, ServiceFee, SubscriptionTier } from '@prisma/client'
 import { getBusinessEntity, isPlatformIssuable, type BusinessEntity } from './business-entity'
 import { guestFeeInvoiceModel, guestTotal } from './guest-fee'
 import {
@@ -1082,7 +1082,8 @@ export async function processConfirmedReservation(
     if (!skipCommission) {
       const claimed = await tx.reservation.updateMany({
         where: { id: reservationId, status: { in: [...CONFIRMABLE_FROM.reservation] } },
-        data: { status: RESERVATION_COMPLETE },
+        // Paid: a card collect's rollback marker (founder 2026-12-17) is spent.
+        data: { status: RESERVATION_COMPLETE, collectRollback: Prisma.DbNull },
       })
       if (claimed.count === 0) return false
     }

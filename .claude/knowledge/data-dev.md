@@ -34,7 +34,8 @@ What this playbook knows, by section. **Generated** from the entry headings and 
   - 2026-07-10 · getMonthlySourceSummary — rental cash-walk-in status shares RESERVATION_PAID_IN_CASH — analytics, rental-booking, status-constants
   - 2026-07-10 · Order.paymentAmount — non-null only for post-payment status rows — order, analytics, fixtures
   - 2026-07-10 · getMonthlyFiscalReport — site scoping for rental invoices via paymentRef-set join — invoice, fiscal-report, rental-booking, vat
-- **Payments** (4)
+- **Payments** (5)
+  - 2026-12-17 · Collect rollback marker — creation is app-side, so the machine only needs the marker; a delete row is allowed ONLY under `rollbackDelete`
   - 2026-12-08 · Full online refund credits the PARTNER invoice — hook is `settleGuestFeeRefund`, and a full credit must be the exact twin
   - 2026-12-08 · Staff QR collect is provider-neutral — `collect.ts`, and most of the Stripe path already existed
   - 2026-12-05 · Guest-paid service fee — one resolver, snapshot at charge, invoice the snapshot — guest-service-fee, invoice, refund, commission-cap · track 035
@@ -178,6 +179,11 @@ tags: entities=invoice,fiscal-report,rental-booking,vat · files=packages/data/s
 **Prevention:** `fiscal.ts` needs only `RENTAL_REFUNDED`/`ORDER_REFUNDED`; importing more trips `no-unused-vars` at `--max-warnings 0`.
 
 ## Payments
+
+### 2026-12-17: Collect rollback marker — creation is app-side, so the machine only needs the marker; a delete row is allowed ONLY under `rollbackDelete`
+tags: reservation-machine, collect, rollback, walk-in, hold, sweep, migration · track 018
+
+Founder: a failed/cancelled/interrupted staff card collect leaves the sunbed as before. Walk-in creation and hold conversion are NOT machine executors (the partner actions write rows directly), so the marker `Reservation.collectRollback` (Json?, migration `20261217120000_reservation_collect_rollback`) is written by the app at create/convert (`@repo/data/collect-rollback` builders) and consumed by the machine: conditions `rollbackDelete|rollbackHold` (facts from the marker) pick new rows above the legacy ones for `pay.fail`, the three `collect.abandon` variants and the new `collect.rollback` event; all revert points funnel through `revertCollect` -> `rollbackMarked` (CAS on status+ref; closes the attempt first; refuses rows with till/invoice/order history -> legacy unsettled). Traps: a bare `null` written to a Json column is JSON null, not SQL NULL (filter both); the D5 ("abandon never deletes") and I4 ("no row deletes collecting") unit tests are deliberately relaxed only for rows whose `when` includes `rollbackDelete`; `reservation.updatedAt` is the staleness clock (raw column is "updatedAt", unmapped); a split copies the marker onto the child. Sweep: `sweepCollectRollbacks` in `collect-sweep.ts`.
 
 ### 2026-12-08: Full online refund credits the PARTNER invoice — hook is `settleGuestFeeRefund`, and a full credit must be the exact twin
 tags: credit-note, refund, partner-invoice, invoice, vat, fiscal, analytics, guest-fee · track 035

@@ -103,6 +103,8 @@
     "./payment-providers/selection": "./src/payment-providers/selection.ts",
     "./checkout": "./src/checkout.ts",
     "./collect": "./src/collect.ts",
+    "./collect-rollback": "./src/collect-rollback.ts",
+    "./collect-sweep": "./src/collect-sweep.ts",
     "./stripe": "./src/stripe/index.ts",
     "./payment-providers/fee-policy": "./src/payment-providers/fee-policy.ts",
     "./payment-providers/stripe-account": "./src/payment-providers/stripe-account.ts"
@@ -336,6 +338,12 @@
       ],
       "collect": [
         "./src/collect.ts"
+      ],
+      "collect-rollback": [
+        "./src/collect-rollback.ts"
+      ],
+      "collect-sweep": [
+        "./src/collect-sweep.ts"
       ],
       "lead-model": [
         "./src/lead-model.ts"

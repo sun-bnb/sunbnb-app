@@ -215,10 +215,39 @@ describe('resolveTransition — MUST-REJECT cells (the D-list, model level)', ()
     expect(resolveTransition(S('walkin', 'settled', 'present'), 'collect.start')).toBeNull()
   })
 
-  it('D5: collect.abandon never deletes — every row (QR + card-present) reverts to unsettled', () => {
-    const rows = TRANSITIONS.filter((t) => t.event === 'collect.abandon')
+  it('D5: collect.abandon never deletes an UNMARKED walk-in — every row (QR + card-present) reverts to unsettled', () => {
+    const rows = TRANSITIONS.filter((t) => t.event === 'collect.abandon' && !t.when?.some((c) => c.startsWith('rollback')))
     expect(rows).toHaveLength(3)
     for (const row of rows) expect(row.post).toEqual({ pay: 'unsettled' })
+  })
+
+  it('founder 2026-12-17: a MARKED card walk-in is rolled back by every non-success end (delete / restore the hold)', () => {
+    const collecting = S('walkin', 'collecting', 'present')
+    const unsettled = S('walkin', 'unsettled', 'present')
+    const variants: Array<['tapToPay' | 'cardPresent' | null, string]> = [['tapToPay', 'stripeTerminalCancel'], ['cardPresent', 'vivaAbort'], [null, 'mollieCancel']]
+    for (const [rail, cancel] of variants) {
+      const rails = rail ? [rail] : []
+      const del = resolveTransition(collecting, 'collect.abandon', [...rails, 'rollbackDelete'])
+      expect(del?.post, `abandon ${rail ?? 'qr'} delete`).toEqual({ deleted: true })
+      expect(del?.effects).toEqual(['reverifyOnce', cancel, 'collectRollback'])
+      const hold = resolveTransition(collecting, 'collect.abandon', [...rails, 'rollbackHold'])
+      expect(hold?.post, `abandon ${rail ?? 'qr'} hold`).toEqual({ kind: 'hold', pay: 'none', occ: 'expected' })
+      // without the marker the legacy row still wins (marker NULL = unchanged behaviour)
+      expect(resolveTransition(collecting, 'collect.abandon', rails)?.post).toEqual({ pay: 'unsettled' })
+    }
+    expect(resolveTransition(collecting, 'pay.fail', ['rollbackDelete'])?.post).toEqual({ deleted: true })
+    expect(resolveTransition(collecting, 'pay.fail', ['rollbackHold'])?.post).toEqual({ kind: 'hold', pay: 'none', occ: 'expected' })
+    expect(resolveTransition(collecting, 'pay.fail')?.post).toEqual({ pay: 'unsettled' })
+    // the explicit rollback event covers collect-never-started (unsettled) and collecting, markers only
+    expect(resolveTransition(unsettled, 'collect.rollback', ['rollbackDelete'])?.post).toEqual({ deleted: true })
+    expect(resolveTransition(collecting, 'collect.rollback', ['rollbackHold'])?.post.kind).toBe('hold')
+    expect(resolveTransition(unsettled, 'collect.rollback')).toBeNull()
+    expect(resolveTransition(S('walkin', 'settled', 'present'), 'collect.rollback', ['rollbackDelete'])).toBeNull()
+    expect(resolveTransition(S('walkin', 'collected', 'present'), 'collect.rollback', ['rollbackDelete'])).toBeNull()
+    // a successful payment is untouched by the marker
+    expect(resolveTransition(collecting, 'pay.confirm', ['rollbackDelete'])?.post.pay).toBe('collected')
+    // staff.settle (legacy cleanup) still works on an unsettled walk-in
+    expect(resolveTransition(unsettled, 'staff.settle', ['rollbackDelete'])?.post.pay).toBe('settled')
   })
 
   it('D10: check-in requires online·complete — holds and mid-payment rows rejected', () => {
@@ -266,7 +295,12 @@ describe('table properties', () => {
     const moneyPays = new Set(['settled', 'collecting', 'collected', 'complete', 'refunded'])
     for (const t of TRANSITIONS) {
       if (!t.post.deleted || t.pre === 'create') continue
+      // Founder 2026-12-17: a MARKED card walk-in whose collect did not succeed may be deleted while
+      // `collecting` - only via the rollback conditions, whose executor closes the checkout first
+      // and refuses rows with till / invoice / order history.
+      const rollbackRow = t.when?.includes('rollbackDelete') === true
       for (const pay of t.pre.pay ?? []) {
+        if (rollbackRow && (pay === 'collecting' || pay === 'unsettled')) continue
         expect(moneyPays.has(pay), `${t.event} deletes money state ${pay}`).toBe(false)
       }
       // A delete row with an unconstrained pay axis would silently cover money
@@ -281,8 +315,9 @@ describe('table properties', () => {
 
   it('deleteRow effect appears iff the row deletes', () => {
     for (const t of TRANSITIONS) {
-      expect(t.effects.includes('deleteRow'), `${t.event}: deleteRow/effect mismatch`)
-        .toBe(t.post.deleted === true)
+      // rollback rows delete through the `collectRollback` executor (compare-and-set + attempt close)
+      const deletes = t.post.deleted === true && !t.effects.includes('collectRollback')
+      expect(t.effects.includes('deleteRow'), `${t.event}: deleteRow/effect mismatch`).toBe(deletes)
     }
   })
 

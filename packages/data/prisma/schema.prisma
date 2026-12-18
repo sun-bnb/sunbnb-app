@@ -667,6 +667,12 @@ model Reservation {
   // at its origin. Conservation invariants (I1 till, I2 receipts) are checked
   // across a lineage, and audit can walk a party's full history. SetNull: a
   // deleted origin (only ever a zero-money row, I4) must not orphan-cascade.
+  /// Staff card collect rollback marker (founder 2026-12-17): set when a Card walk-in is created (or a
+  /// hold is converted by card) and CLEARED when the payment is confirmed. While set, every non-success
+  /// end of the collect (pay.fail, collect.abandon, a failed collect.start, the sweep) undoes the
+  /// seating instead of leaving an unpaid walk-in. Shape: `CollectRollback` in
+  /// `src/collect-rollback.ts` ({v:1, mode:'delete'} | restoreHold | mergeIntoHold). NULL = legacy row.
+  collectRollback   Json?            @map("collect_rollback")
   splitFromId       String?          @map("split_from_id")
   splitFrom         Reservation?     @relation("ReservationSplitLineage", fields: [splitFromId], references: [id], onDelete: SetNull)
   splitInto         Reservation[]    @relation("ReservationSplitLineage")

@@ -167,7 +167,7 @@ export const EVENTS = [
   'staff.hold', 'staff.comp', 'staff.block',
   // payment rail
   'pay.initiate', 'pay.initiate.fail', 'collect.start',
-  'pay.confirm', 'pay.fail', 'collect.abandon', 'pay.refund.webhook',
+  'pay.confirm', 'pay.fail', 'collect.abandon', 'collect.rollback', 'pay.refund.webhook',
   // cash
   'staff.settle', 'staff.unreserve.whole', 'staff.unreserve.seat',
   // occupancy
@@ -198,6 +198,8 @@ export const CONDITIONS = [
   'stale24h',        // row older than the 24-hour failed-row cutoff
   'expired',         // stay is over (venue-local `to` in the past)
   'tapToPay',        // collect via Stripe Terminal Tap to Pay on the staff phone; a FACT from opts.collect.method on start, from the stripe_pi_ ref prefix on abandon
+  'rollbackDelete',  // the walk-in carries a collect rollback marker whose undo is DELETING this row (a fresh card walk-in, or a hold-subset split merged back); a FACT from Reservation.collectRollback
+  'rollbackHold',    // the walk-in carries a collect rollback marker that RESTORES the hold it replaced (in-place hold conversion); a FACT from Reservation.collectRollback
   'cardPresent',     // collect via a card-present terminal (Viva) rather than QR/Mollie; a FACT from opts.collect.method on start, from the paymentRef prefix on abandon
 ] as const
 export type Condition = (typeof CONDITIONS)[number]
@@ -236,6 +238,7 @@ export const EFFECTS = [
   'vivaSale',            // push a card-present sale to the paired terminal via Cloud Terminal ISV API; writes viva_<sessionId> ref
   'vivaAbort',           // abort the terminal session (reverify-once first); after card read → poll, never revert a possibly-authorised card
   'stripeTerminalIntent', // create a card_present PaymentIntent on the connected account (app fee = commission + pass-through); writes stripe_pi_<id> ref, returns the client secret to the staff device
+  'collectRollback',     // undo a marked card walk-in: delete the fresh row / merge the split back into its hold / restore the converted hold (compare-and-set; never with till/invoice/order history); closes any open checkout first
   'stripeTerminalCancel', // cancel the PaymentIntent (reverify-once first); a succeeded race finalizes, unresolved → poll, never revert a possibly-captured tap
 ] as const
 export type EffectKey = (typeof EFFECTS)[number]
@@ -286,10 +289,20 @@ export const TRANSITIONS: TransitionSpec[] = [
   { event: 'pay.confirm', pre: { kind: ['online'], pay: ['processing'] }, post: { pay: 'complete' }, effects: ['invoiceOnline', 'email'] },
   { event: 'pay.confirm', pre: { kind: ['walkin'], pay: ['collecting'] }, post: { pay: 'collected' }, effects: ['invoiceOnline', 'email'] },
   { event: 'pay.fail', pre: { kind: ['online'], pay: ['processing'] }, post: { pay: 'payment_failed' }, effects: [] },
+  { event: 'pay.fail', pre: { kind: ['walkin'], pay: ['collecting'] }, when: ['rollbackDelete'], post: { deleted: true }, effects: ['collectRollback'], note: 'founder 2026-12-17: a failed card collect leaves the sunbed as it was — a marked fresh card walk-in is DELETED (seat free again)' },
+  { event: 'pay.fail', pre: { kind: ['walkin'], pay: ['collecting'] }, when: ['rollbackHold'], post: { kind: 'hold', pay: 'none', occ: 'expected' }, effects: ['collectRollback', 'dayRow'], note: 'a marked hold conversion goes back to the hold' },
   { event: 'pay.fail', pre: { kind: ['walkin'], pay: ['collecting'] }, post: { pay: 'unsettled' }, effects: ['clearPaymentRef'] },
+  { event: 'collect.abandon', pre: { kind: ['walkin'], pay: ['collecting'], occ: ['present'] }, when: ['tapToPay', 'rollbackDelete'], post: { deleted: true }, effects: ['reverifyOnce', 'stripeTerminalCancel', 'collectRollback'], note: 'Tap to Pay — marked fresh walk-in: deleted once the checkout is closed (paid wins)' },
+  { event: 'collect.abandon', pre: { kind: ['walkin'], pay: ['collecting'], occ: ['present'] }, when: ['tapToPay', 'rollbackHold'], post: { kind: 'hold', pay: 'none', occ: 'expected' }, effects: ['reverifyOnce', 'stripeTerminalCancel', 'collectRollback', 'dayRow'], note: 'Tap to Pay — marked hold conversion: the hold is restored' },
   { event: 'collect.abandon', pre: { kind: ['walkin'], pay: ['collecting'], occ: ['present'] }, when: ['tapToPay'], post: { pay: 'unsettled' }, effects: ['reverifyOnce', 'stripeTerminalCancel', 'clearPaymentRef'], note: 'NEVER frees — D5; never reverts while a tap may be mid-capture' },
+  { event: 'collect.abandon', pre: { kind: ['walkin'], pay: ['collecting'], occ: ['present'] }, when: ['cardPresent', 'rollbackDelete'], post: { deleted: true }, effects: ['reverifyOnce', 'vivaAbort', 'collectRollback'], note: 'Viva card-present — marked fresh walk-in: deleted once the checkout is closed (paid wins)' },
+  { event: 'collect.abandon', pre: { kind: ['walkin'], pay: ['collecting'], occ: ['present'] }, when: ['cardPresent', 'rollbackHold'], post: { kind: 'hold', pay: 'none', occ: 'expected' }, effects: ['reverifyOnce', 'vivaAbort', 'collectRollback', 'dayRow'], note: 'Viva card-present — marked hold conversion: the hold is restored' },
   { event: 'collect.abandon', pre: { kind: ['walkin'], pay: ['collecting'], occ: ['present'] }, when: ['cardPresent'], post: { pay: 'unsettled' }, effects: ['reverifyOnce', 'vivaAbort', 'clearPaymentRef'], note: 'NEVER frees — D5; never reverts while a card may be mid-auth' },
+  { event: 'collect.abandon', pre: { kind: ['walkin'], pay: ['collecting'], occ: ['present'] }, when: ['rollbackDelete'], post: { deleted: true }, effects: ['reverifyOnce', 'mollieCancel', 'collectRollback'], note: 'QR — marked fresh walk-in: deleted once the checkout is closed (paid wins)' },
+  { event: 'collect.abandon', pre: { kind: ['walkin'], pay: ['collecting'], occ: ['present'] }, when: ['rollbackHold'], post: { kind: 'hold', pay: 'none', occ: 'expected' }, effects: ['reverifyOnce', 'mollieCancel', 'collectRollback', 'dayRow'], note: 'QR — marked hold conversion: the hold is restored' },
   { event: 'collect.abandon', pre: { kind: ['walkin'], pay: ['collecting'], occ: ['present'] }, post: { pay: 'unsettled' }, effects: ['reverifyOnce', 'mollieCancel', 'clearPaymentRef'], note: 'NEVER deletes/frees — D5' },
+  { event: 'collect.rollback', pre: { kind: ['walkin'], pay: ['unsettled', 'collecting'], occ: ['present'] }, when: ['rollbackDelete'], post: { deleted: true }, effects: ['reverifyOnce', 'collectRollback'], note: 'explicit rollback by id (collect could not start / interruption sweep): collecting is asked of the provider first — paid confirms, otherwise the checkout is closed and the marked row deleted' },
+  { event: 'collect.rollback', pre: { kind: ['walkin'], pay: ['unsettled', 'collecting'], occ: ['present'] }, when: ['rollbackHold'], post: { kind: 'hold', pay: 'none', occ: 'expected' }, effects: ['reverifyOnce', 'collectRollback', 'dayRow'], note: 'same, for a marked hold conversion: the hold is restored' },
   { event: 'pay.refund.webhook', pre: { kind: ['online'], pay: ['complete'] }, post: { pay: 'refunded' }, effects: [] },
   { event: 'pay.refund.webhook', pre: { kind: ['walkin'], pay: ['collected'] }, post: { pay: 'refunded' }, effects: [], note: 'a QR-collected walk-in refunded by the partner' },
 
