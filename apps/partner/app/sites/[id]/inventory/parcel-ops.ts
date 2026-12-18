@@ -26,6 +26,7 @@
 import { revalidatePath } from 'next/cache'
 import prisma from '@repo/data/PrismaCient'
 import { requireSiteOwner } from '@/lib/auth-helpers'
+import { releaseBlocksForItems } from '@/lib/release-blocks'
 import { syncChairsWithLayout, rotateSelection } from './actions'
 import {
   buildParcelConfig,
@@ -245,6 +246,16 @@ export async function setSeatsStatus(
   if (status !== 'active' && status !== 'disabled') return fail('status must be active or disabled')
   if (!Array.isArray(itemIds) || itemIds.some((id) => typeof id !== 'string')) return fail('itemIds must be a list of ids')
   if (itemIds.length === 0) return { status: 'ok', changedItemIds: [] }
+
+  // A disabled sunbed carries no block (founder 2026-12-17). Same scope as the write below:
+  // pool seats are never touched here.
+  if (status === 'disabled') {
+    const targets = await prisma.inventoryItem.findMany({
+      where: { id: { in: itemIds }, siteId, status: { not: 'pool' } },
+      select: { id: true },
+    })
+    await releaseBlocksForItems(siteId, targets.map((t) => t.id))
+  }
 
   await prisma.inventoryItem.updateMany({
     where: { id: { in: itemIds }, siteId, status: { not: 'pool' } },

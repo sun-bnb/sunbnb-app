@@ -6,6 +6,7 @@ import { requireSiteOwner } from '@/lib/auth-helpers'
 import { isValidItemStatus } from '@/lib/validation'
 import prisma from '@repo/data/PrismaCient'
 import { Prisma } from '@prisma/client'
+import { releaseBlocksForItems } from '@/lib/release-blocks'
 import { TERMINAL_STATUSES } from '@repo/data/reservation-status'
 
 import type { ChairConfig, generateChairs } from './chair-util'
@@ -248,6 +249,8 @@ export async function syncChairsWithLayout(siteId: string, config: ChairConfig, 
           siteId,
           to: { gte: new Date() },
           status: { notIn: [...TERMINAL_STATUSES] },
+          // A staff block is released with the seat, it does not make the shrink refuse.
+          operationalStatus: { not: 'blocked' },
           items: { some: { id: { in: surplusIds } } },
         },
         select: { id: true },
@@ -268,6 +271,9 @@ export async function syncChairsWithLayout(siteId: string, config: ChairConfig, 
           ],
         }
       }
+
+      // Removed sunbeds carry no block (founder 2026-12-17); a block no longer makes the shrink refuse (see the booked check above).
+      await releaseBlocksForItems(siteId, surplusIds)
 
       const emptiedUnits = [
         ...new Set(surplusSeats.map((seat) => seat.sunbedGroupId).filter(Boolean) as string[]),
@@ -700,6 +706,16 @@ export async function setItemStatusByGroup(itemGroupId: string, status: string) 
     select: { site: { select: { userId: true } } },
   })
   if (!item || item.site.userId !== session.user.id) throw new Error('Not authorized')
+
+  // A disabled / pooled sunbed carries no block (founder 2026-12-17).
+  if (status !== 'active') {
+    const members = await prisma.inventoryItem.findMany({
+      where: { itemGroupId },
+      select: { id: true, siteId: true },
+    })
+    const siteId = members[0]?.siteId
+    if (siteId) await releaseBlocksForItems(siteId, members.map((m) => m.id))
+  }
 
   await prisma.inventoryItem.updateMany({
     where: { itemGroupId },

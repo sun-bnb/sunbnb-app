@@ -12,6 +12,10 @@ vi.mock('@/lib/auth-helpers', () => ({
   requireSiteOwner: vi.fn().mockResolvedValue({ session: null, error: 'Not authenticated' }),
 }))
 
+vi.mock('@/lib/release-blocks', () => ({
+  releaseBlocksForItems: vi.fn().mockResolvedValue({ released: 0, failed: 0 }),
+}))
+
 import {
   deleteInventoryItems,
   createInventoryItem,
@@ -26,6 +30,7 @@ import prisma from '@repo/data/PrismaCient'
 import { pruneEmptyUnits } from '@repo/data/unit'
 import { recomputeSeatLabels } from '@repo/data/seat-label-db'
 import { checkHamacaLimit } from '@repo/data/plan-gate'
+import { releaseBlocksForItems } from '@/lib/release-blocks'
 
 const mockAuth = vi.mocked(auth)
 const mockRequireSiteOwner = vi.mocked(requireSiteOwner)
@@ -400,6 +405,74 @@ describe('deleteItemsByGroup', () => {
 
     const res = await deleteItemsByGroup(SITE_ID, 3)
     expect(res.status).toBe('ok')
+  })
+})
+
+// ─── founder 2026-12-17: a disabled or removed sunbed carries no block ──────
+
+describe('block release on remove / disable', () => {
+  const release = vi.mocked(releaseBlocksForItems)
+
+  it('deleteInventoryItem releases the seat\'s block BEFORE deleting it', async () => {
+    mockAuth.mockResolvedValue({ user: { id: OWNER_ID } } as any)
+    vi.mocked(prisma.inventoryItem.findUnique)
+      .mockResolvedValueOnce({ siteId: SITE_ID, site: { userId: OWNER_ID } } as any)
+      .mockResolvedValueOnce({ sunbedGroupId: null } as any)
+    vi.mocked(prisma.inventoryItem.updateMany).mockResolvedValue({ count: 0 } as any)
+    vi.mocked(prisma.inventoryItem.delete).mockResolvedValue({} as any)
+    await deleteInventoryItem('item-1')
+    expect(release).toHaveBeenCalledWith(SITE_ID, ['item-1'])
+    expect(release.mock.invocationCallOrder[0]).toBeLessThan(vi.mocked(prisma.$transaction).mock.invocationCallOrder[0])
+  })
+
+  it('deleteInventoryItems releases the blocks of exactly the in-site seats being deleted', async () => {
+    authorizeOwner()
+    vi.mocked(prisma.inventoryItem.findMany).mockResolvedValueOnce([
+      { id: 'a', sunbedGroupId: null }, { id: 'b', sunbedGroupId: null },
+    ] as any)
+    await deleteInventoryItems(SITE_ID, ['a', 'b', 'foreign'])
+    expect(release).toHaveBeenCalledWith(SITE_ID, ['a', 'b'])
+  })
+
+  it('deleteInventoryItems with nothing in the site releases nothing', async () => {
+    authorizeOwner()
+    vi.mocked(prisma.inventoryItem.findMany).mockResolvedValueOnce([] as any)
+    await deleteInventoryItems(SITE_ID, ['foreign'])
+    expect(release).not.toHaveBeenCalled()
+  })
+
+  it('deleteItemsByGroup releases the blocks of every seat in the parcel', async () => {
+    authorizeOwner()
+    vi.mocked(prisma.inventoryItem.findMany)
+      .mockResolvedValueOnce([{ sunbedGroupId: null }] as any)
+      .mockResolvedValueOnce([{ id: 's1' }, { id: 's2' }] as any)
+    vi.mocked(prisma.inventoryItem.deleteMany).mockResolvedValue({ count: 2 } as any)
+    await deleteItemsByGroup(SITE_ID, 3)
+    expect(release).toHaveBeenCalledWith(SITE_ID, ['s1', 's2'])
+  })
+
+  it.each(['disabled', 'pool'])('saveInventoryItemProperties -> %s releases the block', async (status) => {
+    mockAuth.mockResolvedValue({ user: { id: OWNER_ID } } as any)
+    vi.mocked(prisma.inventoryItem.findUnique).mockResolvedValue({ siteId: SITE_ID, site: { userId: OWNER_ID } } as any)
+    vi.mocked(prisma.inventoryItem.update).mockResolvedValue({} as any)
+    await saveInventoryItemProperties('item-1', { status })
+    expect(release).toHaveBeenCalledWith(SITE_ID, ['item-1'])
+  })
+
+  it.each([['active'], [undefined]])('saveInventoryItemProperties with status %s keeps the block (re-enabling restores nothing)', async (status) => {
+    mockAuth.mockResolvedValue({ user: { id: OWNER_ID } } as any)
+    vi.mocked(prisma.inventoryItem.findUnique).mockResolvedValue({ siteId: SITE_ID, site: { userId: OWNER_ID } } as any)
+    vi.mocked(prisma.inventoryItem.update).mockResolvedValue({} as any)
+    await saveInventoryItemProperties('item-1', { category: 'premium', ...(status ? { status } : {}) })
+    expect(release).not.toHaveBeenCalled()
+  })
+
+  it('a non-owner delete / disable releases nothing', async () => {
+    mockAuth.mockResolvedValue({ user: { id: 'other' } } as any)
+    vi.mocked(prisma.inventoryItem.findUnique).mockResolvedValue({ siteId: SITE_ID, site: { userId: OWNER_ID } } as any)
+    await deleteInventoryItem('item-1')
+    await saveInventoryItemProperties('item-1', { status: 'disabled' })
+    expect(release).not.toHaveBeenCalled()
   })
 })
 

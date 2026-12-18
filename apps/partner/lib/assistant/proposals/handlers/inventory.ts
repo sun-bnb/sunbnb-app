@@ -23,6 +23,7 @@ import {
   reverseParcelOrientation, rotateSelection, syncChairsWithLayout,
 } from '@/app/sites/[id]/inventory/actions'
 import { applyParcelConfig, rotateParcel, rotateUnit, setSeatsStatus } from '@/app/sites/[id]/inventory/parcel-ops'
+import { releaseBlocksForItems } from '@/lib/release-blocks'
 import { deleteInventoryItems, deleteItemsByGroup } from '@/app/sites/[id]/inventory-actions'
 import { validatePatch } from '@/app/sites/[id]/inventory/parcel-config'
 import {
@@ -241,6 +242,10 @@ export const inventoryHandler: KindHandler<InventoryPayload, InventorySnapshot> 
         ),
       )
     }
+
+    // A restored seat that is not active carries no block either (founder 2026-12-17).
+    const restoredOff = snapshot.seats.filter((s) => s.status !== 'active').map((s) => s.id)
+    if (restoredOff.length) await releaseBlocksForItems(siteId, restoredOff)
 
     // 4. ItemGroup configs, then the ItemGroups only the added seats pointed at.
     for (const ig of snapshot.itemGroups) {

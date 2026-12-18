@@ -9,6 +9,10 @@ vi.mock('@/lib/auth-helpers', () => ({
   requireSiteOwner: vi.fn(),
 }))
 vi.mock('next/cache', () => ({ revalidatePath: vi.fn() }))
+vi.mock('@/lib/release-blocks', () => ({
+  releaseBlocksForItems: vi.fn().mockResolvedValue({ released: 0, failed: 0 }),
+}))
+
 vi.mock('./actions', () => ({
   syncChairsWithLayout: vi.fn().mockResolvedValue(undefined),
   rotateSelection: vi.fn().mockResolvedValue({ status: 'ok' }),
@@ -18,6 +22,7 @@ import { rotateParcel, applyParcelConfig, rotateUnit, setSeatsStatus } from './p
 import { requireSiteOwner } from '@/lib/auth-helpers'
 import { syncChairsWithLayout, rotateSelection } from './actions'
 import prisma from '@repo/data/PrismaCient'
+import { releaseBlocksForItems } from '@/lib/release-blocks'
 
 const SITE = 'site-1'
 const mockOwner = vi.mocked(requireSiteOwner)
@@ -188,6 +193,7 @@ describe('setSeatsStatus', () => {
   })
 
   it('scopes the write to the site, never writes pool, and refuses statuses other than active/disabled', async () => {
+    vi.mocked(prisma.inventoryItem.findMany).mockResolvedValue([{ id: 'a' }] as any)
     expect((await setSeatsStatus(SITE, ['a', 'foreign'], 'disabled')).status).toBe('ok')
     expect(vi.mocked(prisma.inventoryItem.updateMany).mock.calls[0]![0]).toEqual({
       where: { id: { in: ['a', 'foreign'] }, siteId: SITE, status: { not: 'pool' } },
@@ -198,6 +204,36 @@ describe('setSeatsStatus', () => {
       expect((await setSeatsStatus(SITE, ['a'], bad)).status).toBe('error')
     }
     expect(prisma.inventoryItem.updateMany).not.toHaveBeenCalled()
+  })
+})
+
+describe('setSeatsStatus — block release (founder 2026-12-17)', () => {
+  const release = vi.mocked(releaseBlocksForItems)
+  beforeEach(() => {
+    release.mockClear()
+    mockOwner.mockResolvedValue({ session: { user: { id: 'u' } } as any, error: null })
+  })
+
+  it('disabling releases the blocks of the seats it actually disables (in-site, non-pool) before the write', async () => {
+    vi.mocked(prisma.inventoryItem.findMany).mockResolvedValue([{ id: 'a' }] as any)
+    vi.mocked(prisma.inventoryItem.updateMany).mockClear()
+    await setSeatsStatus(SITE, ['a', 'foreign-or-pool'], 'disabled')
+    expect(vi.mocked(prisma.inventoryItem.findMany).mock.calls.at(-1)![0]).toMatchObject({
+      where: { id: { in: ['a', 'foreign-or-pool'] }, siteId: SITE, status: { not: 'pool' } },
+    })
+    expect(release).toHaveBeenCalledWith(SITE, ['a'])
+    expect(release.mock.invocationCallOrder[0]).toBeLessThan(vi.mocked(prisma.inventoryItem.updateMany).mock.invocationCallOrder[0])
+  })
+
+  it('enabling releases nothing and restores nothing', async () => {
+    await setSeatsStatus(SITE, ['a'], 'active')
+    expect(release).not.toHaveBeenCalled()
+  })
+
+  it('a non-owner releases nothing', async () => {
+    mockOwner.mockResolvedValue({ session: null, error: 'Not authorized' })
+    await setSeatsStatus(SITE, ['a'], 'disabled')
+    expect(release).not.toHaveBeenCalled()
   })
 })
 

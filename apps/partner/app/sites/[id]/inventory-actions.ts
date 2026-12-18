@@ -5,6 +5,7 @@ import { auth } from '@/app/auth'
 import { requireSiteOwner } from '@/lib/auth-helpers'
 import { isValidItemStatus } from '@/lib/validation'
 import prisma from '@repo/data/PrismaCient'
+import { releaseBlocksForItems } from '@/lib/release-blocks'
 import { recomputeSeatLabels } from '@repo/data/seat-label-db'
 import { checkHamacaLimit, hamacaLimitMessage } from '@repo/data/plan-gate'
 import { pruneEmptyUnits, devicesBlockingSeatRemoval, deviceRemovalError } from '@repo/data/unit'
@@ -133,6 +134,9 @@ export async function deleteInventoryItem(id: string) {
     return { status: 'error', errors: [deviceRemovalError(blocking)] }
   }
 
+  // A removed sunbed carries no block (founder 2026-12-17).
+  await releaseBlocksForItems(deletedSiteId, [id])
+
   await prisma.$transaction([
     // The legacy self-FK still bites until the column is dropped.
     prisma.inventoryItem.updateMany({ where: { pairId: id }, data: { pairId: null } }),
@@ -196,6 +200,9 @@ export async function deleteInventoryItems(siteId: string, itemIds: string[]) {
   // Track 021 P2: delete the SELECTED beds only. Detaching every sibling first
   // (as this did) left survivors unitless — an I1 violation — and destroyed
   // units that still had beds standing in them.
+  // Removed sunbeds carry no block (founder 2026-12-17).
+  await releaseBlocksForItems(siteId, ids)
+
   await prisma.$transaction([
     // The legacy self-FK still bites until the column is dropped.
     prisma.inventoryItem.updateMany({
@@ -332,6 +339,11 @@ export async function saveInventoryItemProperties(
 
   const itemSiteId = item.siteId
 
+  // A disabled / pooled sunbed carries no block (founder 2026-12-17).
+  if (inventoryItem.status !== undefined && inventoryItem.status !== 'active') {
+    await releaseBlocksForItems(itemSiteId, [id])
+  }
+
   await prisma.inventoryItem.update({
     where: { id },
     data: {
@@ -384,6 +396,9 @@ export async function deleteItemsByGroup(siteId: string, group: number) {
   if (blocking.length > 0) {
     return { status: 'error', errors: [deviceRemovalError(blocking)] }
   }
+
+  // Removed sunbeds carry no block (founder 2026-12-17).
+  await releaseBlocksForItems(siteId, doomedIds)
 
   await prisma.inventoryItem.deleteMany({
     where: { siteId, group },

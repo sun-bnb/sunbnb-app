@@ -16,6 +16,10 @@ vi.mock('next/cache', () => ({
   revalidatePath: vi.fn(),
 }))
 
+vi.mock('@/lib/release-blocks', () => ({
+  releaseBlocksForItems: vi.fn().mockResolvedValue({ released: 0, failed: 0 }),
+}))
+
 import {
   moveItems,
   moveParcel,
@@ -32,6 +36,7 @@ import {
 import { requireSiteOwner } from '@/lib/auth-helpers'
 import { auth } from '@/app/auth'
 import prisma from '@repo/data/PrismaCient'
+import { releaseBlocksForItems } from '@/lib/release-blocks'
 import { revalidatePath } from 'next/cache'
 import { recomputeSeatLabels } from '@repo/data/seat-label-db'
 import { checkHamacaLimit } from '@repo/data/plan-gate'
@@ -779,6 +784,30 @@ describe('setItemStatusByGroup — throws on auth failure (INCONSISTENT CONTRACT
   })
 })
 
+describe('setItemStatusByGroup — block release (founder 2026-12-17)', () => {
+  function setup(members: { id: string; siteId: string }[]) {
+    mockAuth.mockResolvedValue({ user: { id: OWNER_ID } } as any)
+    vi.mocked(prisma.inventoryItem.findFirst).mockResolvedValue({ site: { userId: OWNER_ID } } as any)
+    vi.mocked(prisma.inventoryItem.findMany).mockResolvedValue(members as any)
+    vi.mocked(prisma.inventoryItem.updateMany).mockResolvedValue({ count: members.length } as any)
+  }
+  const members = [{ id: 's1', siteId: 'site-9' }, { id: 's2', siteId: 'site-9' }]
+
+  it.each(['disabled', 'pool'])('-> %s releases the blocks of every seat of the parcel, before the write', async (status) => {
+    setup(members)
+    await setItemStatusByGroup('grp-1', status)
+    expect(releaseBlocksForItems).toHaveBeenCalledWith('site-9', ['s1', 's2'])
+    expect(vi.mocked(releaseBlocksForItems).mock.invocationCallOrder[0])
+      .toBeLessThan(vi.mocked(prisma.inventoryItem.updateMany).mock.invocationCallOrder[0])
+  })
+
+  it('-> active releases nothing (re-enabling restores no block)', async () => {
+    setup(members)
+    await setItemStatusByGroup('grp-1', 'active')
+    expect(releaseBlocksForItems).not.toHaveBeenCalled()
+  })
+})
+
 describe('setItemStatusByGroup — happy path', () => {
   it('updates all items in the group to the given valid status', async () => {
     mockAuth.mockResolvedValue({ user: { id: OWNER_ID } } as any)
@@ -806,6 +835,7 @@ describe('setItemStatusByGroup — happy path', () => {
         site: { userId: OWNER_ID },
       } as any)
       vi.mocked(prisma.inventoryItem.updateMany).mockResolvedValue({ count: 1 } as any)
+      vi.mocked(prisma.inventoryItem.findMany).mockResolvedValue([{ id: 's1', siteId: 'site-9' }] as any)
 
       const result = await setItemStatusByGroup('grp-1', status)
       expect(result).toEqual({ status: 'ok' })
