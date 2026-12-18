@@ -32,7 +32,7 @@ async function startCollectAndWalkAway(price: number) {
   const [bed] = await seedSeats(site, 1)
   const terminal = await seedVivaTerminal(site)
   const key = (await seedManageToken(PARTNERS.viva)).id
-  const reservationId = await createWalkIn(site.id, bed!.id, key)
+  const reservationId = await createWalkIn(site.id, bed!.id, key, { legacy: true })
   const started = await collectByCard(site.id, reservationId, key, terminal.terminalId)
   expect(started, `collectReservationPayment: ${JSON.stringify(started)}`).toMatchObject({ status: 'ok', card: true })
   const collecting = await prisma.reservation.findUniqueOrThrow({ where: { id: reservationId } })

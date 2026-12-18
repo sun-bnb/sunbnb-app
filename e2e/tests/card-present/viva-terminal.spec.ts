@@ -64,7 +64,7 @@ async function assertRevertedToCash(reservationId: string, seatId: string): Prom
 
 test('approved on the terminal: collected, viva_ ref, PARTNER + GUEST invoices @critical', async () => {
   const { site, bed, terminal, key } = await seedFloor(APPROVE_PRICE)
-  const reservationId = await createWalkIn(site.id, bed.id, key)
+  const reservationId = await createWalkIn(site.id, bed.id, key, { legacy: true })
 
   const started = await collectByCard(site.id, reservationId, key, terminal.terminalId)
   expect(started, `collectReservationPayment: ${JSON.stringify(started)}`).toMatchObject({
@@ -105,7 +105,7 @@ test('approved on the terminal: collected, viva_ ref, PARTNER + GUEST invoices @
 
 test('declined on the terminal (magic amount …13): back to unsettled cash, no invoice', async () => {
   const { site, bed, terminal, key } = await seedFloor(DECLINE_PRICE)
-  const reservationId = await createWalkIn(site.id, bed.id, key)
+  const reservationId = await createWalkIn(site.id, bed.id, key, { legacy: true })
 
   const started = await collectByCard(site.id, reservationId, key, terminal.terminalId)
   expect(started, `collectReservationPayment: ${JSON.stringify(started)}`).toMatchObject({
@@ -129,7 +129,7 @@ test('declined on the terminal (magic amount …13): back to unsettled cash, no 
 
 test('terminal never resolves (magic amount …14): cancelCollection aborts and reverts to cash', async () => {
   const { site, bed, terminal, key } = await seedFloor(HANG_PRICE)
-  const reservationId = await createWalkIn(site.id, bed.id, key)
+  const reservationId = await createWalkIn(site.id, bed.id, key, { legacy: true })
 
   const started = await collectByCard(site.id, reservationId, key, terminal.terminalId)
   expect(started, `collectReservationPayment: ${JSON.stringify(started)}`).toMatchObject({
@@ -157,7 +157,7 @@ test('terminal never resolves (magic amount …14): cancelCollection aborts and 
 test('collect is refused for a terminal that is not registered to the site', async () => {
   const { site, bed, key } = await seedFloor(APPROVE_PRICE)
   const other = await seedFloor(APPROVE_PRICE)
-  const reservationId = await createWalkIn(site.id, bed.id, key)
+  const reservationId = await createWalkIn(site.id, bed.id, key, { legacy: true })
 
   const res = await collectByCard(site.id, reservationId, key, other.terminal.terminalId)
   expect(res).toMatchObject({ status: 'error', errors: ['Viva terminal not found for this site'] })
@@ -177,7 +177,7 @@ test('partner refunds a terminal payment from the manage floor', async () => {
   // refunded from the app. Expected: ok, `refundedAt` stamped, the fee credited to the guest.
   // (The marker is conditional on that exact error, so any OTHER failure shows up red.)
   const { site, bed, terminal, key } = await seedFloor(APPROVE_PRICE)
-  const reservationId = await createWalkIn(site.id, bed.id, key)
+  const reservationId = await createWalkIn(site.id, bed.id, key, { legacy: true })
   expect(await collectByCard(site.id, reservationId, key, terminal.terminalId)).toMatchObject({ status: 'ok' })
   await pollCollect(site.id, reservationId, key, 'complete')
 

@@ -1,5 +1,7 @@
 import { expect, request as playwrightRequest } from '@playwright/test'
+import { Prisma } from '@prisma/client'
 import { PARTNER_APP } from '../env'
+import { prisma } from '../prisma'
 
 // Driver for the card-present collect flow (track 036 P2), over the manage floor's HTTP surface
 // `POST <partner>/api/manage/rpc` `{ action, args }` — the same calls the React Native floor app
@@ -29,11 +31,28 @@ export async function rpc<T extends RpcResult = RpcResult>(action: string, args:
   }
 }
 
-/** `reserveItem` — an UNSETTLED cash walk-in on one seat for today (no till entry, no receipt). */
-export async function createWalkIn(siteId: string, itemId: string, key: string): Promise<string> {
+/**
+ * `reserveItem` without the cash flag — a CARD walk-in on one seat for today (no till entry, no
+ * receipt). Since 2026-12-17, on a paid site with a price this row carries a `collectRollback`
+ * marker: it exists only to be collected. A collect that fails / is declined / is cancelled /
+ * closed deletes it (the seat is free again) and the recovery sweep deletes it after 3 minutes if
+ * no collect ever starts. For a row that still behaves like the old "unsettled cash walk-in"
+ * (failed collect -> `paid-in-cash`), pass `{ legacy: true }`: it clears the marker, the way a row
+ * created before the change reads. A genuinely settled CASH walk-in is made in the browser
+ * (Cash button) or with `recordCashSettlement = true`.
+ */
+export async function createWalkIn(
+  siteId: string,
+  itemId: string,
+  key: string,
+  opts: { legacy?: boolean } = {},
+): Promise<string> {
   // reserveItem(siteId, itemId, guestName?, internalNotes?, accessKey?, until?, applyToPair?, employeeId?, recordCashSettlement?)
   const res = await rpc<RpcResult & { reservationId?: string }>('reserveItem', [siteId, itemId, null, null, key])
   expect(res, `reserveItem: ${JSON.stringify(res)}`).toMatchObject({ status: 'ok' })
+  if (opts.legacy) {
+    await prisma.reservation.update({ where: { id: res.reservationId! }, data: { collectRollback: Prisma.DbNull } })
+  }
   return res.reservationId!
 }
 
@@ -51,11 +70,11 @@ export function collectByCard(siteId: string, reservationId: string, key: string
   return rpc<CollectStarted>('collectReservationPayment', [siteId, reservationId, key, { method: 'card', terminalId }])
 }
 
-export type CollectPaymentStatus = 'complete' | 'processing' | 'failed' | 'cash'
+export type CollectPaymentStatus = 'complete' | 'processing' | 'failed' | 'cash' | 'rolled-back'
 
 /** `getCollectStatus(siteId, reservationId, accessKey)` — the poll the collect modal runs. */
 export function getCollectStatus(siteId: string, reservationId: string, key: string) {
-  return rpc<RpcResult & { paymentStatus?: CollectPaymentStatus }>('getCollectStatus', [siteId, reservationId, key])
+  return rpc<RpcResult & { paymentStatus?: CollectPaymentStatus; rolledBack?: boolean }>('getCollectStatus', [siteId, reservationId, key])
 }
 
 /** `cancelCollection(siteId, reservationId, accessKey, { terminalId })` — staff closed the modal. */
@@ -124,7 +143,7 @@ export function collectByQr(siteId: string, reservationId: string, key: string) 
   return rpc<QrCollectStarted>('collectReservationPayment', [siteId, reservationId, key, { method: 'qr' }])
 }
 
-/** `createWalkInRental` — an UNSETTLED cash walk-in rental (1 hour, 1 unit of each item, no till entry). */
+/** `createWalkInRental` (rentals are unchanged by the sunbed rollback rule) — an UNSETTLED cash walk-in rental (1 hour, 1 unit of each item, no till entry). */
 export async function createWalkInRentalCash(siteId: string, rentalItemIds: string[], key: string): Promise<string[]> {
   const res = await rpc<RpcResult & { bookingIds?: string[] }>('createWalkInRental', [
     {

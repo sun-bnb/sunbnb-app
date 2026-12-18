@@ -792,3 +792,42 @@ export async function assertRefundCreditNotes(
   )
   expectUniqueNumbers(all, 'refund books')
 }
+
+/**
+ * A sunbed card collect that did not go through (failed / declined / cancelled / closed before a
+ * method / interrupted) leaves the seat EXACTLY as it was before the payment (founder 2026-12-17):
+ * `restored: 'free'` (default) = the walk-in row is gone and the seat is publicly bookable;
+ * `restored: 'held'` = the hold is back (status `held`, seat still taken). Either way: no invoice,
+ * no till entry, no attempt still in flight for the reservation, and no payment ref on a surviving row.
+ */
+export async function assertCollectRolledBack(p: {
+  siteId: string
+  reservationId: string
+  seatIds: string[]
+  from: Date
+  to: Date
+  restored?: 'free' | 'held'
+}): Promise<void> {
+  const restored = p.restored ?? 'free'
+  const row = await prisma.reservation.findUnique({ where: { id: p.reservationId } })
+  if (restored === 'free') {
+    expect(row, 'rolled back: the walk-in row is deleted').toBeNull()
+  } else {
+    expect(row?.status, 'rolled back: the hold is restored').toBe('held')
+    expect(row?.paymentRef ?? null, 'rolled back: no payment ref on the restored hold').toBeNull()
+    expect(row?.guestServiceFee ?? null, 'rolled back: no fee snapshot on the restored hold').toBeNull()
+  }
+  expect(await prisma.invoice.count({ where: { reservationId: p.reservationId } }), 'rolled back: no invoice').toBe(0)
+  expect(await prisma.tillEntry.count({ where: { reservationId: p.reservationId } }), 'rolled back: no till entry').toBe(0)
+  const inFlight = await prisma.paymentAttempt.count({
+    where: { entityId: p.reservationId, status: { in: ['creating', 'open'] } },
+  })
+  expect(inFlight, 'rolled back: no payment attempt left in flight').toBe(0)
+  const availability = await publicAvailability(p.siteId, p.from, p.to)
+  for (const id of p.seatIds) {
+    expect(
+      availability.find((a) => a.itemId === id)?.available,
+      `rolled back: seat ${id} is ${restored === 'free' ? 'bookable again' : 'still held'}`,
+    ).toBe(restored === 'free')
+  }
+}

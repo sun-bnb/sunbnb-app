@@ -15,8 +15,9 @@ import {
   type CollectPaymentStatus,
   type QrCollectStarted,
 } from '../../support/providers/terminal'
-import { assertNoOrphans, assertSettled } from '../../support/invariants'
+import { assertCollectRolledBack, assertNoOrphans, assertSettled } from '../../support/invariants'
 import { webhook } from '../../support/remote'
+import { openManage, tapSeat } from '../../support/manage'
 
 /**
  * <rail> / qr-collect — staff "collect by QR" of a CASH WALK-IN on the venue's EFFECTIVE provider
@@ -27,9 +28,10 @@ import { webhook } from '../../support/remote'
  *
  *   paid                     -> complete, PARTNER + GUEST fee invoice (+ Stripe processing PLATFORM
  *                               invoice), no till entry
- *   failed / expired         -> back to an UNSETTLED cash walk-in (never `payment_failed`; the bed /
- *                               item is kept), ref and fee snapshot cleared, attempt `failed`, and
- *                               the walk-in can be collected again
+ *   failed / expired         -> SUNBED: the seat is exactly as before the payment (founder 2026-12-17): the
+ *                               card walk-in row is deleted, the seat is publicly bookable, no invoice, no
+ *                               till entry, the attempt closed `failed`; a new walk-in can be collected.
+ *                               RENTAL (unchanged): back to an unsettled cash walk-in, the item kept.
  *   staff abandons           -> same, attempt `abandoned`, and the provider checkout is closed where
  *                               the rail can (Stripe expires the session; a hosted Mollie payment
  *                               cannot be canceled by API)
@@ -49,7 +51,7 @@ const REMOTE_FAILURES =
 
 /** Poll the collect status (as the modal does) until it is no longer `processing`; returns what it settled on. */
 async function pollResolved(
-  poll: () => Promise<{ status: string; paymentStatus?: CollectPaymentStatus }>,
+  poll: () => Promise<{ status: string; paymentStatus?: CollectPaymentStatus; rolledBack?: boolean }>,
   what: string,
   timeout = 60_000,
 ): Promise<CollectPaymentStatus> {
@@ -75,15 +77,16 @@ export function qrCollectSpecs(rail: Rail): void {
   const readiness = railReadiness(rail)
   test.skip(!readiness.ready, readiness.reason)
 
-  /** A site on this rail, one seat, a staff access key and an UNSETTLED cash walk-in on the seat. */
+  /** A site on this rail, one seat, a staff access key and a CARD walk-in on the seat (rollback-marked, to be collected). */
   async function sunbedWalkIn(label: string) {
     const site = await seedSite({ provider: driver.partner, paid: true, price: PRICE, fee: FEE, label })
     const [bed] = await seedSeats(site, 1)
     const key = (await seedManageToken(PARTNERS[driver.partner])).id
     const reservationId = await createWalkIn(site.id, bed!.id, key)
     const walkIn = await prisma.reservation.findUniqueOrThrow({ where: { id: reservationId } })
-    expect(walkIn.status, 'an unsettled cash walk-in to start with').toBe('paid-in-cash')
-    return { site, bed: bed!, key, reservationId }
+    expect(walkIn.status, 'an unpaid walk-in to start with').toBe('paid-in-cash')
+    expect(walkIn.collectRollback, 'a card walk-in on a paid site carries the rollback marker').toMatchObject({ mode: 'delete' })
+    return { site, bed: bed!, key, reservationId, from: walkIn.from, to: walkIn.to }
   }
 
   /** The collect answers a hosted checkout on THIS rail, bound to the walk-in; returns its ref. */
@@ -102,13 +105,13 @@ export function qrCollectSpecs(rail: Rail): void {
     return ref
   }
 
-  async function expectBackToCash(reservationId: string, oldRef: string, attemptStatus: 'failed' | 'abandoned') {
-    const row = await prisma.reservation.findUniqueOrThrow({ where: { id: reservationId } })
-    expect(row.status, 'an unsettled cash walk-in again (never payment_failed)').toBe('paid-in-cash')
-    expect(row.operationalStatus, 'the walk-in stays').toBe('walked-in')
-    expect(row.paymentRef, 'the dead ref is cleared').toBeNull()
-    expect(row.guestServiceFee, 'the fee snapshot is cleared').toBeNull()
-    expect(await prisma.invoice.count({ where: { reservationId } }), 'no invoice for money that never came').toBe(0)
+  /** The seat is as it was before the payment; the dead attempt is closed with `attemptStatus`. */
+  async function expectRolledBack(
+    w: { site: { id: string }; bed: { id: string }; reservationId: string; from: Date; to: Date },
+    oldRef: string,
+    attemptStatus: 'failed' | 'abandoned',
+  ) {
+    await assertCollectRolledBack({ siteId: w.site.id, reservationId: w.reservationId, seatIds: [w.bed.id], from: w.from, to: w.to })
     const attempt = await prisma.paymentAttempt.findUnique({ where: { ref: oldRef } })
     expect(attempt?.collect, 'the attempt is a staff collect').toBe(true)
     expect(attempt?.status, `the attempt of the dead ref is ${attemptStatus}`).toBe(attemptStatus)
@@ -193,37 +196,49 @@ export function qrCollectSpecs(rail: Rail): void {
     await assertNoOrphans(site.id)
   })
 
-  test(`walk-in sunbed: ${driver.failLabel} -> unsettled cash walk-in again, and it can be collected again`, async ({ page }) => {
+  test(`walk-in sunbed: ${driver.failLabel} -> the seat is free again (no walk-in row), and a new walk-in can be collected`, async ({ page }) => {
     test.skip(isRemote(), REMOTE_FAILURES)
-    const { site, bed, key, reservationId } = await sunbedWalkIn('CollectFail')
+    const w = await sunbedWalkIn('CollectFail')
+    const { site, bed, key, reservationId } = w
 
     const first = await expectStarted(await collectByQr(site.id, reservationId, key), reservationId)
     await driver.open(page, first)
     await driver.fail(page, { returns: false })
 
-    // The provider says the payment is dead: the staff poll reverts the walk-in.
-    expect(await pollResolved(() => getCollectStatus(site.id, reservationId, key), 'the collect poll')).toBe('failed')
-    await expectBackToCash(reservationId, first, 'failed')
-    expect((await getCollectStatus(site.id, reservationId, key)).paymentStatus, 'a later poll reads the cash walk-in').toBe('cash')
+    // The provider says the payment is dead: the staff poll rolls the walk-in back.
+    const polled = await getCollectStatus(site.id, reservationId, key)
+    expect(polled, 'the first poll after the failure').toMatchObject({ status: 'ok' })
+    if (polled.paymentStatus === 'processing') {
+      expect(await pollResolved(() => getCollectStatus(site.id, reservationId, key), 'the collect poll')).toBe('failed')
+    } else {
+      expect(polled.paymentStatus).toBe('failed')
+    }
+    expect(await getCollectStatus(site.id, reservationId, key), 'a later poll of the vanished row').toMatchObject({
+      status: 'ok',
+      paymentStatus: 'failed',
+      rolledBack: true,
+    })
+    await expectRolledBack(w, first, 'failed')
 
-    // Collect again: a NEW attempt on a NEW ref, which pays.
-    const second = await expectStarted(await collectByQr(site.id, reservationId, key), reservationId)
+    // The seat is bookable again: a NEW card walk-in on it is collected and pays.
+    const reservationId2 = await createWalkIn(site.id, bed.id, key)
+    expect(reservationId2, 'a new walk-in, not the deleted one').not.toBe(reservationId)
+    const second = await expectStarted(await collectByQr(site.id, reservationId2, key), reservationId2)
     expect(second, 'a new payment, not the dead one').not.toBe(first)
     await driver.open(page, second)
     await driver.pay(page, { returns: false })
-    expect(await pollResolved(() => getCollectStatus(site.id, reservationId, key), 'the second collect poll')).toBe('complete')
+    expect(await pollResolved(() => getCollectStatus(site.id, reservationId2, key), 'the second collect poll')).toBe('complete')
 
     // A late failure event of the DEAD attempt cannot touch the payment that settled.
     expect(await driver.deliver(first, 'failed')).toEqual([200])
     const provider = await driver.read?.(second)
-    const settled = {
-      kind: 'reservation' as const,
-      id: reservationId,
+    await assertSettled({
+      kind: 'reservation',
+      id: reservationId2,
       paid: { venueAmount: PRICE, fee: FEE, paymentRef: second, providerAmount: provider?.amount, refPrefix: driver.refPrefix },
       guestEmail: null,
       seatIds: [bed.id],
-    }
-    await assertSettled(settled)
+    })
     await assertNoOrphans(site.id)
   })
 
@@ -284,27 +299,24 @@ export function qrCollectSpecs(rail: Rail): void {
     await assertNoOrphans(site.id)
   })
 
-  test('staff abandons the sunbed collect before the guest pays: cash walk-in again, provider checkout closed where the rail can', async ({
+  test('staff abandons the sunbed collect before the guest pays: the seat is free again, provider checkout closed where the rail can', async ({
     page,
   }) => {
     test.skip(isRemote(), REMOTE_FAILURES)
-    const { site, bed, key, reservationId } = await sunbedWalkIn('CollectAbandon')
+    const w = await sunbedWalkIn('CollectAbandon')
+    const { site, key, reservationId } = w
 
     const ref = await expectStarted(await collectByQr(site.id, reservationId, key), reservationId)
     await driver.open(page, ref)
 
     const abandoned = await cancelCollection(site.id, reservationId, key)
-    expect(abandoned, `cancelCollection: ${JSON.stringify(abandoned)}`).toMatchObject({ status: 'ok', paymentStatus: 'cash' })
-    await expectBackToCash(reservationId, ref, 'abandoned')
-    const kept = await prisma.reservation.findUniqueOrThrow({ where: { id: reservationId }, include: { items: true } })
-    expect(kept.items.map((i) => i.id), 'the bed stays with the walk-in').toEqual([bed.id])
+    expect(abandoned, `cancelCollection: ${JSON.stringify(abandoned)}`).toMatchObject({ status: 'ok', paymentStatus: 'rolled-back' })
+    await expectRolledBack(w, ref, 'abandoned')
 
     if (!driver.openCheckoutSurvivesCleanup) {
       // The product closes the provider checkout (Stripe expires the session).
       expect((await driver.read?.(ref))?.state, 'the provider checkout is closed').toBe('failed')
     }
-    // Abandoning again is a no-op.
-    expect(await cancelCollection(site.id, reservationId, key)).toMatchObject({ status: 'ok', paymentStatus: 'cash' })
     await assertNoOrphans(site.id)
   })
 
@@ -342,13 +354,14 @@ export function qrCollectSpecs(rail: Rail): void {
     await assertNoOrphans(site.id)
   })
 
-  test('the guest pays the abandoned collect anyway: impossible, or refunded in full and the walk-in stays cash', async ({ page }) => {
+  test('the guest pays the abandoned collect anyway: impossible, or refunded in full; the seat stays free', async ({ page }) => {
     test.skip(isRemote(), REMOTE_FAILURES)
-    const { site, key, reservationId } = await sunbedWalkIn('CollectLate')
+    const w = await sunbedWalkIn('CollectLate')
+    const { site, key, reservationId } = w
 
     const ref = await expectStarted(await collectByQr(site.id, reservationId, key), reservationId)
     await driver.open(page, ref)
-    expect(await cancelCollection(site.id, reservationId, key)).toMatchObject({ status: 'ok', paymentStatus: 'cash' })
+    expect(await cancelCollection(site.id, reservationId, key)).toMatchObject({ status: 'ok', paymentStatus: 'rolled-back' })
 
     const paid = await driver.tryPay(page)
     if (!paid) {
@@ -364,10 +377,60 @@ export function qrCollectSpecs(rail: Rail): void {
         .toBe(true)
     }
 
-    const row = await prisma.reservation.findUniqueOrThrow({ where: { id: reservationId } })
-    expect(row.status, 'the walk-in stays an unsettled cash walk-in').toBe('paid-in-cash')
-    expect(row.paymentRef).toBeNull()
-    expect(await prisma.invoice.count({ where: { reservationId } }), 'no payable invoice for a payment that was refunded / never made').toBe(0)
+    // Either way the seat stays as it was before the payment: no walk-in row, no sale.
+    await assertCollectRolledBack({ siteId: site.id, reservationId, seatIds: [w.bed.id], from: w.from, to: w.to })
+    expect(await prisma.invoice.count({ where: { paymentRef: ref, creditsInvoiceId: null, issuerType: 'PARTNER' } }), 'no sale invoice for a payment that was refunded / never made').toBe(0)
+    await assertNoOrphans(site.id)
+  })
+
+  /**
+   * Browser, staff phone: Card (QR) on a seat opens the collect modal; the GUEST's hosted payment
+   * ends WITHOUT money; the modal closes by itself and the seat shows its previous view with the red
+   * "Payment didn't go through" in place of the grey "how are they paying?" line.
+   */
+  async function failedUiCollect(page: import('@playwright/test').Page) {
+    const site = await seedSite({ provider: driver.partner, paid: true, price: PRICE, fee: FEE, label: 'UiFail' })
+    const [bed] = await seedSeats(site, 1)
+    const key = (await seedManageToken(PARTNERS[driver.partner])).id
+
+    await openManage(page, site.id, key, bed!.id)
+    const card = page.getByRole('button', { name: 'Card (QR)', exact: true })
+    await tapSeat(page, bed!.id, card)
+    await card.click()
+    await expect(page.getByText('💳 Collect payment')).toBeVisible({ timeout: 30_000 })
+
+    // The guest side: the checkout the QR points at.
+    await expect
+      .poll(async () => (await prisma.reservation.findFirst({ where: { siteId: site.id, paymentRef: { not: null } } }))?.paymentRef ?? null, {
+        message: 'the collect started a checkout',
+        timeout: 30_000,
+      })
+      .toMatch(driver.refPattern)
+    const row = await prisma.reservation.findFirstOrThrow({ where: { siteId: site.id, paymentRef: { not: null } } })
+    const guest = await page.context().newPage()
+    await driver.open(guest, row.paymentRef!)
+    await driver.fail(guest, { returns: false })
+    await guest.close()
+
+    // The staff modal notices (poll), rolls back and hands back to the seat.
+    await expect(page.getByRole('alert').filter({ hasText: "Payment didn't go through" })).toBeVisible({ timeout: 60_000 })
+    await expect(page.getByText('💳 Collect payment')).toHaveCount(0)
+    await expect(page.getByText('Walk-in — how are they paying?'), 'the grey line is replaced by the message').toHaveCount(0)
+    await assertCollectRolledBack({
+      siteId: site.id,
+      reservationId: row.id,
+      seatIds: [bed!.id],
+      from: row.from,
+      to: row.to,
+    })
+    return { site, bed: bed! }
+  }
+
+  test(`staff UI: a failed QR collect on a free seat shows "Payment didn't go through" and the seat is free (${driver.label})`, async ({ page }) => {
+    test.skip(isRemote(), REMOTE_FAILURES)
+    const { site } = await failedUiCollect(page)
+    // Previous view: the Cash / Card chooser is offered again.
+    await expect(page.getByRole('button', { name: 'Cash', exact: true })).toBeVisible()
     await assertNoOrphans(site.id)
   })
 }

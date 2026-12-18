@@ -1,8 +1,8 @@
 import { test, expect } from '../../fixtures'
 import { prisma } from '../../support/prisma'
-import { PARTNERS, seedManageToken, seedRentalItems, seedSeats, seedSite } from '../../support/seed'
+import { PARTNERS, seedManageToken, seedRentalItems, seedSeats, seedSite, seedVivaTerminal } from '../../support/seed'
 import { openManage, openRentOut, pickRentalItem, tapSeat } from '../../support/manage'
-import { assertNoOrphans, assertSettled } from '../../support/invariants'
+import { assertCollectRolledBack, assertNoOrphans, assertSettled } from '../../support/invariants'
 
 /**
  * demo / collect — the partner manage grid collects a walk-in's payment by card: staff create
@@ -105,4 +105,35 @@ test('walk-in RENTAL collected by card: guest total with fee, PARTNER + GUEST in
     paid: { venueAmount: 8, fee: RENTAL_FEE },
     guestEmail: null,
   })
+})
+
+test('Card on a free seat, then closing the method chooser: the seat is free again, no message', async ({ page, pageErrors }) => {
+  // Founder 2026-12-17: closing the collect modal before a method is chosen leaves the seat exactly
+  // as it was (the card walk-in is rolled back), and is NOT an error: no "Payment didn't go through".
+  // A registered terminal makes the modal ask "How is the guest paying?" first (a site without one
+  // goes straight to the QR, so there is no chooser to close).
+  const site = await seedSite({ provider: 'demo', paid: true, price: PRICE, fee: FEE })
+  const [bed] = await seedSeats(site, 1)
+  await seedVivaTerminal(site)
+  const token = await seedManageToken(PARTNERS.demo)
+
+  await openManage(page, site.id, token.id, bed!.id)
+  await tapSeat(page, bed!.id, page.getByText('Walk-in — how are they paying?'))
+  await page.getByRole('button', { name: 'Card (QR)', exact: true }).click()
+  await expect(page.getByText('How is the guest paying?')).toBeVisible({ timeout: 30_000 })
+  const created = await prisma.reservation.findFirstOrThrow({ where: { siteId: site.id } })
+  expect(created.collectRollback, 'the card walk-in is rollback-marked while the chooser is open').toMatchObject({ mode: 'delete' })
+
+  await page.getByRole('button', { name: 'Close', exact: true }).click()
+
+  // The seat's previous view: Cash / Card again, the grey line, no failure message.
+  await expect(page.getByText('How is the guest paying?')).toHaveCount(0, { timeout: 30_000 })
+  await expect(page.getByText('Walk-in — how are they paying?')).toBeVisible()
+  await expect(page.getByText("Payment didn't go through")).toHaveCount(0)
+  await expect(page.getByRole('button', { name: 'Cash', exact: true })).toBeVisible()
+  await expect(page.getByRole('button', { name: 'Card (QR)', exact: true })).toBeVisible()
+
+  await assertCollectRolledBack({ siteId: site.id, reservationId: created.id, seatIds: [bed!.id], from: created.from, to: created.to })
+  await assertNoOrphans(site.id)
+  expect(pageErrors, `uncaught page errors: ${pageErrors.join(' | ')}`).toEqual([])
 })

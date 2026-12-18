@@ -1,6 +1,6 @@
 import { test, expect } from '../../fixtures'
 import { backdate, runCollectReconcile } from '../../support/cron'
-import { expectedProcessingPassThrough, publicAvailability } from '../../support/invariants'
+import { assertCollectRolledBack, expectedProcessingPassThrough, publicAvailability } from '../../support/invariants'
 import { prisma } from '../../support/prisma'
 import { PARTNERS, seedManageToken, seedSeats, seedSite } from '../../support/seed'
 import { stripeIntent } from '../../support/providers/stripe-api'
@@ -51,7 +51,8 @@ async function seedFloor() {
   const [bed] = await seedSeats(site, 1)
   const key = (await seedManageToken(PARTNERS.stripe)).id
   const reservationId = await createWalkIn(site.id, bed!.id, key)
-  return { site, bed: bed!, key, reservationId }
+  const walkIn = await prisma.reservation.findUniqueOrThrow({ where: { id: reservationId } })
+  return { site, bed: bed!, key, reservationId, from: walkIn.from, to: walkIn.to }
 }
 
 async function startTap(siteId: string, reservationId: string, key: string) {
@@ -94,23 +95,15 @@ test('tap to pay: collect.start creates a PaymentIntent on the connected account
   expect(token.locationId).toBe(tap.locationId)
 })
 
-test('tap to pay: cancelCollection cancels the intent and reverts to unsettled cash', async () => {
-  const { site, bed, key, reservationId } = await seedFloor()
+test('tap to pay: cancelCollection cancels the intent and rolls the card walk-in back (seat free, no row)', async () => {
+  const { site, bed, key, reservationId, from, to } = await seedFloor()
   const tap = await startTap(site.id, reservationId, key)
 
   const res = await cancelCollection(site.id, reservationId, key)
-  expect(res, `cancelCollection: ${JSON.stringify(res)}`).toMatchObject({ status: 'ok', paymentStatus: 'cash' })
+  expect(res, `cancelCollection: ${JSON.stringify(res)}`).toMatchObject({ status: 'ok', paymentStatus: 'rolled-back' })
 
-  const r = await prisma.reservation.findUniqueOrThrow({
-    where: { id: reservationId },
-    include: { invoices: true, tillEntries: true, items: { select: { id: true } } },
-  })
-  expect(r.status, 'back to the unsettled cash walk-in').toBe('paid-in-cash')
-  expect(r.paymentRef, 'the card ref is cleared').toBeNull()
-  expect(r.guestServiceFee, 'the fee snapshot is cleared').toBeNull()
-  expect(r.invoices.length, 'no invoice').toBe(0)
-  expect(r.tillEntries.length, 'unsettled: no till entry').toBe(0)
-  expect(r.items.map((i) => i.id), 'the guest keeps the bed').toEqual([bed.id])
+  // Founder 2026-12-17: the seat is exactly as before the payment — no unsettled cash fallback.
+  await assertCollectRolledBack({ siteId: site.id, reservationId, seatIds: [bed.id], from, to })
   expect((await stripeIntent(tap.paymentIntentId)).status, 'the intent is canceled at Stripe').toBe('canceled')
 })
 
@@ -137,9 +130,10 @@ test('tap to pay: an abandoned collect (staff never polls, never cancels) stays 
   expect((await stripeIntent(tap.paymentIntentId)).status, 'the intent is still payable').toBe('requires_payment_method')
   expect((await publicAvailability(site.id, r.from, r.to)).find((a) => a.itemId === bed.id)?.available).toBe(false)
 
-  // Staff finally closes the modal: the intent is canceled, the walk-in is cash again.
-  expect(await cancelCollection(site.id, reservationId, key)).toMatchObject({ status: 'ok', paymentStatus: 'cash' })
+  // Staff finally closes the modal: the intent is canceled and the seat is free again (rolled back).
+  expect(await cancelCollection(site.id, reservationId, key)).toMatchObject({ status: 'ok', paymentStatus: 'rolled-back' })
   expect((await stripeIntent(tap.paymentIntentId)).status).toBe('canceled')
+  await assertCollectRolledBack({ siteId: site.id, reservationId, seatIds: [bed.id], from: r.from, to: r.to })
 })
 
 test.fixme('tap to pay: success settles with PARTNER + GUEST + processing invoices', async () => {
