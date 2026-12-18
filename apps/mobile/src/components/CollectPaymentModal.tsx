@@ -27,7 +27,7 @@ const POLL_MS = 2500
 
 export interface CollectActions {
   create: (choice: CollectChoice) => Promise<CollectStartResult>
-  poll: () => Promise<ActionResult & { paymentStatus?: string }>
+  poll: () => Promise<ActionResult & { paymentStatus?: string; rolledBack?: boolean }>
   cancel: (choice?: { terminalId?: string }) => Promise<ActionResult & { paymentStatus?: string }>
 }
 
@@ -41,6 +41,8 @@ type Phase =
   | 'complete'
   | 'failed'
   | 'error'
+  /** Rollback mode: the server did not confirm the seat was released — offer a retry, claim nothing. */
+  | 'release-failed'
 
 export default function CollectPaymentModal({
   actions,
@@ -50,6 +52,8 @@ export default function CollectPaymentModal({
   terminals = [],
   selectedTerminalId = null,
   cardPresent = 'none',
+  minHeight,
+  onRolledBack,
 }: {
   actions: CollectActions
   onSettled: () => void
@@ -61,6 +65,18 @@ export default function CollectPaymentModal({
   selectedTerminalId?: string | null
   /** The venue's card-present rail from the site context. Rentals omit it (QR-only). */
   cardPresent?: CardPresent
+  /**
+   * Height of the sheet this one opens over (BedDetail). The collect sheet is never shorter,
+   * so the sheet underneath does not show above it.
+   */
+  minHeight?: number
+  /**
+   * Sunbed collects: a payment that fails, is declined or is closed by staff is rolled back on the
+   * server (the seat returns to what it was), so there is no "failed" screen to show. The modal
+   * hands control back instead: 'failed' = the payment did not go through, 'canceled' = staff
+   * closed it. Rentals omit it and keep the in-modal failed / error phases.
+   */
+  onRolledBack?: (reason: 'failed' | 'canceled') => void
 }) {
   const tapToPay = useTapToPay()
   const canTerminal = cardPresent === 'terminal-app' && terminals.length > 0
@@ -83,6 +99,44 @@ export default function CollectPaymentModal({
   /** The operator pressed Cancel during `tapping` — close instead of showing "Declined". */
   const operatorCanceledRef = useRef(false)
 
+  /** Why the last rollback was attempted — kept for the "Try again" on `release-failed`. */
+  const rollbackReasonRef = useRef<'failed' | 'canceled'>('failed')
+
+  /**
+   * Rollback mode. The seat view may only say "Payment didn't go through" when the SERVER says
+   * the collect was rolled back; `complete` means the money arrived after all; anything else
+   * (still occupied, still processing, unreachable) is shown as it is, with a retry.
+   */
+  function afterCancel(res: (ActionResult & { paymentStatus?: string }) | null, reason: 'failed' | 'canceled') {
+    if (res?.status === 'ok' && res.paymentStatus === 'complete') {
+      setPhase('complete')
+      onSettled()
+      return
+    }
+    if (res?.status === 'ok' && res.paymentStatus === 'rolled-back') {
+      onSettled()
+      onRolledBack?.(reason)
+      return
+    }
+    rollbackReasonRef.current = reason
+    onSettled()
+    setPhase('release-failed')
+  }
+
+  /** Rollback mode: ask the server to release the seat (or use what it already said), then hand back. */
+  function rollBack(reason: 'failed' | 'canceled', serverSaidRolledBack = false) {
+    if (serverSaidRolledBack) {
+      onSettled()
+      onRolledBack?.(reason)
+      return
+    }
+    setPhase('canceling')
+    actions
+      .cancel()
+      .then(res => afterCancel(res, reason))
+      .catch(() => afterCancel(null, reason))
+  }
+
   function start(choice: CollectChoice) {
     if (startedRef.current) return
     startedRef.current = true
@@ -91,6 +145,7 @@ export default function CollectPaymentModal({
       .create(choice)
       .then(res => {
         if (res.status !== 'ok') {
+          if (onRolledBack) return rollBack('failed', res.rolledBack === true)
           setErrorMsg(res.errors?.[0] ?? 'Could not start the payment.')
           setPhase('error')
           return
@@ -109,6 +164,7 @@ export default function CollectPaymentModal({
         setPhase('awaiting')
       })
       .catch(() => {
+        if (onRolledBack) return rollBack('failed')
         setErrorMsg('Could not reach the server.')
         setPhase('error')
       })
@@ -154,11 +210,13 @@ export default function CollectPaymentModal({
           setPhase('awaiting')
           return
         }
+        if (onRolledBack) return afterCancel(res, then ? 'failed' : 'canceled')
         onSettled()
         if (then) setPhase(then)
         else onClose()
       })
       .catch(() => {
+        if (onRolledBack) return afterCancel(null, then ? 'failed' : 'canceled')
         onSettled()
         if (then) setPhase(then)
         else onClose()
@@ -198,6 +256,7 @@ export default function CollectPaymentModal({
           setPhase('complete')
           onSettled()
         } else if (res.paymentStatus === 'failed') {
+          if (onRolledBack) return rollBack('failed', res.rolledBack === true)
           setPhase('failed')
           onSettled()
         }
@@ -234,15 +293,20 @@ export default function CollectPaymentModal({
             onSettled()
             return
           }
+          if (onRolledBack) return afterCancel(res, 'canceled')
           onSettled()
           onClose()
         })
         .catch(() => {
+          if (onRolledBack) return afterCancel(null, 'canceled')
           onSettled()
           onClose()
         })
       return
     }
+    // Closed before a method was chosen: the seat is already claimed for this payment — release it.
+    // After a release that could not be confirmed, closing shows the seat as it really is.
+    if (onRolledBack && phase !== 'complete' && phase !== 'release-failed') return rollBack('canceled')
     onClose()
   }
 
@@ -252,7 +316,7 @@ export default function CollectPaymentModal({
     <Modal transparent animationType="slide" onRequestClose={close}>
       <View style={styles.backdrop}>
         <Pressable style={StyleSheet.absoluteFill} onPress={close} disabled={busy} />
-        <View style={styles.sheet}>
+        <View style={[styles.sheet, minHeight ? { minHeight } : null]}>
           <View style={styles.handle} />
           <View style={styles.headerRow}>
             <View>
@@ -393,6 +457,16 @@ export default function CollectPaymentModal({
             </View>
           )}
 
+          {phase === 'release-failed' && (
+            <View style={styles.resultCardRed} accessibilityRole="alert">
+              <Text style={styles.resultTitleRed}>Couldn't release the sunbed yet</Text>
+              <Text style={styles.resultSubRed}>It is still marked as occupied.</Text>
+              <Pressable style={styles.retryBtn} onPress={() => rollBack(rollbackReasonRef.current)}>
+                <Text style={styles.retryText}>Try again</Text>
+              </Pressable>
+            </View>
+          )}
+
           {phase === 'error' && (
             <View style={styles.resultCardRed}>
               <Text style={styles.resultTitleRed}>{errorMsg ?? 'Could not start the payment.'}</Text>
@@ -404,6 +478,8 @@ export default function CollectPaymentModal({
             disabled={busy}
             style={[
               styles.footerBtn,
+              // With a minHeight the spare room sits above the footer, not below it.
+              { marginTop: 'auto' },
               phase === 'complete' && { backgroundColor: '#16a34a' },
               busy && { opacity: 0.5 },
             ]}
@@ -434,6 +510,8 @@ const styles = StyleSheet.create({
     paddingBottom: 34,
     gap: 14,
   },
+  retryBtn: { marginTop: 10, alignSelf: 'center', paddingHorizontal: 16, paddingVertical: 8, borderRadius: 8, backgroundColor: colors.danger },
+  retryText: { color: '#ffffff', fontWeight: '600', fontSize: 14 },
   handle: { width: 36, height: 4, borderRadius: 999, backgroundColor: colors.borderInput, alignSelf: 'center' },
   headerRow: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between' },
   title: { fontSize: 17, fontWeight: '600', color: colors.heading },

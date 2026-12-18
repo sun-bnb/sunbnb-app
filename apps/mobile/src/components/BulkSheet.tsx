@@ -426,6 +426,11 @@ export default function BulkSheet({
           selectedTerminalId={selectedTerminalId}
           cardPresent={cardPresent}
           onSettled={onChanged}
+          onRolledBack={reason => {
+            // The seats are back as they were; keep the selection so staff can pick Cash or retry.
+            setCollectTarget(null)
+            setError(reason === 'failed' ? "Payment didn't go through" : null)
+          }}
           onClose={() => {
             setCollectTarget(null)
             onClearSelection()

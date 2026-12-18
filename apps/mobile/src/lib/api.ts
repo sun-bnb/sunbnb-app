@@ -111,6 +111,8 @@ export type CollectStartResult = ActionResult & {
   guestServiceFee?: number | null
   demo?: boolean
   checkoutUrl?: string
+  /** A failed start: the server already rolled the seat back to what it was. */
+  rolledBack?: boolean
   card?: boolean
   tapToPay?: TapToPayIntent
 }
@@ -127,7 +129,7 @@ export function reservationCollectActions(siteId: string, reservationId: string,
             ? [{ method: 'tap-to-pay' }]
             : []),
       ]),
-    poll: () => rpc<ActionResult & { paymentStatus?: string }>('getCollectStatus', [siteId, reservationId, accessKey]),
+    poll: () => rpc<ActionResult & { paymentStatus?: string; rolledBack?: boolean }>('getCollectStatus', [siteId, reservationId, accessKey]),
     cancel: (opts?: { terminalId?: string }) =>
       rpc<ActionResult & { paymentStatus?: string }>('cancelCollection', [
         siteId, reservationId, accessKey,

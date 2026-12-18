@@ -82,8 +82,16 @@ export default function BedDetailSheet({
   const hasCardPresent =
     (cardPresent === 'terminal-app' && terminals.length > 0) || (cardPresent === 'tap-to-pay' && tapToPay.available)
   const cardLabel = hasCardPresent ? 'Card' : 'Card (QR)'
-  const state = getBedState(item)
-  const reservation = getActiveReservation(item)
+  // A card payment that did not go through is rolled back on the server (the sunbed returns to
+  // what it was). Until the grid refresh lands, the stale walk-in row is ignored here so the
+  // sheet shows the seat's previous view straight away.
+  const [rolledBackId, setRolledBackId] = useState<string | null>(null)
+  const [payFailed, setPayFailed] = useState(false)
+  const liveState = getBedState(item)
+  const liveReservation = getActiveReservation(item)
+  const staleWalkIn = rolledBackId !== null && liveReservation?.id === rolledBackId && liveState === 'walked-in'
+  const state = staleWalkIn ? 'available' : liveState
+  const reservation = staleWalkIn ? null : liveReservation
   const collected = !!reservation && reservation.status === RESERVATION_COMPLETE
   const settled = (reservation?.tillEntries?.length ?? 0) > 0
   const thisResId = reservation?.id ?? null
@@ -96,6 +104,8 @@ export default function BedDetailSheet({
   const groupedReservation = reservationItemIds.length > 1
   const isOnlinePaid = isRefundableOnlineRef(reservation?.paymentRef)
 
+  // Measured so the collect sheet opened over this one is at least as tall (no peeking edge).
+  const [sheetHeight, setSheetHeight] = useState(0)
   const [applyToPair, setApplyToPair] = useState(inSync)
   const [applyToGroup, setApplyToGroup] = useState(true)
   const [guestName, setGuestName] = useState('')
@@ -104,8 +114,6 @@ export default function BedDetailSheet({
   const busy = pendingKey !== null
   const [error, setError] = useState<string | null>(null)
   const [pendingConfirm, setPendingConfirm] = useState<ConfirmKind | null>(null)
-  const [showSettle, setShowSettle] = useState(false)
-  const [settleAmount, setSettleAmount] = useState(String(reservation?.paymentAmount ?? ''))
   const [collectTarget, setCollectTarget] = useState<string | null>(null)
   const [refunded, setRefunded] = useState(!!reservation?.refundedAt)
 
@@ -145,11 +153,15 @@ export default function BedDetailSheet({
     }
   }
 
-  /** Card (QR) walk-in: create unsettled, then collect against the new reservation. */
+  /**
+   * Card walk-in: claim the seat, then collect against the new reservation. The claim is rolled
+   * back by the server when the payment does not go through (see CollectPaymentModal onRolledBack).
+   */
   async function walkInCard(key: string, create: () => Promise<ActionResult & { reservationId?: string }>) {
     if (busy) return
     setPendingKey(key)
     setError(null)
+    setPayFailed(false)
     try {
       const res = await create()
       if (res.status === 'ok' && typeof res.reservationId === 'string') {
@@ -165,32 +177,6 @@ export default function BedDetailSheet({
     } finally {
       setPendingKey(null)
     }
-  }
-
-  /** Collect on an occupied walk-in — Seat scope on a multi-seat party splits first. */
-  async function collectWalkIn() {
-    if (!reservation || busy) return
-    if (!applyToGroup && groupedReservation) {
-      setPendingKey('collect')
-      setError(null)
-      try {
-        const res = await rpc<ActionResult & { reservationId?: string }>('splitWalkInSeat', [
-          siteId, reservation.id, item.id, accessKey,
-        ])
-        if (res.status === 'ok' && typeof res.reservationId === 'string') {
-          setCollectTarget(res.reservationId)
-          onChanged()
-        } else {
-          setError(res.errors?.[0] ?? 'Could not split seat for collection')
-        }
-      } catch {
-        setError('Could not reach the server.')
-      } finally {
-        setPendingKey(null)
-      }
-      return
-    }
-    setCollectTarget(reservation.id)
   }
 
   function runPendingConfirm() {
@@ -247,7 +233,7 @@ export default function BedDetailSheet({
     <Modal transparent animationType="slide" onRequestClose={onClose}>
       <View style={styles.backdrop}>
         <Pressable style={StyleSheet.absoluteFill} onPress={onClose} />
-        <View style={styles.sheet}>
+        <View style={styles.sheet} onLayout={e => setSheetHeight(e.nativeEvent.layout.height)}>
           <View style={styles.handle} />
           <ScrollView bounces={false} keyboardShouldPersistTaps="handled" contentContainerStyle={{ gap: 14 }}>
             {/* Header */}
@@ -379,7 +365,7 @@ export default function BedDetailSheet({
                       />
                     ) : (
                       <View style={{ gap: 8 }}>
-                        <Text style={styles.caption}>Walk-in — how are they paying?</Text>
+                        <PayCaption failed={payFailed} />
                         <View style={styles.rowGap8}>
                           <PayBtn
                             label="Cash" bg={colors.danger} icon={<BanknoteIcon />} pending={pendingKey === 'cash'} disabled={busy}
@@ -445,6 +431,7 @@ export default function BedDetailSheet({
                     setUntil={setUntil}
                     pendingKey={pendingKey}
                     settled={settled}
+                    payFailed={payFailed}
                     onCheckIn={() => void run('checkin', () => rpc('checkInReservation', [siteId, reservation.id, accessKey]))}
                     onResume={() => void run('checkin', () => rpc('resumeWalkIn', [siteId, reservation.id, accessKey]))}
                     onNoShow={() => setPendingConfirm('no-show')}
@@ -483,40 +470,6 @@ export default function BedDetailSheet({
                       <Segmented left="Group" right="Seat" value={applyToGroup} onChange={setApplyToGroup} />
                     )}
                     <OccupantInfo reservation={reservation} tint="red" paid={collected || settled} fallbackName="Walk-in" />
-                    {siteIsPaid && !collected && !settled && (
-                      <>
-                        {showSettle ? (
-                          <View style={styles.settleCard}>
-                            <Text style={styles.settleCaption}>Cash received</Text>
-                            <TextInput
-                              style={styles.input}
-                              keyboardType="decimal-pad"
-                              value={settleAmount}
-                              onChangeText={setSettleAmount}
-                            />
-                            <View style={styles.rowGap8}>
-                              <WideBtn label="Cancel" bg={colors.chipBg} fg={colors.body} onPress={() => setShowSettle(false)} />
-                              <WideBtn
-                                label="Settle" bg="#16a34a" pending={pendingKey === 'settle'} disabled={busy}
-                                onPress={() => {
-                                  const amount = parseFloat(settleAmount)
-                                  if (!isFinite(amount) || amount <= 0) {
-                                    setError('Enter a valid amount')
-                                    return
-                                  }
-                                  void run('settle', () => rpc('settleReservation', [siteId, reservation.id, amount, accessKey, worker]))
-                                }}
-                              />
-                            </View>
-                          </View>
-                        ) : (
-                          <View style={styles.rowGap8}>
-                            <SquareBtn label="Settle" icon={<BanknoteIcon color="#16a34a" />} border="#bbf7d0" bg="#f0fdf4" fg="#15803d" onPress={() => setShowSettle(true)} />
-                            <WideBtn label="Collect payment" bg={colors.info} pending={pendingKey === 'collect'} disabled={busy} onPress={() => void collectWalkIn()} />
-                          </View>
-                        )}
-                      </>
-                    )}
                     <View style={styles.rowGap8}>
                       <WideBtn label="Mark departed" bg="#374151" disabled={busy} onPress={() => setPendingConfirm('depart')} />
                       {onMove && reservation && <MoveSquare onPress={() => { onClose(); onMove(reservation.id) }} />}
@@ -579,7 +532,14 @@ export default function BedDetailSheet({
           terminals={terminals}
           selectedTerminalId={selectedTerminalId}
           cardPresent={cardPresent}
+          minHeight={sheetHeight}
           onSettled={onChanged}
+          onRolledBack={reason => {
+            // Back to the seat's previous view; only a failure (not staff closing it) is announced.
+            setRolledBackId(collectTarget)
+            setPayFailed(reason === 'failed')
+            setCollectTarget(null)
+          }}
           onClose={() => {
             setCollectTarget(null)
             onClose()
@@ -603,6 +563,8 @@ function ExpectedBranch(props: {
   setUntil: (v: string) => void
   pendingKey: string | null
   settled: boolean
+  /** The last card payment on this seat did not go through (replaces the pay caption). */
+  payFailed: boolean
   onCheckIn: () => void
   onResume: () => void
   onNoShow: () => void
@@ -665,7 +627,7 @@ function ExpectedBranch(props: {
         )}
         {props.siteIsPaid ? (
           <View style={{ gap: 8 }}>
-            <Text style={styles.caption}>Walk-in — how are they paying?</Text>
+            <PayCaption failed={props.payFailed} />
             <View style={styles.rowGap8}>
               <PayBtn label="Cash" bg={colors.danger} icon={<BanknoteIcon />} pending={props.pendingKey === 'cash'} disabled={props.pendingKey !== null} onPress={() => props.onConvert(true)} />
               <PayBtn label={props.cardLabel} bg={colors.info} icon={<QrIcon />} pending={props.pendingKey === 'card'} disabled={props.pendingKey !== null} onPress={() => props.onConvert(false)} />
@@ -863,6 +825,17 @@ function LinkBtn({
   )
 }
 
+/** The line above Cash / Card; announces a card payment that did not go through. */
+function PayCaption({ failed }: { failed: boolean }) {
+  return failed ? (
+    <Text style={[styles.caption, styles.captionFailed]} accessibilityRole="alert">
+      Payment didn't go through
+    </Text>
+  ) : (
+    <Text style={styles.caption}>Walk-in — how are they paying?</Text>
+  )
+}
+
 const styles = StyleSheet.create({
   backdrop: { flex: 1, backgroundColor: 'rgba(0,0,0,0.4)', justifyContent: 'flex-end' },
   sheet: {
@@ -939,6 +912,7 @@ const styles = StyleSheet.create({
   },
   stepBtnText: { fontSize: 16, color: colors.body },
   caption: { fontSize: 12, color: colors.muted, textAlign: 'center' },
+  captionFailed: { color: colors.danger, fontWeight: '600' },
   moveSquare: {
     width: 62, height: 50, borderRadius: 10, borderWidth: 1.5, borderColor: '#d1d5db',
     backgroundColor: '#ffffff', alignItems: 'center', justifyContent: 'center', gap: 2,
@@ -987,11 +961,6 @@ const styles = StyleSheet.create({
   },
   failChipText: { fontSize: 11, fontWeight: '600', color: '#b91c1c' },
   blockGlyph: { fontSize: 16, fontWeight: '700', color: '#4b5563', marginLeft: 'auto' },
-  settleCard: {
-    gap: 8, borderWidth: 1, borderColor: '#bbf7d0', backgroundColor: '#f0fdf4',
-    borderRadius: 12, padding: 12,
-  },
-  settleCaption: { fontSize: 12, color: '#15803d', fontWeight: '600' },
   confirmCard: {
     backgroundColor: '#fffbeb', borderWidth: 1, borderColor: '#fde68a',
     borderRadius: 12, padding: 14,
