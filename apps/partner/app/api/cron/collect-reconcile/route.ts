@@ -13,6 +13,7 @@
  * Idempotent: a settled row leaves the candidate set, a second pass is a no-op.
  *
  * Auth: `Authorization: Bearer $CRON_SECRET` only (503 when CRON_SECRET is unset, 401 otherwise).
+ * After the card-present loop it runs `sweepCollectRollbacks` (counts in `rollback`).
  * Optional `?siteId=<cuid>` scopes the sweep to one site (harness seam, behind the secret).
  * Rentals have no card-present collect path (QR checkout only), so only reservations are swept.
  */
@@ -20,6 +21,7 @@ import prisma from '@repo/data/PrismaCient'
 import { RESERVATION_PROCESSING } from '@repo/data/reservation-status'
 import { REF_PREFIX, isCardPresentRef } from '@repo/data/payment-refs'
 import { reverifyCollectingReservation } from '@/lib/collect-settle'
+import { sweepCollectRollbacks, type SweepCollectRollbacksResult } from '@repo/data/collect-sweep'
 
 export const dynamic = 'force-dynamic'
 
@@ -69,7 +71,7 @@ export async function GET(request: Request) {
     try {
       const outcome = await reverifyCollectingReservation(row.id, row.paymentRef)
       if (outcome === 'complete') counts.collected++
-      else if (outcome === 'reverted') counts.reverted++
+      else if (outcome === 'reverted' || outcome === 'rolled-back') counts.reverted++
       else if (outcome === 'pending') counts.undecided++
       else counts.changed++
     } catch (err) {
@@ -78,5 +80,16 @@ export async function GET(request: Request) {
     }
   }
 
-  return Response.json({ checked, ...counts, ...(scopeParam ? { siteId: scopeParam } : {}) })
+  // The interruption net (founder 2026-12-17): marked card walk-ins whose collect never started or
+  // went stale are rolled back (seat free / hold restored); paid ones are confirmed. A failing
+  // sweep never fails the card-present loop above.
+  let rollback: SweepCollectRollbacksResult | { error: string }
+  try {
+    rollback = await sweepCollectRollbacks({ ...(scopeParam ? { siteId: scopeParam } : {}) })
+  } catch (err) {
+    console.error('[collect-reconcile] rollback sweep failed', err)
+    rollback = { error: 'rollback sweep failed' }
+  }
+
+  return Response.json({ checked, ...counts, rollback, ...(scopeParam ? { siteId: scopeParam } : {}) })
 }

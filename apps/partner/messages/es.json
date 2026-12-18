@@ -906,7 +906,6 @@
     "successCarryOverNote": "({amount} de días anteriores)"
   },
   "BedDetail": {
-    "collectPayment": "Cobrar",
     "paid": "Pagado",
     "validUntil": "Until {date}",
     "note": "Note",
@@ -927,9 +926,6 @@
     "payHow": "¿Cómo paga?",
     "walkInCash": "Efectivo",
     "walkInCard": "Tarjeta (QR)",
-    "settle": "Cobrar",
-    "settleAmount": "Efectivo recibido",
-    "settleConfirm": "Confirmar cobro",
     "multipleDays": "Varios días",
     "until": "Hasta",
     "unreserve": "Cancelar reserva",
@@ -972,7 +968,8 @@
     "confirmBulkRefund": "Devolviendo {amount} de la selección — retirado de la caja; devuelve el efectivo. Las hamacas quedan libres.",
     "paymentFailed": "Pago fallido",
     "remove": "Eliminar",
-    "confirmRemove": "Eliminando esta reserva — el pago nunca fue realizado. La hamaca queda libre inmediatamente."
+    "confirmRemove": "Eliminando esta reserva — el pago nunca fue realizado. La hamaca queda libre inmediatamente.",
+    "payFailed": "El pago no se realizó"
   },
   "CollectPayment": {
     "title": "Cobrar pago",
@@ -996,7 +993,10 @@
     "tapCard": "Pasa la tarjeta en {label}",
     "cancel": "Cancelar",
     "cardAlreadyRead": "Tarjeta ya leída — esperando al terminal…",
-    "failedBodyCard": "Rechazada — sigue en efectivo."
+    "failedBodyCard": "Rechazada — sigue en efectivo.",
+    "releaseFailedTitle": "No se pudo liberar la tumbona todavía",
+    "releaseFailedBody": "El pago no se completó, pero el asiento sigue marcado como ocupado. Inténtalo de nuevo o cierra para ver su estado actual.",
+    "tryAgain": "Reintentar"
   },
   "Till": {
     "title": "Caja de {name}",

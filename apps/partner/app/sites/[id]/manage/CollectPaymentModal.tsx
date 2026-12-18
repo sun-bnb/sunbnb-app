@@ -2,6 +2,7 @@
 
 import React, { useCallback, useEffect, useRef, useState } from 'react'
 import { useTranslations } from 'next-intl'
+import { interpretCancel, serverSaysRolledBack } from './collect-cancel-outcome'
 import QRCode from 'qrcode'
 import Select from '@mui/material/Select'
 import MenuItem from '@mui/material/MenuItem'
@@ -47,9 +48,11 @@ export type CollectActions = {
     card?: boolean
     checkoutUrl?: string
     errors?: string[]
+    /** The server undid the seating (sunbed card walk-ins). */
+    rolledBack?: boolean
   }>
   /** Poll for the live payment status. */
-  poll: () => Promise<{ status: string; paymentStatus?: string; errors?: string[] }>
+  poll: () => Promise<{ status: string; paymentStatus?: string; rolledBack?: boolean; errors?: string[] }>
   /** Cancel an unpaid collection so the entity reverts to cash. */
   cancel: (_choice?: { terminalId?: string }) => Promise<{ status: string; paymentStatus?: string }>
 }
@@ -59,7 +62,7 @@ export interface CollectTerminalOption {
   label: string | null
 }
 
-type Phase = 'choosing' | 'creating' | 'awaiting' | 'canceling' | 'complete' | 'failed' | 'error'
+type Phase = 'choosing' | 'creating' | 'awaiting' | 'canceling' | 'complete' | 'failed' | 'error' | 'releaseFailed'
 
 const POLL_MS = 2500
 
@@ -69,6 +72,7 @@ export default function CollectPaymentModal({
   onSettled,
   title,
   terminals = [],
+  onRolledBack,
 }: {
   actions: CollectActions
   onClose: () => void
@@ -82,6 +86,14 @@ export default function CollectPaymentModal({
    * before card-present existed. Non-empty shows a QR / Tap card chooser.
    */
   terminals?: CollectTerminalOption[]
+  /**
+   * Sunbed collects (founder 2026-12-17): a payment that fails, is declined, errors or is closed by
+   * staff is rolled back on the SERVER (the seat returns to what it was: free, or held), so there
+   * is no "failed" / "error" screen to show. The modal hands control back instead — `failed` = the
+   * payment did not go through, `canceled` = staff closed it — and the caller refreshes the grid.
+   * Rentals omit it and keep the in-modal failed / error phases.
+   */
+  onRolledBack?: (reason: 'failed' | 'canceled') => void
 }) {
   const t = useTranslations('CollectPayment')
   const [phase, setPhase] = useState<Phase>(terminals.length > 0 ? 'choosing' : 'creating')
@@ -98,6 +110,36 @@ export default function CollectPaymentModal({
   // Guard so the create effect runs exactly once even under StrictMode.
   const startedRef = useRef(false)
   const settledRef = useRef(false)
+  /** Why a rollback was started, so a retry after 'releaseFailed' announces the same thing. */
+  const pendingReasonRef = useRef<'failed' | 'canceled'>('failed')
+
+  /**
+   * Rollback mode: release whatever the server still holds for this collect, then hand back.
+   * `onRolledBack` is called ONLY when the server says the collect was rolled back (`rolled-back`,
+   * or the caller already knows from the server's own `rolledBack` flag). Any other answer means
+   * the walk-in still exists, so the modal says so ('releaseFailed') and offers a retry instead of
+   * announcing a rollback that did not happen.
+   */
+  const rollBack = useCallback((reason: 'failed' | 'canceled', cancelFirst: boolean) => {
+    if (!cancelFirst) return onRolledBack?.(reason)
+    pendingReasonRef.current = reason
+    setPhase('canceling')
+    actions.cancel()
+      .then((res) => {
+        const out = interpretCancel(res)
+        if (out === 'rolled-back') return onRolledBack?.(reason)
+        if (out === 'complete') {
+          // The server saw the money arrive after all — trust it over this screen.
+          settledRef.current = true
+          setPhase('complete')
+          onSettled()
+          return
+        }
+        setPhase('releaseFailed')
+      })
+      .catch(() => setPhase('releaseFailed'))
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [actions, onRolledBack, onSettled])
 
   const startCollect = useCallback(async (choice: { method: 'qr' | 'card'; terminalId?: string }) => {
     setPhase('creating')
@@ -107,8 +149,18 @@ export default function CollectPaymentModal({
       const term = terminals.find(x => x.terminalId === choice.terminalId)
       setActiveTerminalLabel(term?.label ?? term?.terminalId ?? null)
     }
-    const res = await actions.create(choice)
+    let res: Awaited<ReturnType<typeof actions.create>>
+    try {
+      res = await actions.create(choice)
+    } catch {
+      if (onRolledBack) return rollBack('failed', true)
+      setErrorMsg(t('errorGeneric'))
+      setPhase('error')
+      return
+    }
     if (res.status !== 'ok') {
+      // The server may say outright that it undid the seating; otherwise ask it to (idempotent).
+      if (onRolledBack) return rollBack('failed', !serverSaysRolledBack(res))
       setErrorMsg(res.errors?.[0] ?? t('errorGeneric'))
       setPhase('error')
       return
@@ -170,6 +222,7 @@ export default function CollectPaymentModal({
         onSettled()
       } else if (res.paymentStatus === 'failed') {
         settledRef.current = true
+        if (onRolledBack) return rollBack('failed', !serverSaysRolledBack(res))
         setPhase('failed')
         onSettled()
       }
@@ -197,14 +250,37 @@ export default function CollectPaymentModal({
             setPhase('awaiting')
             return
           }
+          if (onRolledBack) {
+            const out = interpretCancel(res)
+            if (out === 'rolled-back') return onRolledBack('canceled')
+            if (out === 'complete') {
+              // The server may have seen the money arrive after all.
+              settledRef.current = true
+              setPhase('complete')
+              onSettled()
+              return
+            }
+            // Not rolled back (still a walk-in / still processing): say so, offer a retry.
+            pendingReasonRef.current = 'canceled'
+            setPhase('releaseFailed')
+            return
+          }
           onSettled()
           onClose()
         })
-        .catch(() => { onSettled(); onClose() })
+        .catch(() => {
+          if (onRolledBack) { pendingReasonRef.current = 'canceled'; setPhase('releaseFailed'); return }
+          onSettled()
+          onClose()
+        })
       return
     }
+    // Closed before a method was chosen: the seat is already claimed for this payment — release it.
+    if (onRolledBack && phase === 'choosing') return rollBack('canceled', true)
+    // The release did not go through: closing shows the REAL state (refresh), never a claimed rollback.
+    if (onRolledBack && phase === 'releaseFailed') { onSettled(); onClose(); return }
     onClose()
-  }, [phase, actions, onClose, onSettled, isCard, activeTerminalId, raced])
+  }, [phase, actions, onClose, onSettled, isCard, activeTerminalId, raced, onRolledBack, rollBack])
 
   const amountLabel = amount != null ? `€${amount.toFixed(2)}` : '—'
   const modalTitle = title ?? t('title')
@@ -332,6 +408,13 @@ export default function CollectPaymentModal({
             </div>
           )}
 
+          {phase === 'releaseFailed' && (
+            <div role="alert" className="py-8 px-4 rounded-2xl border-2 border-red-200 bg-red-50 dark:bg-red-950/30 dark:border-red-800/40">
+              <div className="text-xl font-black text-red-700 dark:text-red-400">{t('releaseFailedTitle')}</div>
+              <div className="mt-1 text-sm font-bold text-red-600 dark:text-red-400">{t('releaseFailedBody')}</div>
+            </div>
+          )}
+
           {phase === 'error' && (
             <div className="py-8 px-4 rounded-2xl border-2 border-red-200 bg-red-50 dark:bg-red-950/30 dark:border-red-800/40 text-red-700 dark:text-red-400 font-black">
               {errorMsg ?? t('errorGeneric')}
@@ -343,6 +426,14 @@ export default function CollectPaymentModal({
         {phase !== 'choosing' && (
           <div className="px-4 py-3 border-t-2 border-gray-200 dark:border-gray-700"
                style={{ paddingBottom: 'max(0.75rem, env(safe-area-inset-bottom, 0.75rem))' }}>
+            {phase === 'releaseFailed' && (
+              <button
+                onClick={() => rollBack(pendingReasonRef.current, true)}
+                className="w-full mb-2 font-black py-4 rounded-2xl text-lg select-none bg-accent text-white active:bg-accent-hover"
+              >
+                {t('tryAgain')}
+              </button>
+            )}
             <button
               onClick={handleClose}
               disabled={!canDismiss}

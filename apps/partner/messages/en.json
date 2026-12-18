@@ -906,7 +906,6 @@
     "successCarryOverNote": "({amount} from previous days)"
   },
   "BedDetail": {
-    "collectPayment": "Collect payment",
     "paid": "Paid",
     "validUntil": "Until {date}",
     "note": "Note",
@@ -927,9 +926,6 @@
     "payHow": "Walk-in — how are they paying?",
     "walkInCash": "Cash",
     "walkInCard": "Card (QR)",
-    "settle": "Settle",
-    "settleAmount": "Cash received",
-    "settleConfirm": "Settle",
     "multipleDays": "Multiple days",
     "until": "Until",
     "unreserve": "Unreserve",
@@ -972,7 +968,8 @@
     "confirmBulkRefund": "Refunding {amount} across the selection — removed from the till; hand the cash back. The seats free up.",
     "paymentFailed": "Payment failed",
     "remove": "Remove",
-    "confirmRemove": "Removing this reservation — the payment was never taken. The seat frees up immediately."
+    "confirmRemove": "Removing this reservation — the payment was never taken. The seat frees up immediately.",
+    "payFailed": "Payment didn't go through"
   },
   "CollectPayment": {
     "title": "Collect payment",
@@ -996,7 +993,10 @@
     "tapCard": "Tap the card on {label}",
     "cancel": "Cancel",
     "cardAlreadyRead": "Card already read — waiting for the terminal…",
-    "failedBodyCard": "Declined — still cash."
+    "failedBodyCard": "Declined — still cash.",
+    "releaseFailedTitle": "Couldn't release the sunbed yet",
+    "releaseFailedBody": "The payment was not completed, but the seat is still marked as occupied. Try again, or close to see its current state.",
+    "tryAgain": "Try again"
   },
   "Till": {
     "title": "{name}'s till",

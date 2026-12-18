@@ -115,6 +115,7 @@ import {
 import { recordSettlement, voidSettlementsForReservation, closeAllOpenTills, getEmployeeShiftItems, getOpenTillItemsByEmployee, getOpenTill, closeEmployeeTill } from '@repo/data/till'
 import { processConfirmedReservation, processCashRentalBooking } from '@repo/data/payment'
 import { refundPaymentFull } from '@/lib/refund-payment'
+import { rollbackCollectWalkIn } from '@repo/data/collect-sweep'
 // Aliased to __mocks__ — the DB interpreter of the state machine (track 018 P4).
 import { applyTransition } from '@repo/data/reservation-machine-apply'
 import dayjs from 'dayjs'
@@ -2717,8 +2718,9 @@ describe('convertHoldToWalkIn', () => {
     expect(updateData.to).toBeInstanceOf(Date)
     const { end: expectedTo } = siteDayBounds({}) // fallback = 'Europe/Madrid'
     expect((updateData.to as Date).getTime()).toBe(expectedTo.getTime())
-    // Must not have run the $transaction path — $transaction stays uncalled for today-only
-    expect(vi.mocked(prisma.$transaction)).not.toHaveBeenCalled()
+    // Must not have run the atomic availability re-check ($transaction with a callback); the only
+    // transaction allowed is the batched day-row sync (array form).
+    expect(vi.mocked(prisma.$transaction).mock.calls.some(([arg]) => typeof arg === 'function')).toBe(false)
   })
 
   it('multi-day: sets to=venue-local end of `until` day and runs atomically inside $transaction', async () => {
@@ -3256,6 +3258,7 @@ describe('convertHoldToWalkIn — cash/card till fork', () => {
     vi.mocked(prisma.reservation.findFirst).mockResolvedValueOnce({
       id: RES_ID,
       from: null,
+      to: new Date('2026-12-17T21:59:59Z'), checkedInAt: null, paymentAmount: 0, guestName: null, employeeId: null,
       items: [{ id: ITEM_ID, price: null }],
     } as any)
     vi.mocked(prisma.reservation.update).mockResolvedValueOnce({} as any)
@@ -3323,6 +3326,187 @@ describe('convertHoldToWalkIn — cash/card till fork', () => {
 })
 
 // ─── Regression: group-attached pool seat cascades through reserveItem ────────
+
+// ─── Collect rollback marker (founder 2026-12-17) ────────────────────────────
+//
+// A staff CARD seating on a PAID site carries a marker (in the SAME write that creates / converts
+// the row) so a failed / cancelled / interrupted payment leaves the sunbed as it was. Cash seatings,
+// free sites and €0 stays carry none, and the field is OMITTED (never a bare null).
+
+describe('collect rollback marker — written with the seating', () => {
+  const FRESH = { v: 1, mode: 'delete' }
+  const HOLD_BEFORE = {
+    id: RES_ID,
+    from: new Date('2026-12-17T00:00:00Z'),
+    to: new Date('2026-12-17T21:59:59Z'),
+    checkedInAt: null,
+    paymentAmount: 0,
+    guestName: 'Held Hanna',
+    employeeId: 'emp-1',
+  }
+  const PAID_SITE = { type: 'paid', price: 20, timeZone: null, locationLat: null, locationLng: null }
+
+  function paidSite(site: Record<string, unknown> = PAID_SITE) {
+    mockAuth.mockResolvedValue({ user: { id: OWNER_ID } } as any)
+    vi.mocked(prisma.site.findUnique)
+      .mockResolvedValueOnce({ userId: OWNER_ID } as any)
+      .mockResolvedValueOnce(site as any)
+    vi.mocked(prisma.inventoryItem.findUnique).mockResolvedValue(null)
+    vi.mocked(prisma.inventoryItem.findMany).mockResolvedValue([{ price: null }] as any)
+    vi.mocked(prisma.employee.findUnique).mockResolvedValue(null)
+  }
+  const guardArg = () => mockGuard.mock.calls.at(-1)![0] as any
+
+  describe('reserveItem', () => {
+    it('card on a paid site: the fresh-walk-in marker rides in the create', async () => {
+      paidSite()
+      mockGuard.mockResolvedValueOnce({ outcome: 'created', reservationId: 'r1' })
+      await reserveItem(SITE_ID, ITEM_ID, undefined, undefined, undefined, undefined, false, undefined, false)
+      expect(guardArg().collectRollback).toEqual(FRESH)
+    })
+    it('cash on a paid site: no marker field at all', async () => {
+      paidSite()
+      mockGuard.mockResolvedValueOnce({ outcome: 'created', reservationId: 'r1' })
+      await reserveItem(SITE_ID, ITEM_ID, undefined, undefined, undefined, undefined, false, undefined, true)
+      expect(guardArg()).not.toHaveProperty('collectRollback')
+    })
+    it('free site: no marker field', async () => {
+      paidSite({ type: 'free', price: null, timeZone: null, locationLat: null, locationLng: null })
+      mockGuard.mockResolvedValueOnce({ outcome: 'created', reservationId: 'r1' })
+      await reserveItem(SITE_ID, ITEM_ID)
+      expect(guardArg()).not.toHaveProperty('collectRollback')
+    })
+  })
+
+  describe('reserveItems', () => {
+    it('card on a paid site: marker; cash: none', async () => {
+      paidSite()
+      mockGuard.mockResolvedValueOnce({ outcome: 'created', reservationId: 'r1' })
+      await reserveItems(SITE_ID, [ITEM_ID, 'item-b'], undefined, undefined, undefined, undefined, undefined, false)
+      expect(guardArg().collectRollback).toEqual(FRESH)
+
+      paidSite()
+      mockGuard.mockResolvedValueOnce({ outcome: 'created', reservationId: 'r2' })
+      await reserveItems(SITE_ID, [ITEM_ID, 'item-b'], undefined, undefined, undefined, undefined, undefined, true)
+      expect(guardArg()).not.toHaveProperty('collectRollback')
+    })
+  })
+
+  describe('convertHoldToWalkIn — today\'s ReservationDay row follows the in-place conversion', () => {
+    // Bug found by a browser test: a hold converted in place left today's ReservationDay row at
+    // `expected`. The machine derives occupancy from that row, so an immediate collect.start was
+    // rejected ("can only be collected for an unsettled walk-in") and the rollback could not undo it.
+    const dayUpserts = () => vi.mocked(prisma.reservationDay.upsert).mock.calls.map((c) => (c[0] as any))
+    const until = () => dayjs().add(2, 'day').format('YYYY-MM-DD')
+
+    it.each([
+      ['today only', undefined],
+      ['extended until (transaction)', 'x'],
+    ])('in place, card, %s: writes today\'s day row as walked-in', async (_n, u) => {
+      paidSite()
+      vi.mocked(prisma.reservationDay.upsert).mockClear()
+      vi.mocked(prisma.reservation.findFirst).mockResolvedValueOnce({ ...HOLD_BEFORE, items: [{ id: ITEM_ID, price: null }] } as any)
+      if (u === 'x') vi.mocked(prisma.reservation.findFirst).mockResolvedValueOnce(null) // conflict check inside the tx
+      vi.mocked(prisma.reservation.update).mockResolvedValue({} as any)
+      vi.mocked(prisma.reservationDay.upsert).mockResolvedValue({} as any)
+      await convertHoldToWalkIn(SITE_ID, ITEM_ID, undefined, undefined, u === 'x' ? until() : undefined, undefined, true, undefined, false)
+      const writes = dayUpserts()
+      expect(writes).toHaveLength(1)
+      expect(writes[0].where.reservationId_date.reservationId).toBe(RES_ID)
+      expect(writes[0].update.operationalStatus).toBe('walked-in')
+      expect(writes[0].create.operationalStatus).toBe('walked-in')
+    })
+
+    it('cash conversions sync the day row too (same staleness for any in-place conversion)', async () => {
+      paidSite()
+      vi.mocked(prisma.reservationDay.upsert).mockClear()
+      vi.mocked(prisma.reservation.findFirst).mockResolvedValueOnce({ ...HOLD_BEFORE, items: [{ id: ITEM_ID, price: null }] } as any)
+      vi.mocked(prisma.reservation.update).mockResolvedValue({} as any)
+      await convertHoldToWalkIn(SITE_ID, ITEM_ID, undefined, undefined, undefined, undefined, true, undefined, true)
+      expect(dayUpserts()).toHaveLength(1)
+    })
+
+    it('a subset split creates a NEW row (no stale day row exists): no day write', async () => {
+      paidSite()
+      vi.mocked(prisma.reservationDay.upsert).mockClear()
+      vi.mocked(prisma.reservation.findFirst).mockResolvedValueOnce({
+        ...HOLD_BEFORE, items: [{ id: ITEM_ID, price: null }, { id: 'item-b', price: null }],
+      } as any)
+      vi.mocked(prisma.reservation.update).mockResolvedValue({} as any)
+      vi.mocked(prisma.reservation.create).mockResolvedValueOnce({ id: 'child' } as any)
+      await convertHoldToWalkIn(SITE_ID, ITEM_ID, undefined, undefined, undefined, undefined, false, undefined, false)
+      expect(dayUpserts()).toHaveLength(0)
+    })
+  })
+
+  describe('convertHoldToWalkIn (card)', () => {
+    const until = () => dayjs().add(2, 'day').format('YYYY-MM-DD')
+
+    it('in place, today only: restoreHold marker snapshots the hold BEFORE the conversion', async () => {
+      paidSite()
+      vi.mocked(prisma.reservation.findFirst).mockResolvedValueOnce({ ...HOLD_BEFORE, items: [{ id: ITEM_ID, price: null }] } as any)
+      vi.mocked(prisma.reservation.update).mockResolvedValueOnce({} as any)
+      await convertHoldToWalkIn(SITE_ID, ITEM_ID, undefined, undefined, undefined, undefined, true, undefined, false)
+      const data = (vi.mocked(prisma.reservation.update).mock.calls[0]![0] as any).data
+      expect(data.collectRollback).toEqual({
+        v: 1, mode: 'restoreHold',
+        hold: { to: HOLD_BEFORE.to.toISOString(), checkedInAt: null, paymentAmount: 0, guestName: 'Held Hanna', employeeId: 'emp-1' },
+      })
+      // The snapshot is the OLD `to`, not the conversion's.
+      expect(data.to).not.toEqual(HOLD_BEFORE.to)
+    })
+
+    it('in place, extended `until` (transaction): same restoreHold marker', async () => {
+      paidSite()
+      vi.mocked(prisma.reservation.findFirst)
+        .mockResolvedValueOnce({ ...HOLD_BEFORE, items: [{ id: ITEM_ID, price: null }] } as any)
+        .mockResolvedValueOnce(null)
+      vi.mocked(prisma.reservation.update).mockResolvedValueOnce({} as any)
+      await convertHoldToWalkIn(SITE_ID, ITEM_ID, undefined, undefined, until(), undefined, true, undefined, false)
+      const data = (vi.mocked(prisma.reservation.update).mock.calls[0]![0] as any).data
+      expect(data.collectRollback).toMatchObject({ v: 1, mode: 'restoreHold', hold: { to: HOLD_BEFORE.to.toISOString() } })
+    })
+
+    it('subset split (today): the child carries mergeIntoHold -> the parent hold', async () => {
+      paidSite()
+      vi.mocked(prisma.reservation.findFirst).mockResolvedValueOnce({
+        ...HOLD_BEFORE, items: [{ id: ITEM_ID, price: null }, { id: 'item-b', price: null }],
+      } as any)
+      vi.mocked(prisma.reservation.update).mockResolvedValueOnce({} as any)
+      vi.mocked(prisma.reservation.create).mockResolvedValueOnce({ id: 'child' } as any)
+      await convertHoldToWalkIn(SITE_ID, ITEM_ID, undefined, undefined, undefined, undefined, false, undefined, false)
+      const data = (vi.mocked(prisma.reservation.create).mock.calls[0]![0] as any).data
+      expect(data.collectRollback).toEqual({ v: 1, mode: 'mergeIntoHold', parentId: RES_ID })
+    })
+
+    it('subset split (extended until, transaction): the child carries mergeIntoHold', async () => {
+      paidSite()
+      vi.mocked(prisma.reservation.findFirst)
+        .mockResolvedValueOnce({ ...HOLD_BEFORE, items: [{ id: ITEM_ID, price: null }, { id: 'item-b', price: null }] } as any)
+        .mockResolvedValueOnce(null)
+      vi.mocked(prisma.reservation.update).mockResolvedValueOnce({} as any)
+      vi.mocked(prisma.reservation.create).mockResolvedValueOnce({ id: 'child' } as any)
+      await convertHoldToWalkIn(SITE_ID, ITEM_ID, undefined, undefined, until(), undefined, false, undefined, false)
+      const data = (vi.mocked(prisma.reservation.create).mock.calls[0]![0] as any).data
+      expect(data.collectRollback).toEqual({ v: 1, mode: 'mergeIntoHold', parentId: RES_ID })
+    })
+
+    it('cash conversion (any branch) and free sites: no marker field', async () => {
+      paidSite()
+      vi.mocked(prisma.reservation.findFirst).mockResolvedValueOnce({ ...HOLD_BEFORE, items: [{ id: ITEM_ID, price: null }] } as any)
+      vi.mocked(prisma.reservation.update).mockResolvedValueOnce({} as any)
+      await convertHoldToWalkIn(SITE_ID, ITEM_ID, undefined, undefined, undefined, undefined, true, undefined, true)
+      expect((vi.mocked(prisma.reservation.update).mock.calls[0]![0] as any).data).not.toHaveProperty('collectRollback')
+
+      vi.mocked(prisma.reservation.update).mockClear()
+      paidSite({ type: 'free', price: null, timeZone: null, locationLat: null, locationLng: null })
+      vi.mocked(prisma.reservation.findFirst).mockResolvedValueOnce({ ...HOLD_BEFORE, items: [{ id: ITEM_ID, price: null }] } as any)
+      vi.mocked(prisma.reservation.update).mockResolvedValueOnce({} as any)
+      await convertHoldToWalkIn(SITE_ID, ITEM_ID, undefined, undefined, undefined, undefined, true, undefined, false)
+      expect((vi.mocked(prisma.reservation.update).mock.calls[0]![0] as any).data).not.toHaveProperty('collectRollback')
+    })
+  })
+})
 
 describe('reserveItem cascade regression: pool seat with sunbedGroupId', () => {
   it('group-extra pool seat cascades sibling members via getGroupMemberIds when applyToPair=true', async () => {
@@ -4797,6 +4981,147 @@ describe('getRentalRefundQuote', () => {
 
   it('rejects unauthenticated caller', async () => {
     expect((await getRentalRefundQuote(SITE_ID, BOOKING_ID)).status).toBe('error')
+  })
+})
+
+// ─── Collect rollback: action contracts (founder 2026-12-17) ─────────────────
+
+describe('collect rollback — action results', () => {
+  const rollback = vi.mocked(rollbackCollectWalkIn)
+  beforeEach(() => { process.env.CONSUMER_APP_URL = 'https://consumer.example' })
+
+  describe('collectReservationPayment', () => {
+    it('a start that failed AND rolled the seating back -> error + rolledBack:true + the "didn\'t go through" message', async () => {
+      authenticateAsOwner()
+      vi.mocked(prisma.reservation.findUnique).mockResolvedValue({ siteId: SITE_ID } as any)
+      mockApply.mockResolvedValueOnce({ outcome: 'effect-failed', effect: 'mollieCreate', event: 'collect.start', error: 'No Mollie', rolledBack: 'deleted' } as any)
+      const res: any = await collectReservationPayment(SITE_ID, RES_ID)
+      expect(res).toEqual({ status: 'error', errors: ["Payment didn't go through"], rolledBack: true })
+    })
+
+    it('a start that failed WITHOUT a rollback keeps the provider error and no rolledBack flag', async () => {
+      authenticateAsOwner()
+      vi.mocked(prisma.reservation.findUnique).mockResolvedValue({ siteId: SITE_ID } as any)
+      mockApply.mockResolvedValueOnce({ outcome: 'effect-failed', effect: 'mollieCreate', event: 'collect.start', error: 'No Mollie' } as any)
+      const res: any = await collectReservationPayment(SITE_ID, RES_ID)
+      expect(res).toEqual({ status: 'error', errors: ['No Mollie'] })
+    })
+
+    it('an in-flight payment owned by another request is NOT reported as rolled back', async () => {
+      authenticateAsOwner()
+      vi.mocked(prisma.reservation.findUnique).mockResolvedValue({ siteId: SITE_ID } as any)
+      mockApply.mockResolvedValueOnce({ outcome: 'effect-failed', effect: 'mollieCreate', event: 'collect.start', error: 'busy', inProgress: true } as any)
+      expect(await collectReservationPayment(SITE_ID, RES_ID)).not.toHaveProperty('rolledBack')
+    })
+  })
+
+  describe('getCollectStatus', () => {
+    const reverify = vi.mocked(reverifyAndFinalizeReservation)
+    const processing = { siteId: SITE_ID, status: 'processing', paymentRef: 'tr_x' }
+
+    it('a failed collect that the machine ROLLED BACK -> ok, failed, rolledBack:true', async () => {
+      authenticateAsOwner()
+      vi.mocked(prisma.reservation.findUnique).mockResolvedValue(processing as any)
+      reverify.mockResolvedValue({ settled: 'failed' } as any)
+      mockApply.mockResolvedValueOnce({ outcome: 'applied', transition: {} as any, state: {} as any, data: { paymentStatus: 'rolled-back', rollback: 'deleted' } } as any)
+      expect(await getCollectStatus(SITE_ID, RES_ID)).toEqual({ status: 'ok', paymentStatus: 'failed', rolledBack: true })
+    })
+
+    it('a legacy (unmarked) failure -> failed WITHOUT rolledBack (still an unsettled walk-in)', async () => {
+      authenticateAsOwner()
+      vi.mocked(prisma.reservation.findUnique).mockResolvedValue(processing as any)
+      reverify.mockResolvedValue({ settled: 'failed' } as any)
+      mockApply.mockResolvedValueOnce({ outcome: 'applied', transition: {} as any, state: {} as any, data: { paymentStatus: 'cash' } } as any)
+      expect(await getCollectStatus(SITE_ID, RES_ID)).toEqual({ status: 'ok', paymentStatus: 'failed' })
+    })
+
+    it('the row no longer exists (normal after a failed collect on a fresh walk-in) -> ok, failed, rolledBack — not "not found"', async () => {
+      authenticateAsOwner()
+      vi.mocked(prisma.reservation.findUnique).mockResolvedValue(null)
+      expect(await getCollectStatus(SITE_ID, RES_ID)).toEqual({ status: 'ok', paymentStatus: 'failed', rolledBack: true })
+    })
+
+    it('a row of ANOTHER site answers exactly like a missing one (no existence oracle)', async () => {
+      authenticateAsOwner()
+      vi.mocked(prisma.reservation.findUnique).mockResolvedValue({ siteId: 'other-site', status: 'complete', paymentRef: 'tr_x' } as any)
+      expect(await getCollectStatus(SITE_ID, RES_ID)).toEqual({ status: 'ok', paymentStatus: 'failed', rolledBack: true })
+    })
+
+    it('the ownership check still runs FIRST: a non-owner learns nothing', async () => {
+      authenticateAsNonOwner()
+      vi.mocked(prisma.reservation.findUnique).mockResolvedValue(null)
+      const res: any = await getCollectStatus(SITE_ID, RES_ID)
+      expect(res.status).toBe('error')
+      expect(prisma.reservation.findUnique).not.toHaveBeenCalled()
+    })
+
+    it('"changed" and the row is gone by now -> rolled back', async () => {
+      authenticateAsOwner()
+      vi.mocked(prisma.reservation.findUnique)
+        .mockResolvedValueOnce(processing as any)
+        .mockResolvedValueOnce(null)
+      reverify.mockResolvedValue({ settled: 'failed' } as any)
+      mockApply.mockResolvedValueOnce({ outcome: 'rejected', reason: 'stale ref' } as any)
+      expect(await getCollectStatus(SITE_ID, RES_ID)).toEqual({ status: 'ok', paymentStatus: 'failed', rolledBack: true })
+    })
+  })
+
+  describe('cancelCollection', () => {
+    const marked = { siteId: SITE_ID, status: 'paid-in-cash', paymentRef: null, collectRollback: { v: 1, mode: 'delete' } }
+
+    it.each([
+      [{ status: 'rolled-back', rollback: 'deleted' }, 'rolled-back'],
+      [{ status: 'rolled-back', rollback: 'restored' }, 'rolled-back'],
+      [{ status: 'gone' }, 'rolled-back'],
+      [{ status: 'confirmed' }, 'complete'],
+      [{ status: 'processing' }, 'processing'],
+      [{ status: 'unsettled' }, 'cash'],
+      [{ status: 'not-collectable', reason: 'x' }, 'cash'],
+    ])('chooser closed on a marked, never-started walk-in: rollbackCollectWalkIn %j -> %s', async (outcome, expected) => {
+      authenticateAsOwner()
+      vi.mocked(prisma.reservation.findUnique).mockResolvedValue(marked as any)
+      rollback.mockResolvedValueOnce(outcome as any)
+      const res = await cancelCollection(SITE_ID, RES_ID)
+      expect(res).toEqual({ status: 'ok', paymentStatus: expected })
+      expect(rollback).toHaveBeenCalledWith(RES_ID, { terminalId: undefined })
+      expect(mockApply).not.toHaveBeenCalled()
+    })
+
+    it('an UNMARKED unsettled walk-in is a plain no-op (cash) — never rolled back', async () => {
+      authenticateAsOwner()
+      vi.mocked(prisma.reservation.findUnique).mockResolvedValue({ ...marked, collectRollback: null } as any)
+      expect(await cancelCollection(SITE_ID, RES_ID)).toEqual({ status: 'ok', paymentStatus: 'cash' })
+      expect(rollback).not.toHaveBeenCalled()
+    })
+
+    it('the row is already gone -> idempotent rolled-back (also for another site\'s id: no oracle)', async () => {
+      authenticateAsOwner()
+      vi.mocked(prisma.reservation.findUnique).mockResolvedValueOnce(null)
+      expect(await cancelCollection(SITE_ID, RES_ID)).toEqual({ status: 'ok', paymentStatus: 'rolled-back' })
+      vi.mocked(prisma.reservation.findUnique).mockResolvedValueOnce({ ...marked, siteId: 'other' } as any)
+      expect(await cancelCollection(SITE_ID, RES_ID)).toEqual({ status: 'ok', paymentStatus: 'rolled-back' })
+      expect(rollback).not.toHaveBeenCalled()
+    })
+
+    it('a started collect (processing) that the machine rolled back -> rolled-back', async () => {
+      authenticateAsOwner()
+      vi.mocked(prisma.reservation.findUnique).mockResolvedValue({ siteId: SITE_ID, status: 'processing', paymentRef: 'tr_x', collectRollback: { v: 1, mode: 'delete' } } as any)
+      mockApply.mockResolvedValueOnce({ outcome: 'applied', transition: {} as any, state: {} as any, data: { paymentStatus: 'rolled-back', rollback: 'restored' } } as any)
+      expect(await cancelCollection(SITE_ID, RES_ID)).toEqual({ status: 'ok', paymentStatus: 'rolled-back' })
+    })
+
+    it('abandon of a processing row the machine no longer finds -> rolled-back', async () => {
+      authenticateAsOwner()
+      vi.mocked(prisma.reservation.findUnique).mockResolvedValue({ siteId: SITE_ID, status: 'processing', paymentRef: 'tr_x', collectRollback: null } as any)
+      mockApply.mockResolvedValueOnce({ outcome: 'not_found' } as any)
+      expect(await cancelCollection(SITE_ID, RES_ID)).toEqual({ status: 'ok', paymentStatus: 'rolled-back' })
+    })
+
+    it('rejects a non-owner before reading anything', async () => {
+      authenticateAsNonOwner()
+      expect((await cancelCollection(SITE_ID, RES_ID)).status).toBe('error')
+      expect(rollback).not.toHaveBeenCalled()
+    })
   })
 })
 

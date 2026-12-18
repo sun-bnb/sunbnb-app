@@ -9,6 +9,7 @@
  *   - provider says failed   → the machine's `pay.fail` row reverts the walk-in to unsettled cash,
  *                              bound to the ref we verified (`{ ref }`): a late outcome of an OLD
  *                              attempt cannot wipe a NEW one → `reverted`
+ *     (a MARKED card walk-in is rolled back instead -> `rolled-back`, founder 2026-12-17)
  *   - provider undecided     → nothing is written → `pending` (never revert or complete on an
  *                              unknown outcome)
  *   - the machine refused    → `changed` (stale ref / concurrent change / no longer collecting):
@@ -17,7 +18,8 @@
 import { reverifyAndFinalizeReservation } from '@repo/data/reservation-payment'
 import { applyTransition } from '@repo/data/reservation-machine-apply'
 
-export type CollectSettleOutcome = 'complete' | 'reverted' | 'pending' | 'changed'
+/** `rolled-back`: a MARKED card walk-in was undone (seat free / hold restored; the row may be gone). */
+export type CollectSettleOutcome = 'complete' | 'reverted' | 'rolled-back' | 'pending' | 'changed'
 
 export async function reverifyCollectingReservation(
   reservationId: string,
@@ -28,7 +30,8 @@ export async function reverifyCollectingReservation(
   if (fin.settled === 'failed') {
     // Machine pay.fail: collecting → unsettled cash, paymentRef cleared.
     const result = await applyTransition(reservationId, 'pay.fail', { ref })
-    return result.outcome === 'applied' ? 'reverted' : 'changed'
+    if (result.outcome !== 'applied') return 'changed'
+    return result.data?.paymentStatus === 'rolled-back' ? 'rolled-back' : 'reverted'
   }
   return 'pending'
 }

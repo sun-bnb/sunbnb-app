@@ -726,8 +726,8 @@ export default function ManageView({
    *   - one held booking (whole or subset) → one reservation via convertHoldToWalkIn.
    * A selection spanning multiple bookings (several holds, or free + held) can't be
    * collected with one QR — guarded here and gated in the UI via bulkCardEligible.
-   * Creates the walk-in UNSETTLED (recordCashSettlement=false); the QR collect
-   * is the payment.
+   * Creates the walk-in UNSETTLED (recordCashSettlement=false) with a rollback marker;
+   * the QR collect is the payment, and a payment that does not go through leaves the seats as they were.
    */
   const bulkRentCard = () => {
     if (selectedIds.length === 0) return
@@ -1241,6 +1241,14 @@ export default function ManageView({
             setSelectedIds([])
             router.refresh()
           }}
+          onRolledBack={(reason) => {
+            // The seats are back as they were (free / held): keep the selection so staff can pick
+            // Cash or retry the card. Only a failure (not staff closing the modal) is announced.
+            setShowBulkCollect(false)
+            setBulkCollectTargetId(null)
+            setBulkError(reason === 'failed' ? tb('payFailed') : null)
+            router.refresh()
+          }}
         />
       )}
 
@@ -1311,7 +1319,7 @@ export default function ManageView({
 
             <div className="space-y-3">
               {bulkError && (
-                <div className="bg-red-50 dark:bg-red-950/30 border-2 border-red-200 dark:border-red-800/40 text-red-700 dark:text-red-400 text-sm rounded-xl px-4 py-3">{bulkError}</div>
+                <div role="alert" className="bg-red-50 dark:bg-red-950/30 border-2 border-red-200 dark:border-red-800/40 text-red-700 dark:text-red-400 text-sm rounded-xl px-4 py-3">{bulkError}</div>
               )}
 
               {bulkConfirm ? (

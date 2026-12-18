@@ -906,7 +906,6 @@
     "successCarryOverNote": "({amount} edellisiltä päiviltä)"
   },
   "BedDetail": {
-    "collectPayment": "Peri maksu",
     "paid": "Maksettu",
     "validUntil": "Until {date}",
     "note": "Note",
@@ -927,9 +926,6 @@
     "payHow": "Miten maksaa?",
     "walkInCash": "Käteinen",
     "walkInCard": "Kortti (QR)",
-    "settle": "Maksu",
-    "settleAmount": "Käteinen vastaanotettu",
-    "settleConfirm": "Vahvista maksu",
     "multipleDays": "Useita päiviä",
     "until": "Päättyy",
     "unreserve": "Peruuta varaus",
@@ -972,7 +968,8 @@
     "confirmBulkRefund": "Hyvitetään {amount} valinnasta — poistetaan kassasta; palauta käteinen. Paikat vapautuvat.",
     "paymentFailed": "Maksu epäonnistui",
     "remove": "Poista",
-    "confirmRemove": "Poistetaan tämä varaus — maksua ei koskaan suoritettu. Paikka vapautuu heti."
+    "confirmRemove": "Poistetaan tämä varaus — maksua ei koskaan suoritettu. Paikka vapautuu heti.",
+    "payFailed": "Maksu ei onnistunut"
   },
   "CollectPayment": {
     "title": "Peri maksu",
@@ -996,7 +993,10 @@
     "tapCard": "Napauta korttia päätteellä {label}",
     "cancel": "Peruuta",
     "cardAlreadyRead": "Kortti jo luettu — odotetaan päätettä…",
-    "failedBodyCard": "Hylätty — edelleen käteinen."
+    "failedBodyCard": "Hylätty — edelleen käteinen.",
+    "releaseFailedTitle": "Aurinkotuolia ei voitu vielä vapauttaa",
+    "releaseFailedBody": "Maksua ei suoritettu loppuun, mutta paikka on yhä merkitty varatuksi. Yritä uudelleen tai sulje nähdäksesi sen nykytilan.",
+    "tryAgain": "Yritä uudelleen"
   },
   "Till": {
     "title": "{name} – kassa",

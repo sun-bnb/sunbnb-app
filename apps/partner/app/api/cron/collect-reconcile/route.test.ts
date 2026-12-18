@@ -8,6 +8,7 @@ import { GET } from './route'
 import prisma from '@repo/data/PrismaCient'
 import { reverifyAndFinalizeReservation } from '@repo/data/reservation-payment'
 import { applyTransition } from '@repo/data/reservation-machine-apply'
+import { sweepCollectRollbacks } from '@repo/data/collect-sweep'
 
 const SITE = 'ce2e000000000000000000001'
 const call = (qs = '', secret: string | null = 'test-cron-secret') =>
@@ -114,5 +115,43 @@ describe('GET /api/cron/collect-reconcile', () => {
       .mockResolvedValueOnce({ settled: 'complete' } as any)
     const body = await (await call()).json()
     expect(body).toMatchObject({ checked: 2, errors: 1, collected: 1 })
+  })
+})
+
+describe('collect-rollback sweep (founder 2026-12-17)', () => {
+  it('runs sweepCollectRollbacks AFTER the card-present loop and returns its counts', async () => {
+    vi.mocked(sweepCollectRollbacks).mockResolvedValueOnce({ checked: 3, rolledBack: 2, confirmed: 1, processing: 0, unsettled: 0, gone: 0, errors: 0 })
+    const res = await call()
+    expect(sweepCollectRollbacks).toHaveBeenCalledTimes(1)
+    expect(vi.mocked(prisma.reservation.findMany).mock.invocationCallOrder[0]).toBeLessThan(vi.mocked(sweepCollectRollbacks).mock.invocationCallOrder[0])
+    expect(await res.json()).toMatchObject({ rollback: { checked: 3, rolledBack: 2, confirmed: 1 } })
+  })
+
+  it('passes the ?siteId= seam through', async () => {
+    await call(`?siteId=${SITE}`)
+    expect(vi.mocked(sweepCollectRollbacks).mock.calls[0]![0]).toEqual({ siteId: SITE })
+  })
+
+  it('does not sweep for an unauthenticated or malformed request', async () => {
+    await call('', null)
+    await call('?siteId=nope')
+    expect(sweepCollectRollbacks).not.toHaveBeenCalled()
+  })
+
+  it('a failing sweep never fails the card-present loop: 200 with an error marker', async () => {
+    vi.mocked(sweepCollectRollbacks).mockRejectedValueOnce(new Error('db down'))
+    const spy = vi.spyOn(console, 'error').mockImplementation(() => {})
+    const res = await call()
+    expect(res.status).toBe(200)
+    expect(await res.json()).toMatchObject({ rollback: { error: 'rollback sweep failed' } })
+    spy.mockRestore()
+  })
+
+  it('a rolled-back outcome from the card-present loop counts as reverted', async () => {
+    vi.mocked(prisma.reservation.findMany).mockResolvedValue([{ id: 'r1', paymentRef: 'viva_abc' }] as any)
+    vi.mocked(reverifyAndFinalizeReservation).mockResolvedValue({ settled: 'failed' } as any)
+    vi.mocked(applyTransition).mockResolvedValue({ outcome: 'applied', data: { paymentStatus: 'rolled-back', rollback: 'deleted' } } as any)
+    expect(await (await call()).json()).toMatchObject({ reverted: 1 })
+    vi.mocked(reverifyAndFinalizeReservation).mockResolvedValue({ settled: 'complete' } as any)
   })
 })

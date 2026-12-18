@@ -197,6 +197,7 @@ const SUBMODULE_SPECS: SubmoduleSpec[] = [
     mockFile: 'reservations.ts',
   },
   { name: 'collect', realFile: 'collect.ts', mockFile: 'collect.ts' },
+  { name: 'collect-sweep', realFile: 'collect-sweep.ts', mockFile: 'collect-sweep.ts' },
   { name: 'payment-abandon', realFile: 'payment-abandon.ts', mockFile: 'payment-abandon.ts' },
   { name: 'payment-confirm', realFile: 'payment-confirm.ts', mockFile: 'payment-confirm.ts' },
   { name: 'payment-provider-state', realFile: 'payment-provider-state.ts', mockFile: 'payment-provider-state.ts' },

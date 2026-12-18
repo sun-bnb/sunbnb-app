@@ -14,6 +14,13 @@ import { issueReservationRefund } from '@repo/data/refund'
 import { guestFeeFields } from '@/lib/guest-fee-fields'
 import { reverifyCollectingReservation } from '@/lib/collect-settle'
 import {
+  FRESH_CARD_WALKIN_ROLLBACK,
+  restoreHoldMarker,
+  mergeIntoHoldMarker,
+  type CollectRollback,
+} from '@repo/data/collect-rollback'
+import { rollbackCollectWalkIn } from '@repo/data/collect-sweep'
+import {
   startRentalCollect,
   reverifyCollectingRentalGroup,
   abandonRentalCollect,
@@ -140,6 +147,31 @@ async function issueCashReservationReceipt(reservationId: string): Promise<void>
  * match without special-casing.
  */
 const OUT_OF_SERVICE_TO = new Date('2999-12-31T23:59:59.999Z')
+
+/**
+ * Collect rollback marker (founder 2026-12-17): a staff CARD walk-in on a PAID site (anything
+ * seated with `recordCashSettlement === false` and a price > 0) must leave the sunbed as it was if
+ * the payment fails / is cancelled / is interrupted. The marker is written in the SAME write that
+ * creates / converts the row; a cash seating, a free site or a €0 stay carries none (never a bare
+ * `null`: the field is omitted).
+ */
+/**
+ * A hold converted to a walk-in IN PLACE must carry today's `ReservationDay` row with it. The
+ * machine derives occupancy from that row (`deriveState` prefers `todayOperationalStatus`), and a
+ * hold's row says `expected`: until something re-syncs it (the next grid load does) the converted
+ * walk-in reads as `expected`, so an immediate `collect.start` is rejected and a rollback
+ * (`collect.rollback` needs `present`) cannot undo it. Writing it here closes that window.
+ */
+async function syncConvertedDayRow(
+  reservationId: string,
+  site: { timeZone?: string | null; locationLat?: string | null; locationLng?: string | null } | null,
+  checkedInAt: Date,
+) {
+  await applyDayTransition({ id: reservationId }, site ?? {}, { operationalStatus: OP_WALKED_IN, checkedInAt })
+}
+
+const withRollbackMarker = (marker: CollectRollback | null): { collectRollback?: Prisma.InputJsonValue } =>
+  marker ? { collectRollback: marker as unknown as Prisma.InputJsonValue } : {}
 
 /**
  * Build the SiteTimezone input for siteDayBounds / siteDayKey from raw Prisma
@@ -333,6 +365,8 @@ export async function reserveItem(
     paymentAmount,
     guestName: guestName?.slice(0, 200) || null,
     internalNotes: internalNotes?.slice(0, 500) || null,
+    // Card walk-in on a paid site: a failed collect deletes this row (the seat is free again).
+    ...withRollbackMarker(!recordCashSettlement && site?.type === 'paid' && paymentAmount > 0 ? FRESH_CARD_WALKIN_ROLLBACK : null),
   })
 
   if (result.outcome === 'conflict') {
@@ -1159,6 +1193,7 @@ export async function reserveItems(
     paymentAmount,
     guestName: guestName?.slice(0, 200) || null,
     internalNotes: internalNotes?.slice(0, 500) || null,
+    ...withRollbackMarker(!recordCashSettlement && site?.type === 'paid' && paymentAmount > 0 ? FRESH_CARD_WALKIN_ROLLBACK : null),
   })
 
   if (result.outcome === 'conflict') {
@@ -1422,6 +1457,8 @@ export async function convertHoldToWalkIn(
   if ('error' in stayBounds) return { status: 'error', errors: [stayBounds.error] }
   let toDate = stayBounds.to
   const stampedEmployeeId = await resolveEmployeeId(employeeId, ownership.userId)
+  // A CARD conversion on a paid site carries a rollback marker (cash conversions settle at once).
+  const cardOnPaidSite = !recordCashSettlement && site?.type === 'paid'
 
   const updateData = {
     status: RESERVATION_PAID_IN_CASH,
@@ -1449,6 +1486,11 @@ export async function convertHoldToWalkIn(
         select: {
           id: true,
           from: true,
+          to: true,
+          checkedInAt: true,
+          paymentAmount: true,
+          guestName: true,
+          employeeId: true,
           items: { select: { id: true, price: true } },
         },
       })
@@ -1513,6 +1555,8 @@ export async function convertHoldToWalkIn(
             paymentAmount: perSubsetAmount,
             ...(stampedEmployeeId ? { employeeId: stampedEmployeeId } : {}),
             ...(guestName && guestName.trim() ? { guestName: guestName.trim().slice(0, 200) } : {}),
+            // Card split off a hold: a failed collect merges the seats back into the hold.
+            ...withRollbackMarker(cardOnPaidSite && perSubsetAmount > 0 ? mergeIntoHoldMarker(hold.id) : null),
             items: { connect: splitSet.map((id) => ({ id })) },
           },
         })
@@ -1556,7 +1600,12 @@ export async function convertHoldToWalkIn(
       // Step 4: Update in place — extend the hold and convert it to a walk-in.
       await tx.reservation.update({
         where: { id: hold.id },
-        data: { ...updateData, paymentAmount },
+        data: {
+          ...updateData,
+          paymentAmount,
+          // Card conversion in place: a failed collect restores the hold exactly as it was.
+          ...withRollbackMarker(cardOnPaidSite && paymentAmount > 0 ? restoreHoldMarker(hold) : null),
+        },
       })
 
       return { outcome: 'updated' as const, reservationId: hold.id, amount: paymentAmount }
@@ -1568,6 +1617,8 @@ export async function convertHoldToWalkIn(
     if (result.outcome === 'conflict') {
       return { status: 'error', errors: ['Seat is already reserved for part of this period'] }
     }
+
+    if (result.outcome === 'updated') await syncConvertedDayRow(result.reservationId, site, updateData.checkedInAt)
 
     // Record cash till entry for the extended paths (split or in-place update).
     // result.reservationId and result.amount are present on both 'split' and 'updated'.
@@ -1599,7 +1650,7 @@ export async function convertHoldToWalkIn(
         to: { gte: todayStart },
         items: { some: { id: itemId } },
       },
-      select: { id: true, from: true, items: { select: { id: true, price: true } } },
+      select: { id: true, from: true, to: true, checkedInAt: true, paymentAmount: true, guestName: true, employeeId: true, items: { select: { id: true, price: true } } },
     })
 
     if (!reservation) {
@@ -1639,6 +1690,7 @@ export async function convertHoldToWalkIn(
             paymentAmount: perSubsetAmount,
             ...(stampedEmployeeId ? { employeeId: stampedEmployeeId } : {}),
             ...(guestName && guestName.trim() ? { guestName: guestName.trim().slice(0, 200) } : {}),
+            ...withRollbackMarker(cardOnPaidSite && perSubsetAmount > 0 ? mergeIntoHoldMarker(reservation.id) : null),
             items: { connect: splitSet.map((id) => ({ id })) },
           },
         }),
@@ -1664,8 +1716,13 @@ export async function convertHoldToWalkIn(
 
       await prisma.reservation.update({
         where: { id: reservation.id },
-        data: { ...updateData, paymentAmount },
+        data: {
+          ...updateData,
+          paymentAmount,
+          ...withRollbackMarker(cardOnPaidSite && paymentAmount > 0 ? restoreHoldMarker(reservation) : null),
+        },
       })
+      await syncConvertedDayRow(reservation.id, site, updateData.checkedInAt)
 
       if (recordCashSettlement && site?.type === 'paid' && paymentAmount > 0) {
         await recordSettlement({
@@ -1929,6 +1986,10 @@ function computeWalkInAmount(
  *   - Amount is a finite number > 0 and <= 100000.
  *
  * No invoice is created — cash settlements are till-only (Settle vs Collect).
+ *
+ * NO UI CALLS THIS since 2026-12-17 (the Settle / Collect payment view was removed: a card payment
+ * that fails now rolls the seat back instead of leaving an unpaid occupied walk-in). Kept, with its
+ * RPC + gated-action entries, for older mobile builds and for legacy (unmarked) unsettled walk-ins.
  */
 export async function settleReservation(
   siteId: string,
@@ -1982,6 +2043,9 @@ export async function settleReservation(
   revalidatePath(`/sites/${siteId}/manage`)
   return { status: 'ok' }
 }
+
+/** Shown when a staff card payment could not start and the seating was rolled back. */
+const PAYMENT_DID_NOT_GO_THROUGH = "Payment didn't go through"
 
 /** How the operator wants to collect. Omitted / `{method:'qr'}` = QR checkout on the venue's provider. */
 export type CollectChoice =
@@ -2050,6 +2114,10 @@ export async function collectReservationPayment(
       collect: { method: 'tap-to-pay', demo: DEMO_MODE },
     })
     if (tapResult.outcome === 'effect-failed') {
+      if (tapResult.rolledBack) {
+        revalidatePath(`/sites/${siteId}/manage`)
+        return { status: 'error', errors: [PAYMENT_DID_NOT_GO_THROUGH], rolledBack: true as const }
+      }
       return { status: 'error', errors: ['Could not start Tap to Pay. Please try again.'] }
     }
     if (tapResult.outcome !== 'applied') {
@@ -2100,6 +2168,12 @@ export async function collectReservationPayment(
   })
 
   if (result.outcome === 'effect-failed') {
+    if (result.rolledBack) {
+      // A marked card walk-in was undone (seat free / hold back): tell the floor so it returns to
+      // the seat's previous view instead of showing an occupied unpaid walk-in.
+      revalidatePath(`/sites/${siteId}/manage`)
+      return { status: 'error', errors: [PAYMENT_DID_NOT_GO_THROUGH], rolledBack: true as const }
+    }
     return { status: 'error', errors: [result.error] }
   }
   if (result.outcome !== 'applied') {
@@ -2193,8 +2267,11 @@ export async function getCollectStatus(
     where: { id: reservationId },
     select: { siteId: true, status: true, paymentRef: true },
   })
+  // A failed collect on a fresh card walk-in DELETES the row (founder 2026-12-17), so "gone" is the
+  // normal outcome. A row of ANOTHER site answers identically (the ownership check above already
+  // ran): a missing row must never tell a caller whether an id exists elsewhere.
   if (!reservation || reservation.siteId !== siteId) {
-    return { status: 'error', errors: ['Reservation not found'] }
+    return { status: 'ok', paymentStatus: 'failed' as const, rolledBack: true as const }
   }
 
   if (reservation.status === RESERVATION_COMPLETE) {
@@ -2209,18 +2286,23 @@ export async function getCollectStatus(
       revalidatePath(`/sites/${siteId}/manage`)
       return { status: 'ok', paymentStatus: 'complete' as const }
     }
+    if (outcome === 'rolled-back') {
+      revalidatePath(`/sites/${siteId}/manage`)
+      return { status: 'ok', paymentStatus: 'failed' as const, rolledBack: true as const }
+    }
     if (outcome === 'reverted') {
       revalidatePath(`/sites/${siteId}/manage`)
       return { status: 'ok', paymentStatus: 'failed' as const }
     }
     if (outcome === 'changed') {
       // The machine refused (stale ref / concurrent change): someone else moved the row first.
-      // Not an error for the staff — report whatever it is now.
+      // Not an error for the staff — report whatever it is now (gone = rolled back by the winner).
       const now = await prisma.reservation.findUnique({
         where: { id: reservationId },
         select: { status: true, paymentRef: true },
       })
       revalidatePath(`/sites/${siteId}/manage`)
+      if (!now) return { status: 'ok', paymentStatus: 'failed' as const, rolledBack: true as const }
       if (now?.status === RESERVATION_COMPLETE) return { status: 'ok', paymentStatus: 'complete' as const }
       if (now?.status === RESERVATION_PROCESSING && now.paymentRef) {
         return { status: 'ok', paymentStatus: 'processing' as const }
@@ -2247,17 +2329,40 @@ export async function cancelCollection(
   reservationId: string,
   accessKey?: string,
   opts?: { terminalId?: string },
-) {
+): Promise<
+  | { status: 'ok'; paymentStatus: 'complete' | 'processing' | 'rolled-back' | 'cash' }
+  | { status: 'error'; errors: string[] }
+> {
   const ownership = await verifySiteOwnership(siteId, accessKey)
   if ('error' in ownership) return { status: 'error', errors: [ownership.error] }
 
   const reservation = await prisma.reservation.findUnique({
     where: { id: reservationId },
-    select: { siteId: true, status: true, paymentRef: true },
+    select: { siteId: true, status: true, paymentRef: true, collectRollback: true },
   })
+  // Already gone = already rolled back (idempotent; a fresh card walk-in's failed collect deletes
+  // the row). A row of another site answers the same, so a missing row is no existence oracle.
   if (!reservation || reservation.siteId !== siteId) {
-    return { status: 'error', errors: ['Reservation not found'] }
+    return { status: 'ok', paymentStatus: 'rolled-back' }
   }
+
+  // A MARKED card walk-in whose collect never started (staff closed the method chooser): undo it.
+  if (reservation.status === RESERVATION_PAID_IN_CASH && reservation.collectRollback) {
+    const res = await rollbackCollectWalkIn(reservationId, { terminalId: opts?.terminalId })
+    revalidatePath(`/sites/${siteId}/manage`)
+    switch (res.status) {
+      case 'rolled-back':
+      case 'gone':
+        return { status: 'ok', paymentStatus: 'rolled-back' }
+      case 'confirmed':
+        return { status: 'ok', paymentStatus: 'complete' }
+      case 'processing':
+        return { status: 'ok', paymentStatus: 'processing' }
+      default:
+        return { status: 'ok', paymentStatus: 'cash' }
+    }
+  }
+
   // Only a processing collection is abandonable. Anything else (already
   // complete, already cash) is a no-op success.
   if (reservation.status !== RESERVATION_PROCESSING) {
@@ -2272,6 +2377,9 @@ export async function cancelCollection(
     // Bind the abandon to the attempt the staff is looking at (track 036 G3).
     ...(reservation.paymentRef ? { ref: reservation.paymentRef } : {}),
   })
+  if (result.outcome === 'not_found') {
+    return { status: 'ok', paymentStatus: 'rolled-back' }
+  }
   if (result.outcome === 'rejected' && (result.reason === 'stale ref' || result.reason === 'concurrent change')) {
     // Someone else moved the row first (a newer attempt, a webhook): a no-op re-read, not an error.
     const now = await prisma.reservation.findUnique({
@@ -2281,11 +2389,13 @@ export async function cancelCollection(
     revalidatePath(`/sites/${siteId}/manage`)
     return {
       status: 'ok',
-      paymentStatus: (now?.status === RESERVATION_COMPLETE
-        ? 'complete'
-        : now?.status === RESERVATION_PROCESSING && now.paymentRef
-          ? 'processing'
-          : 'cash') as 'complete' | 'cash' | 'processing',
+      paymentStatus: !now
+        ? 'rolled-back'
+        : now.status === RESERVATION_COMPLETE
+          ? 'complete'
+          : now.status === RESERVATION_PROCESSING && now.paymentRef
+            ? 'processing'
+            : 'cash',
     }
   }
   if (result.outcome !== 'applied') {
@@ -2295,10 +2405,11 @@ export async function cancelCollection(
   revalidatePath(`/sites/${siteId}/manage`)
   // A card abort that raced the terminal's card read (or is still mid-tap)
   // resolves neither cash nor complete — the modal keeps polling instead of
-  // closing (reservation-machine-apply.ts runCollectAbandonCard).
+  // closing (reservation-machine-apply.ts runCollectAbandonCard). A MARKED card walk-in comes back
+  // 'rolled-back' (seat free / hold restored).
   return {
     status: 'ok',
-    paymentStatus: (result.data?.paymentStatus ?? 'cash') as 'complete' | 'cash' | 'processing',
+    paymentStatus: (result.data?.paymentStatus ?? 'cash') as 'complete' | 'cash' | 'processing' | 'rolled-back',
   }
 }
 
@@ -2314,6 +2425,9 @@ export async function cancelCollection(
  * split (B1c fix) and the collect guard sees the truth. Only cash walk-ins in
  * walked-in state with >1 seats are splittable (table pre-state); online
  * complete / QR-collected are reject cells.
+ *
+ * NO UI CALLS THIS since 2026-12-17 (it only existed to collect one seat of an occupied walk-in).
+ * Kept, with its RPC + gated-action entries, for older mobile builds.
  */
 export async function splitWalkInSeat(
   siteId: string,

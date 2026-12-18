@@ -53,6 +53,9 @@ export default defineConfig({
       '@repo/data/reservations': path.resolve(__dirname, '__mocks__/@repo/data/reservations'),
       '@repo/data/refund': path.resolve(__dirname, '__mocks__/@repo/data/refund'),
       '@repo/data/reservation-payment': path.resolve(__dirname, '__mocks__/@repo/data/reservation-payment'),
+      // Pure marker builders (no prisma) - real source.
+      '@repo/data/collect-rollback': path.resolve(__dirname, '../../packages/data/src/collect-rollback'),
+      '@repo/data/collect-sweep': path.resolve(__dirname, '__mocks__/@repo/data/collect-sweep'),
       '@repo/data/collect': path.resolve(__dirname, '__mocks__/@repo/data/collect'),
       '@repo/data/rental-payment': path.resolve(__dirname, '__mocks__/@repo/data/rental-payment'),
       '@repo/data/analytics': path.resolve(__dirname, '__mocks__/@repo/data/analytics'),

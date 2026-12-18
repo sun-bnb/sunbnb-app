@@ -47,6 +47,9 @@ import {
   releaseHold,
   convertHoldToWalkIn,
   splitWalkInSeat,
+  cancelCollection,
+  getCollectStatus,
+  collectReservationPayment,
 } from './actions'
 import {
   deriveState,
@@ -56,6 +59,7 @@ import {
   type EventName,
 } from '@repo/data/reservation-machine'
 import { siteDayKey, siteDayBounds } from '@repo/data/site-day'
+import { applyTransition } from '@repo/data/reservation-machine-apply'
 
 // ─── Harness ─────────────────────────────────────────────────────────────────
 
@@ -353,6 +357,151 @@ describe('Formerly-RED cells (bug ledger — fixed by the P4 slice-1 migration)'
   })
 })
 
+// ─── collect.rollback (founder 2026-12-17) — a failed card payment leaves the seat as it was ──
+
+describe('collect.rollback cells (card walk-in on a paid site)', () => {
+  const cardWalkIn = async (n: number) => {
+    const items = await nSeats(n)
+    const r = await reserveItems(site.id, items.map((i) => i.id), 'Guest', undefined, undefined, undefined, undefined, false)
+    expect(r.status).toBe('ok')
+    return { reservationId: (r as { reservationId: string }).reservationId, items }
+  }
+
+  it('walkin·unsettled·present + marker → chooser closed → row deleted, the seat is bookable again', async () => {
+    const { reservationId, items } = await cardWalkIn(2)
+    const row = await prisma.reservation.findUniqueOrThrow({ where: { id: reservationId } })
+    expect(row.collectRollback).toEqual({ v: 1, mode: 'delete' })
+    // Table: collect.rollback [rollbackDelete] → deleted.
+    expect(tablePost((await stateOf(reservationId))!, 'collect.rollback', ['rollbackDelete']).deleted).toBe(true)
+
+    expect(await cancelCollection(site.id, reservationId)).toEqual({ status: 'ok', paymentStatus: 'rolled-back' })
+    expect(await prisma.reservation.findUnique({ where: { id: reservationId } })).toBeNull()
+    // Idempotent: a second close is the same answer, and the seats can be booked again.
+    expect(await cancelCollection(site.id, reservationId)).toEqual({ status: 'ok', paymentStatus: 'rolled-back' })
+    const again = await reserveItems(site.id, items.map((i) => i.id), 'Next', undefined, undefined, undefined, undefined, true)
+    expect(again.status).toBe('ok')
+  })
+
+  it('a cash walk-in carries NO marker, so closing anything leaves it alone', async () => {
+    const { reservationId } = await cashWalkIn(1)
+    expect((await prisma.reservation.findUniqueOrThrow({ where: { id: reservationId } })).collectRollback).toBeNull()
+    expect((await cancelCollection(site.id, reservationId)).status).toBe('ok')
+    expect(await prisma.reservation.findUnique({ where: { id: reservationId } })).not.toBeNull()
+  })
+
+  it('hold + card → chooser closed → the hold is back exactly as it was', async () => {
+    const items = await nSeats(1)
+    await holdBeds(site.id, [items[0]!.id])
+    const hold = await prisma.reservation.findFirstOrThrow({ where: { status: 'held' } })
+    const conv = await convertHoldToWalkIn(site.id, items[0]!.id, undefined, 'Hanna', undefined, undefined, true, undefined, false)
+    expect(conv.status).toBe('ok')
+    expect((await prisma.reservation.findUniqueOrThrow({ where: { id: hold.id } })).collectRollback).toMatchObject({ v: 1, mode: 'restoreHold' })
+
+    expect(await cancelCollection(site.id, hold.id)).toEqual({ status: 'ok', paymentStatus: 'rolled-back' })
+    const back = await prisma.reservation.findUniqueOrThrow({ where: { id: hold.id } })
+    expect(back.status).toBe('held')
+    expect(back.operationalStatus).toBe('expected')
+    expect(back.collectRollback).toBeNull()
+    expect(back.guestName).toBe(hold.guestName)
+    expect(back.paymentAmount).toBe(hold.paymentAmount)
+  })
+
+  it('a collect that FAILED at the provider (pay.fail bound to the ref) rolls the seating back — the row is gone', async () => {
+    const { reservationId } = await cardWalkIn(1)
+    await prisma.reservation.update({ where: { id: reservationId }, data: { status: 'processing', paymentRef: 'tr_failedxxxx1' } })
+    const res = await applyTransition(reservationId, 'pay.fail', { ref: 'tr_failedxxxx1' })
+    expect(res).toMatchObject({ outcome: 'applied', data: { paymentStatus: 'rolled-back', rollback: 'deleted' } })
+    expect(await prisma.reservation.findUnique({ where: { id: reservationId } })).toBeNull()
+    // The floor's status poll now reads the gone row as a rolled-back failure, never "not found".
+    expect(await getCollectStatus(site.id, reservationId)).toEqual({ status: 'ok', paymentStatus: 'failed', rolledBack: true })
+  })
+
+  it('hold + card + FAILED collect (pay.fail) → the hold is back, payment fields cleared', async () => {
+    const items = await nSeats(1)
+    await holdBeds(site.id, [items[0]!.id])
+    const hold = await prisma.reservation.findFirstOrThrow({ where: { status: 'held' } })
+    await convertHoldToWalkIn(site.id, items[0]!.id, undefined, undefined, undefined, undefined, true, undefined, false)
+    await prisma.reservation.update({ where: { id: hold.id }, data: { status: 'processing', paymentRef: 'tr_failedxxxx2' } })
+    const res = await applyTransition(hold.id, 'pay.fail', { ref: 'tr_failedxxxx2' })
+    expect(res).toMatchObject({ outcome: 'applied', data: { paymentStatus: 'rolled-back', rollback: 'restored' } })
+    const back = await prisma.reservation.findUniqueOrThrow({ where: { id: hold.id } })
+    expect(back).toMatchObject({ status: 'held', operationalStatus: 'expected', paymentRef: null, collectRollback: null })
+  })
+
+  it('a subset of a hold paid by card, then failed → its seat goes back to the hold, the child row is gone', async () => {
+    const items = await nSeats(2)
+    await holdBeds(site.id, items.map((i) => i.id))
+    const hold = await prisma.reservation.findFirstOrThrow({ where: { status: 'held' } })
+    const conv = await convertHoldToWalkIn(site.id, items[0]!.id, undefined, undefined, undefined, undefined, false, undefined, false)
+    const childId = (conv as { reservationId: string }).reservationId
+    expect(childId).not.toBe(hold.id)
+    expect((await prisma.reservation.findUniqueOrThrow({ where: { id: childId } })).collectRollback).toEqual({ v: 1, mode: 'mergeIntoHold', parentId: hold.id })
+
+    expect(await cancelCollection(site.id, childId)).toEqual({ status: 'ok', paymentStatus: 'rolled-back' })
+    expect(await prisma.reservation.findUnique({ where: { id: childId } })).toBeNull()
+    const parent = await prisma.reservation.findUniqueOrThrow({ where: { id: hold.id }, include: { items: true } })
+    expect(parent.status).toBe('held')
+    expect(parent.items.map((i) => i.id).sort()).toEqual(items.map((i) => i.id).sort())
+  })
+
+  it('collect.start that cannot create the checkout (no provider account): the action reports rolledBack and the seat is free', async () => {
+    process.env.CONSUMER_APP_URL = 'https://consumer.example'
+    const { reservationId, items } = await cardWalkIn(1)
+    const res = await collectReservationPayment(site.id, reservationId)
+    expect(res).toMatchObject({ status: 'error', rolledBack: true, errors: ["Payment didn't go through"] })
+    expect(await prisma.reservation.findUnique({ where: { id: reservationId } })).toBeNull()
+    expect((await reserveItems(site.id, [items[0]!.id], 'Next', undefined, undefined, undefined, undefined, true)).status).toBe('ok')
+  })
+
+  it('REGRESSION (browser test): hold with today\'s day row at `expected` → card convert → IMMEDIATE collect is not rejected', async () => {
+    // The grid load materialises today's ReservationDay row for a hold as `expected`. A conversion
+    // that left it there made the machine read the walk-in as `expected`: collect.start was rejected
+    // ("can only be collected for an unsettled walk-in") with no attempt, and the rollback could not
+    // undo the conversion either (it needs `present`) — the seat stayed a marked walk-in.
+    process.env.CONSUMER_APP_URL = 'https://consumer.example'
+    const items = await nSeats(1)
+    await holdBeds(site.id, [items[0]!.id])
+    const hold = await prisma.reservation.findFirstOrThrow({ where: { status: 'held' } })
+    const date = new Date(siteDayKey(siteTz()))
+    await prisma.reservationDay.upsert({
+      where: { reservationId_date: { reservationId: hold.id, date } },
+      create: { reservationId: hold.id, date, operationalStatus: 'expected' },
+      update: { operationalStatus: 'expected' },
+    })
+
+    await convertHoldToWalkIn(site.id, items[0]!.id, undefined, undefined, undefined, undefined, true, undefined, false)
+    expect((await prisma.reservationDay.findUniqueOrThrow({ where: { reservationId_date: { reservationId: hold.id, date } } })).operationalStatus).toBe('walked-in')
+    expect((await stateOf(hold.id))!.occ).toBe('present')
+
+    // No provider account in the harness: the start FAILS at the provider (after passing the guards)
+    // and the server rolls the conversion back. Before the fix it was rejected at the guard instead.
+    const res = await collectReservationPayment(site.id, hold.id)
+    expect(res).toMatchObject({ status: 'error', rolledBack: true })
+    const back = await prisma.reservation.findUniqueOrThrow({ where: { id: hold.id } })
+    expect(back).toMatchObject({ status: 'held', operationalStatus: 'expected', collectRollback: null })
+    expect((await prisma.reservationDay.findUniqueOrThrow({ where: { reservationId_date: { reservationId: hold.id, date } } })).operationalStatus).toBe('expected')
+  })
+
+  it('paid → complete, and the marker is spent (cleared)', async () => {
+    const { reservationId } = await cardWalkIn(1)
+    await prisma.reservation.update({
+      where: { id: reservationId },
+      data: { status: 'processing', paymentRef: 'pi_demo_1700000000' },
+    })
+    // A demo ref verifies as paid through the same core path as a real provider.
+    expect(await getCollectStatus(site.id, reservationId)).toMatchObject({ status: 'ok', paymentStatus: 'complete' })
+    const row = await prisma.reservation.findUniqueOrThrow({ where: { id: reservationId } })
+    expect(row.status).toBe('complete')
+    expect(row.collectRollback).toBeNull()
+  })
+
+  it('a poll of a row that is gone answers failed + rolledBack (not "not found")', async () => {
+    expect(await getCollectStatus(site.id, 'cdoesnotexist000000000000')).toEqual({
+      status: 'ok', paymentStatus: 'failed', rolledBack: true,
+    })
+  })
+})
+
 // ─── Coverage manifest — every table event is covered or explicitly deferred ──
 
 const COVERED: EventName[] = [
@@ -361,6 +510,7 @@ const COVERED: EventName[] = [
   'staff.releaseHold', 'convert.holdToWalkIn.whole', 'staff.unreserve.whole',
   'staff.resume.undoDepart',
   'staff.unreserve.seat', 'split.subset',
+  'collect.rollback',
 ]
 
 /** Shrink-only: move an event to COVERED when its cells land. Never grows silently. */

@@ -32,8 +32,6 @@ import {
   collectReservationPayment,
   getCollectStatus,
   cancelCollection,
-  splitWalkInSeat,
-  settleReservation,
 } from './actions'
 import {
   RESERVATION_COMPLETE, RESERVATION_HELD, RESERVATION_PAID_IN_CASH,
@@ -227,20 +225,23 @@ export default function BedDetail({
   const [pendingConfirm, setPendingConfirm] = useState<PendingConfirm>(null)
   const [until, setUntil] = useState('')
   const [error, setError] = useState<string | null>(null)
-  /** Settle modal state — open when the staff taps the cash Settle button. */
-  const [showSettle, setShowSettle] = useState(false)
-  /** Editable amount in the settle modal, prefilled from reservation.paymentAmount. */
-  const [settleAmount, setSettleAmount] = useState('')
   /** Full-screen "Collect payment" QR view for a walk-in. */
   const [showCollect, setShowCollect] = useState(false)
   /**
-   * The reservation id that CollectPaymentModal targets. In Group mode (or a
-   * single-seat walk-in) this is `reservation.id`. In Seat mode on a
-   * multi-seat walk-in, `splitWalkInSeat` creates a NEW single-seat reservation
-   * first; this state is set to that new id before the modal opens so the QR
-   * charges only this seat's share.
+   * The reservation id that CollectPaymentModal targets: the card walk-in that the Card button
+   * just created (or the hold it just converted). Every card payment that does not go through is
+   * rolled back on the server, so this row is never left behind as an "occupied but unpaid" walk-in.
    */
   const [collectTargetId, setCollectTargetId] = useState<string | null>(null)
+  /** What the seat was before the card walk-in claimed it (where a rollback returns to). */
+  const [collectOrigin, setCollectOrigin] = useState<'free' | 'held'>('free')
+  /**
+   * A card payment was rolled back on the server. Until the grid refresh lands the stale walk-in
+   * row is ignored here, so the seat shows its previous view straight away (no flash of "occupied").
+   */
+  const [rolledBack, setRolledBack] = useState<{ id: string; to: 'free' | 'held' } | null>(null)
+  /** The last card payment did not go through (replaces the grey "how are they paying?" line). */
+  const [payFailed, setPayFailed] = useState(false)
   /** Set once a refund succeeds in this dialog (drives the "Refunded" badge). */
   const [refunded, setRefunded] = useState(false)
   /** Set when a refund 403s for missing permission → offer Mollie re-consent. */
@@ -260,8 +261,15 @@ export default function BedDetail({
     'comp': t('comp'),
   }
 
-  const reservation = getActiveReservation(item)
-  const state = getBedState(item)
+  const liveReservation = getActiveReservation(item)
+  const liveState = getBedState(item)
+  const staleWalkIn = rolledBack !== null && liveReservation?.id === rolledBack.id && liveState === 'walked-in'
+  const reservation: Reservation | null = staleWalkIn
+    ? (rolledBack.to === 'held'
+        ? { ...liveReservation!, status: RESERVATION_HELD, operationalStatus: 'expected', checkedInAt: null }
+        : null)
+    : liveReservation
+  const state: BedState = staleWalkIn ? (rolledBack.to === 'held' ? 'expected' : 'available') : liveState
   // A walk-in whose payment has been collected online reads as `complete`
   // (operationalStatus stays walked-in). Gates the Collect-payment button off
   // and shows a "paid" badge instead.
@@ -730,7 +738,11 @@ export default function BedDetail({
                 Card → book unsettled, then open CollectPaymentModal (QR). */}
             {siteIsPaid && (
               <div className="space-y-1.5">
-                <p className="text-xs text-gray-500 dark:text-gray-400 text-center">{t('payHow')}</p>
+                {payFailed ? (
+                  <p role="alert" className="text-xs font-semibold text-red-600 dark:text-red-400 text-center">{t('payFailed')}</p>
+                ) : (
+                  <p className="text-xs text-gray-500 dark:text-gray-400 text-center">{t('payHow')}</p>
+                )}
                 <div className="flex gap-2">
                   {/* Cash: creates the walk-in AND writes a TillEntry in one tap */}
                   <button
@@ -759,6 +771,7 @@ export default function BedDetail({
                     onClick={() => {
                       setError(null)
                       startTransition(async () => {
+                        setPayFailed(false)
                         const result = await reserveItem(
                           siteId, item.id, guestName || undefined, undefined, accessKey,
                           (isPool && !isGroupExtra) ? undefined : (until || undefined),
@@ -767,6 +780,7 @@ export default function BedDetail({
                           false,
                         )
                         if (result.status === 'ok' && result.reservationId) {
+                          setCollectOrigin('free')
                           setCollectTargetId(result.reservationId)
                           setShowCollect(true)
                         } else if (result.status !== 'ok') {
@@ -1051,7 +1065,11 @@ export default function BedDetail({
                 applyToGroup controls Group (whole hold) vs Seat (split off) scope. */}
             {siteIsPaid ? (
               <>
-                <p className="text-xs text-gray-500 dark:text-gray-400 text-center">{t('payHow')}</p>
+                {payFailed ? (
+                  <p role="alert" className="text-xs font-semibold text-red-600 dark:text-red-400 text-center">{t('payFailed')}</p>
+                ) : (
+                  <p className="text-xs text-gray-500 dark:text-gray-400 text-center">{t('payHow')}</p>
+                )}
                 <div className="flex gap-3">
                   <div className="flex-1 flex gap-2">
                     {/* Cash: convert + write TillEntry in one tap */}
@@ -1085,6 +1103,7 @@ export default function BedDetail({
                       onClick={() => {
                         setError(null)
                         startTransition(async () => {
+                          setPayFailed(false)
                           const result = await convertHoldToWalkIn(
                             siteId, item.id, accessKey,
                             reservation.guestName
@@ -1097,6 +1116,7 @@ export default function BedDetail({
                             false,
                           )
                           if (result.status === 'ok' && result.reservationId) {
+                            setCollectOrigin('held')
                             setCollectTargetId(result.reservationId)
                             setShowCollect(true)
                           } else if (result.status !== 'ok') {
@@ -1273,115 +1293,6 @@ export default function BedDetail({
                   paymentState={(collected || settled) ? 'paid' : 'none'}
                   fallbackName={t('walkIn')}
                 />
-                {siteIsPaid && !collected && !settled && (
-                  <div className="flex gap-3">
-                    {/* Settle — cash counterpart to Collect. Opens an amount editor
-                        prefilled from the DB price; staff can adjust for rounding or
-                        discounts. On confirm, writes a TillEntry (no invoice). */}
-                    <button
-                      disabled={isPending}
-                      onClick={() => {
-                        setSettleAmount(
-                          reservation.paymentAmount != null && reservation.paymentAmount > 0
-                            ? String(reservation.paymentAmount)
-                            : ''
-                        )
-                        setShowSettle(true)
-                      }}
-                      aria-label={t('settle')}
-                      title={t('settle')}
-                      className="w-16 self-stretch flex flex-col items-center justify-center gap-0.5 border-2 border-green-400 text-green-700 dark:text-green-400 rounded-xl active:bg-green-50 dark:active:bg-green-950/30 disabled:opacity-50"
-                    >
-                      {/* Banknote icon — distinct from the credit-card on Collect */}
-                      <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
-                        <rect x="1" y="5" width="22" height="14" rx="2" />
-                        <circle cx="12" cy="12" r="3" />
-                        <path d="M6 9v.01M18 15v.01" />
-                      </svg>
-                      <span className="text-[10px] font-semibold leading-none">{t('settle')}</span>
-                    </button>
-                    {/* Collect payment — card / QR */}
-                    <button
-                      disabled={isPending}
-                      onClick={() => {
-                        if (!reservation) return
-                        // Seat mode on a multi-seat walk-in: split off this seat into
-                        // its own walk-in first so the QR charges only this seat's share.
-                        // If the operator abandons the QR (cancelCollection), the new
-                        // single-seat reservation reverts to cash — never stranded.
-                        if (groupedReservation && !applyToGroup) {
-                          setError(null)
-                          startTransition(async () => {
-                            const result = await splitWalkInSeat(siteId, reservation.id, item.id, accessKey)
-                            if (result.status === 'ok') {
-                              setCollectTargetId(result.reservationId)
-                              setShowCollect(true)
-                            } else {
-                              setError(result.errors?.[0] || 'Could not split seat for collection')
-                            }
-                          })
-                        } else {
-                          // Group mode (or a single-seat walk-in): collect the whole reservation.
-                          setCollectTargetId(reservation.id)
-                          setShowCollect(true)
-                        }
-                      }}
-                      className="flex-1 bg-blue-600 text-white font-bold text-lg py-4 rounded-xl active:bg-blue-700 disabled:opacity-50"
-                    >
-                      💳 {t('collectPayment')}
-                    </button>
-                  </div>
-                )}
-                {/* Settle amount editor — lightweight inline panel shown when
-                    the Settle button is tapped. Prefilled from paymentAmount. */}
-                {showSettle && reservation && (
-                  <div className="bg-green-50 dark:bg-green-950/30 border-2 border-green-200 dark:border-green-800/40 rounded-xl p-4 space-y-3">
-                    <p className="text-sm font-medium text-green-800 dark:text-green-300">{t('settleAmount')}</p>
-                    <input
-                      type="number"
-                      inputMode="decimal"
-                      min="0.01"
-                      step="0.01"
-                      value={settleAmount}
-                      onChange={e => setSettleAmount(e.target.value)}
-                      className="w-full px-3 py-2 text-sm border border-gray-300 dark:border-gray-600 rounded-lg focus:outline-hidden focus:ring-2 focus:ring-accent dark:bg-gray-800 dark:text-gray-100"
-                      placeholder="0.00"
-                      autoFocus
-                    />
-                    <div className="flex gap-3">
-                      <button
-                        disabled={isPending}
-                        onClick={() => {
-                          const amt = parseFloat(settleAmount)
-                          if (!Number.isFinite(amt) || amt <= 0) {
-                            setError('Enter a valid amount')
-                            return
-                          }
-                          runAction(async () => {
-                            const result = await settleReservation(
-                              siteId,
-                              reservation.id,
-                              amt,
-                              accessKey,
-                              currentWorkerId ?? undefined,
-                            )
-                            if (result.status === 'ok') setShowSettle(false)
-                            return result
-                          })
-                        }}
-                        className="flex-1 bg-green-600 text-white font-bold text-base py-3 rounded-xl active:bg-green-700 disabled:opacity-50"
-                      >
-                        {isPending ? '...' : t('settleConfirm')}
-                      </button>
-                      <button
-                        onClick={() => setShowSettle(false)}
-                        className="flex-1 bg-gray-100 dark:bg-gray-800 text-gray-600 dark:text-gray-300 font-bold text-base py-3 rounded-xl active:bg-gray-200 dark:active:bg-gray-700"
-                      >
-                        {t('cancel')}
-                      </button>
-                    </div>
-                  </div>
-                )}
                 <div className="flex gap-3">
                   <button
                     disabled={isPending}
@@ -1523,10 +1434,7 @@ export default function BedDetail({
       </div>
 
       {/* Full-screen Collect payment (QR → the venue's provider) for the walk-in.
-          collectTargetId is either the original reservation.id (Group mode / single-seat)
-          or the newly split single-seat reservation id (Seat mode on a multi-seat walk-in).
-          Seat-mode split happens before the modal opens — the QR always points at a
-          single-seat reservation so the collected amount is per-seat, not whole-group. */}
+          collectTargetId is the card walk-in the Card button just created / converted. */}
       {showCollect && collectTargetId && (
         <CollectPaymentModal
           actions={{
@@ -1537,6 +1445,15 @@ export default function BedDetail({
           terminals={collectTerminals}
           onClose={() => { setShowCollect(false); setCollectTargetId(null) }}
           onSettled={() => onCollected?.()}
+          onRolledBack={(reason) => {
+            // The server undid the card walk-in: back to the seat's previous view. Only a failure
+            // (not staff closing the modal) is announced.
+            setRolledBack({ id: collectTargetId, to: collectOrigin })
+            setPayFailed(reason === 'failed')
+            setShowCollect(false)
+            setCollectTargetId(null)
+            onCollected?.()
+          }}
         />
       )}
     </div>
