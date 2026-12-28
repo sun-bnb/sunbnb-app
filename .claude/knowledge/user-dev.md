@@ -34,9 +34,10 @@ What this playbook knows, by section. **Generated** from the entry headings and 
   - 2026-07-09 · Single-day default date range for sunbed reservations — reservation, dateRange, sunbedSelection · track 014
   - 2026-12-28 · Venue gallery/amenities/address — SSR-safe carousel and country-name pitfalls
   - 2026-12-28 · FAQ / contact / booking badge — one message feeds page and JSON-LD; verify FAQ claims against code
-- **Rejected approaches** (2)
+- **Rejected approaches** (3)
   - 2026-12-28 · Stored Google rating snapshot — refresh via `after()`, test placement, logger has no `warn` — site, google-rating, venue-page, tests · track 037
   - 2026-12-28 · Static landing page — two document shells under a pass-through root, `proxy.ts` locale rewrite — landing, layout, locale, proxy, static
+  - 2026-12-28 · Landing → /sites felt slow — no prefetch and no loading boundary on a dynamic route — landing, sites, prefetch, loading
 <!-- nav:end -->
 
 ## Payment flow
@@ -185,3 +186,9 @@ tags: entities=landing,layout,locale,proxy,static · files=apps/user/app/layout.
 **Problem:** Every page was dynamic because the root layout read `auth()`, the locale and flags, so the landing HTML waited for a server function (3.3 s cold on test, `no-store`). A layout cannot branch on the path, and Next 16 has no per-route PPR without the app-wide `cacheComponents` switch.
 **Solution:** `app/layout.tsx` is a pass-through (metadata + `StoreProvider`); `<html>` is rendered by `app/(app)/layout.tsx` (dynamic, all existing routes moved under `app/(app)/`) or `app/(landing)/l/[locale]/layout.tsx` (static, `generateStaticParams` en/fi/es, `revalidate = 3600` for the footer's business entity). `proxy.ts` (matcher `/`) rewrites `/` → `/l/<locale>`; no `app/page.tsx`. Non-obvious: (1) `setRequestLocale(locale)` must run in the landing layout AND page, and `i18n/request.ts` must not touch `cookies()`/`headers()` when `requestLocale` is set, or `NextIntlClientProvider` makes the page dynamic; (2) the Redux store must sit ABOVE both shells (root layout) — the landing search bar stores `selectedPlace` and `/sites` reads it, a per-shell store resets on the soft navigation; (3) the landing session is client-fetched (`SessionProvider` without `session`), so PostHog waits for it (`components/landing/landing-posthog.tsx`) to keep impersonation out of analytics; (4) `app/not-found.tsx` (unmatched URLs) renders its own `<html>`, `app/(app)/not-found.tsx` serves `notFound()` inside the app; (5) soft navigation between the shells works (React swaps the `<html>` contents, no document reload).
 **Prevention:** After touching anything under `app/(landing)` or `i18n/request.ts`, run `next build` and confirm `/l/en|fi|es` are `●`. The local build ends with a Next security-upgrade notice and exit 1 after the route table — the output is complete; `next start` works. New routes go in `app/(app)/`; relative imports that climb out of a route dir (`../analytics`, `../../messages`) break on such a move — use `@/`.
+
+### 2026-12-28: Landing → /sites felt slow — no prefetch and no loading boundary on a dynamic route
+tags: entities=landing,sites,prefetch,loading · files=apps/user/app/(app)/sites/(list)/loading.tsx,apps/user/app/(app)/sites/(list)/page.tsx,apps/user/app/view.tsx
+**Problem:** The landing CTAs are `<button onClick={() => router.push('/sites')}>`, so nothing was prefetched, and `/sites` had no `loading.tsx`: the old page stayed frozen until the whole server render arrived (0.35 s warm, 1.7 s+ when the function was cold).
+**Solution:** `app/(app)/sites/(list)/loading.tsx` (skeleton mirroring `sites/view.tsx`) + `router.prefetch('/sites')` 1.5 s after the landing mounts. A dynamic route is only prefetchable down to a loading boundary; the prefetch also wakes the function. Click → skeleton in ~0.13 s (local prod build, GPU).
+**Prevention:** Keep the loading file in the `(list)` group — directly in `sites/` it would wrap `/sites/[id]` too. Measuring this headless: default Chromium renders the WebGL landing with SwiftShader and adds ~0.4 s of main-thread delay to every click; launch with `--use-angle=metal --enable-gpu` for honest numbers.

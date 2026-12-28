@@ -1,6 +1,6 @@
 import { searchSites } from '@/service/siteService'
 import { getBusinessEntity } from '@repo/data/business-entity'
-import SitesView from './view'
+import SitesView from '../view'
 import type { Metadata } from 'next'
 
 export const metadata: Metadata = {

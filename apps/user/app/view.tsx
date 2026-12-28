@@ -94,6 +94,15 @@ export default function HomeView({ businessEntity }: { businessEntity: BusinessE
   const t = useTranslations('LandingPage')
   const facts = ['fact1', 'fact2', 'fact3', 'fact4'] as const
 
+  // Every call to action here goes to /sites, which is rendered per request. Fetch it ahead
+  // of the click, once the page has settled: the click then shows the list (or at worst its
+  // loading skeleton) at once, and the request wakes the server function that would
+  // otherwise cold-start on the click.
+  useEffect(() => {
+    const id = window.setTimeout(() => router.prefetch('/sites'), 1500)
+    return () => window.clearTimeout(id)
+  }, [router])
+
   // The docked search grows upward when it lists location suggestions. Publish its
   // height (and how far it has grown past its closed height) so the stage captions
   // can lift clear of it instead of disappearing under the list.
