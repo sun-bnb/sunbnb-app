@@ -46,9 +46,27 @@ Google terms that drove the rating decision (read 2026-12-28, not legal advice):
 
 ## Resume here
 
-- **Next action:** founder decides which Cloud project the user app loads Maps from (below), then
-  browser-verify the partner "Google listing" picker (never run in a browser), commit P1, and run
-  `cd packages/data && npm run migrate:test` before any push of `main`.
+- **Next action:** P3b per `037-p3b-design.md`: T1 (data-dev: `SiteImage` table, four address
+  columns, `@repo/data/site-amenities` + `site-address`) is running; then T2 partner-dev and T3
+  user-dev in parallel, then a joint browser check. P3a is committed (b50a4c61).
+- **Open with the founder:** (1) the published cancellation policy says no refund within 24h but
+  `cancelReservation` / `user.cancel` apply no time check; the venue page "Good to know" repeats
+  the policy wording — keep, cut to a link, or change the code. (2) Maps-project decision below
+  (needs the Google account that owns the current Maps key). (3) `cd packages/data && npm run
+  migrate:test` before any push of `main`. (4) After the first test deploy, check
+  `https://test.sunbnb.app/robots.txt` says `Disallow: /`. (5) Partner "Google listing" picker
+  has never run in a browser.
+- **P2 state (2026-12-28): built, committed (303d6317, 0aedc18f).** Root cause of the empty pages: `app/app.tsx`
+  kept the page in state filled by an effect, so NO route had content in server HTML. Now
+  `chromeForPath` (`app/app-chrome.ts`) picks the wrapper during render and the server session is
+  passed to `SessionProvider`. Plus `app/seo/*` (`isIndexable` = `NEXT_PUBLIC_APP_ENV` production
+  AND host sunbnb.app), `app/robots.ts`, `app/sitemap.ts` (shares `DISCOVERABLE_SITE_CONDITION`
+  with `searchSites`), canonical `/sites/{slug||id}` (branded `/s/{slug}` canonicalises to it),
+  `LocalBusiness` + `BreadcrumbList` JSON-LD on venue pages, `WebSite` + `Organization` on home,
+  title template `%s | Sunbnb`. Verified on a local dev server in normal and production-like env
+  (`VERCEL_ENV=production NEXT_PUBLIC_APP_URL=https://sunbnb.app`): robots, sitemap (9 URLs),
+  canonical, JSON-LD and page text all in server HTML; 11 routes hydrate cleanly. Not exercised:
+  impersonation end to end.
 - **P1 state (2026-12-28): steps 2–5 built, uncommitted.** Data: migration
   `20261228083036_add_site_google_place_id` (local + sunbnb_test only) and
   `@repo/data/google-place-id` (`isGooglePlaceId`). Partner: `setGooglePlaceId` action + "Google
@@ -108,7 +126,7 @@ Google terms that drove the rating decision (read 2026-12-28, not legal advice):
 
 ## Roadmap
 
-- **P1 Google rating** — *next*
+- **P1 Google rating** — *built + committed 2026-12-28; live render waits on the Maps-project decision*
   1. Spike the Places UI Kit (above).
   2. Data: nullable `Site.googlePlaceId` (`google_place_id`), additive migration; `migrate:test`
      before pushing `main`.
@@ -117,11 +135,11 @@ Google terms that drove the rating decision (read 2026-12-28, not legal advice):
   4. User: rating on the venue page header only; nothing when no place ID; not in map popups, not
      next to the sunbed map.
   5. Targeted unit tests (save action, validation).
-- **P2 SEO basics** — *backlog (next after P1)*. Live check 2026-12-28: `sunbnb.app/` returns only
+- **P2 SEO basics** — *done 2026-12-28 (committed, not pushed)*. Live check 2026-12-28: `sunbnb.app/` returns only
   the `<title>` as text, no JSON-LD, `/sitemap.xml` and `/robots.txt` are 404. Scope: `sitemap.ts`,
   `robots.ts`, canonical URLs, `LocalBusiness` / `BreadcrumbList` JSON-LD on venue pages, check that
   venue pages server-render their content.
-- **P3 Richer venue page** — *backlog*. Photo gallery, labelled amenities, address + directions
+- **P3 Richer venue page** — *P3a done 2026-12-28 (b50a4c61); P3b in progress (`037-p3b-design.md`)*. Photo gallery, labelled amenities, address + directions
   link, cancellation / weather policy before booking, menu preview (today only after booking),
   share button, footer on the venue page.
 - **P4 Trust layer** — *backlog*. FAQ and contact pages, full footer everywhere, "booked N times"
@@ -133,11 +151,16 @@ Google terms that drove the rating decision (read 2026-12-28, not legal advice):
 
 ## Log
 
+- 2026-12-28 — P1 built and committed (7fb951c4, 7e2de91b, b5ac82af, 26e99894). P2 built and
+  verified locally.
 - 2026-12-28 — Track created from a brainstorm. Surveyed mysunbed.com and inventoried `apps/user`;
   read Google's Places policies, EEA service terms and pricing. Founder chose option A (UI Kit,
   venue page only), point-by-point order, P5 deferred, P6 backlog. No code changed.
 
 ## Open decisions
+
+- Next.js security upgrade: `npm run dev` in apps/user reports a known vulnerability in the
+  installed Next.js; founder deferred the upgrade (2026-12-28). Separate piece of work.
 
 - Is the Google Cloud billing account on an EEA address? (Changes how risky option B would be if
   the kit disappoints; does not affect option A.)

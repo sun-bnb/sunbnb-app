@@ -10,7 +10,7 @@ drift. Regenerate after every `handoff` / `close`.
 
 | ID | Track | Next action | Worktree | Updated |
 |---|---|---|---|---|
-| [037](037-consumer-site-polish.md) | Consumer site polish — Google rating, SEO basics, richer venue page, trust layer | **Next action:** founder decides which Cloud project the user app loads Maps from (below), then | — | 2026-12-28 |
+| [037](037-consumer-site-polish.md) | Consumer site polish — Google rating, SEO basics, richer venue page, trust layer | **Next action:** P3b per `037-p3b-design.md`: T1 (data-dev: `SiteImage` table, four address | — | 2026-12-28 |
 | [036](036-payment-reliability-e2e.md) | Order and payment reliability — provider × order-type e2e suite, then gap fixes | **Next action:** founder connects the Mollie e2e partner on the test environment (sign in at | — | 2026-12-06 |
 | [035](035-guest-service-fee.md) | Guest-paid €0.49 Sunbnb service fee on top of the venue's price | **Next action:** before pushing `main`, run `cd packages/data && npm run migrate:test` (push only | — | 2026-12-05 |
 | [033](033-context-system-plugin.md) | Package the context system as a distributable Claude Code plugin | **Next action:** step 4 — finish the public README (what loads when, the layers, the | — | 2026-10-13 |
@@ -73,3 +73,4 @@ Companion files owned by a track (`parent:` in frontmatter). Not tracks themselv
 - [020-scale-baseline.md](020-scale-baseline.md) — Scale baseline — measured reference figures · parent [[track:020-large-venue-scale]]
 - [030-s7-aerial-plan.md](030-s7-aerial-plan.md) — S7 design — aerial/drone photo → map parcels · parent [[track:030-partner-ai-assistant]]
 - [036-onboarding-tests.md](036-onboarding-tests.md) — Payment-provider onboarding tests — plan · parent [[track:036-payment-reliability-e2e]]
+- [037-p3b-design.md](037-p3b-design.md) — P3b design — venue photo gallery, postal address, wider amenities · parent [[track:037-consumer-site-polish]]
