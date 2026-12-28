@@ -6,6 +6,8 @@ import { auth } from '@/app/auth'
 import SiteView from './view'
 import ErrorCard from '@/components/ErrorCard'
 import { countAvailableToday } from '@/service/availabilityService'
+import { countSiteBookings } from '@/service/bookingCountService'
+import { bookingCountBadge } from '@/app/sites/booking-badge'
 import { LAYOUT_ELEMENT_SELECT } from '@/app/sites/layout-element-select'
 import { getVenueSeo } from '@/app/seo/venue-seo'
 import { venuePath, getSiteUrl } from '@/app/seo/site-url'
@@ -132,6 +134,15 @@ export default async function Site({ params }: { params: Promise<{ id: string }>
     ? (await countAvailableToday(site.id)).availableCount
     : undefined
 
+  // Social proof (track 037 P4): our own qualifying bookings, rounded DOWN to a step, nothing under
+  // 25. Cached per venue for an hour; a failed count must never take the venue page down.
+  const bookingBadge = hasSunbeds
+    ? await countSiteBookings(site.id).then(bookingCountBadge).catch((error) => {
+        logger.error('Booking count failed', { error, siteId: site.id })
+        return null
+      })
+    : null
+
   // Menu preview (track 037 P3a): same gate as the ordering menu — the venue sells
   // F&B in the app (appSalesEnabled) AND has active products. One tight query, only
   // for venues that sell; sold-out products are left out as Menu.tsx does.
@@ -174,7 +185,7 @@ export default async function Site({ params }: { params: Promise<{ id: string }>
       {jsonLd.map((entry, i) => (
         <script key={i} type="application/ld+json" dangerouslySetInnerHTML={{ __html: serializeJsonLd(entry) }} />
       ))}
-      <SiteView site={site} apiKey={apiKey} initialAvailableCount={initialAvailableCount} canonicalUrl={`${getSiteUrl()}${venuePath(site)}`} menuProducts={menuProducts} addressCountryName={addressCountryName} />
+      <SiteView site={site} apiKey={apiKey} initialAvailableCount={initialAvailableCount} canonicalUrl={`${getSiteUrl()}${venuePath(site)}`} menuProducts={menuProducts} addressCountryName={addressCountryName} bookingBadge={bookingBadge} />
     </div>
   )
 

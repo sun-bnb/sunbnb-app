@@ -4,7 +4,7 @@ import { venuePath } from './site-url'
 export type SitemapVenue = { id: string; slug: string | null; updatedAt: Date }
 
 /** Static, always-public pages. */
-export const STATIC_PATHS = ['/', '/sites', '/tos', '/privacy', '/cancellation-policy'] as const
+export const STATIC_PATHS = ['/', '/sites', '/faq', '/contact', '/tos', '/privacy', '/cancellation-policy'] as const
 
 /**
  * Entries for the sitemap. Every venue appears exactly once, at its canonical

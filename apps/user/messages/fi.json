@@ -19,7 +19,9 @@
     "cancellation": "Peruutusehdot",
     "partners": "Kumppaneille",
     "operatedBy": "Palvelun tuottaa",
-    "businessId": "Y-tunnus"
+    "businessId": "Y-tunnus",
+    "faq": "UKK",
+    "contact": "Yhteystiedot"
   },
   "SiteView": {
     "venueAmenities": "PALVELUT",
@@ -127,7 +129,8 @@
     "Close": "Sulje",
     "Subtotal": "Välisumma",
     "Sunbnb service fee": "Sunbnb-palvelumaksu",
-    "priceWithFee": "{price} + {fee} palvelumaksu"
+    "priceWithFee": "{price} + {fee} palvelumaksu",
+    "venueBookings": "{count, number}+ varausta"
   },
   "Account": {
     "First name": "Etunimi",
@@ -476,5 +479,77 @@
     "Canceled": "Peruttu",
     "Refunded": "Hyvitetty",
     "Sunbnb service fee": "Sunbnb-palvelumaksu"
+  },
+  "Faq": {
+    "title": "Usein kysytyt kysymykset",
+    "metaTitle": "UKK",
+    "metaDescription": "Vastaukset aurinkotuolin varaamiseen Sunbnbissä: miten varaus toimii, mitä maksat, maksaminen, peruutukset ja hyvitykset sekä ruoka, juoma ja välineet rannalla.",
+    "intro": "Nopeat vastaukset aurinkotuolin varaamiseen Sunbnbissä.",
+    "groupBooking": "Varaaminen",
+    "groupPayment": "Maksaminen",
+    "groupCancel": "Peruutukset ja hyvitykset",
+    "groupBeach": "Rannalla",
+    "groupHelp": "Apua",
+    "items": {
+      "book": {
+        "q": "Miten varaan aurinkotuolin?",
+        "a": "Avaa rantaklubin sivu, valitse päivämäärät ja valitse kartalta tarkat aurinkotuolit, jotka haluat. Vahvista sähköpostiosoitteellasi (tai kirjaudu sisään) ja maksa verkossa tai varaa nyt ja maksa paikan päällä, jos paikka tarjoaa sen."
+      },
+      "account": {
+        "q": "Tarvitsenko tunnuksen varaamiseen?",
+        "a": "Et. Voit varata vieraana pelkällä sähköpostiosoitteella, ja lähetämme varausvahvistuksen sinne. Halutessasi voit kirjautua sisään, jolloin varauksesi tallentuvat tunnukseesi."
+      },
+      "price": {
+        "q": "Mitä maksan?",
+        "a": "Maksat rantaklubin hinnan sekä Sunbnbin palvelumaksun. Molemmat summat ja kokonaishinta näytetään ennen maksamista, joten kassalla ei ole yllätyksiä. Jos palvelumaksua ei peritä, kokonaishinta on pelkkä paikan hinta."
+      },
+      "methods": {
+        "q": "Miten voin maksaa?",
+        "a": "Useimmat paikat perivät maksun verkossa varattaessa. Sinut ohjataan paikan maksupalveluntarjoajan suojattuun maksusivuun, jossa voit maksaa kortilla tai muilla tarjolla olevilla tavoilla (ne riippuvat paikasta ja asuinmaastasi). Jotkin paikat antavat varata nyt ja maksaa paikan päällä; tällöin vahvistuksesta näkyy, ettei mitään ole veloitettu."
+      },
+      "receipt": {
+        "q": "Mitä saan varauksen jälkeen, ja saanko kuitin?",
+        "a": "Kun varauksesi on vahvistettu, näet vahvistuksen, jossa on paikkasi, päivämäärät ja summa, ja lähetämme sen sähköpostitse osoitteeseen, jolla varasit. Verkkomaksun jälkeen voit avata kuitin samalta sivulta; jos varasit vieraana, voit pyytää kuitin sähköpostiisi."
+      },
+      "cancel": {
+        "q": "Voinko peruuttaa varaukseni?",
+        "a": "Meillä on voimassa <policy>peruutusehdot</policy>. Jos peruutat yli 24 tuntia ennen varauspäivää, saat koko summan takaisin (100 %). Alle 24 tuntia ennen varauspäivää tai jos et saavu paikalle, rahaa ei palauteta. Jotkin rantaklubit tarjoavat anteliaammat ehdot; jos paikan sivu kertoo niin varaushetkellä, ne pätevät, kun ne ovat sinulle edullisemmat. Hyvitykset maksetaan alkuperäiseen maksutapaan. Jos haluat peruuttaa tai kysyä hyvityksestä, <contact>ota yhteyttä</contact>."
+      },
+      "venueCancels": {
+        "q": "Entä jos rantaklubi peruu?",
+        "a": "Jos rantaklubi peruu vahvistetun varauksen esimerkiksi sään, välinevian tai ylivoimaisen esteen vuoksi, sinulla on oikeus koko summan hyvitykseen (100 %). Rantaklubi maksaa hyvityksen maksupalveluntarjoajansa kautta alkuperäiseen maksutapaan."
+      },
+      "food": {
+        "q": "Voinko tilata ruokaa ja juomaa?",
+        "a": "Jos paikka tarjoaa sen, kyllä. Varattuasi varaussivullasi on Ruoka ja juomat -valikko, josta voit tilata puhelimella, ja paikan sivulla näkyy esikatselu sen valikosta. Kaikki paikat eivät myy ruokaa ja juomaa Sunbnbin kautta. Tilauksia ei hyvitetä, kun ne on vahvistettu ja valmistus on alkanut."
+      },
+      "rentals": {
+        "q": "Voinko vuokrata välineitä, kuten SUP-lautoja tai kajakkeja?",
+        "a": "Jotkin paikat vuokraavat myös välineitä, kuten surffilautoja, SUP-lautoja tai kajakkeja, tunneiksi tai päiviksi. Jos paikka tarjoaa niitä, löydät välineet sen sivulta ja varaat ne melko samalla tavalla kuin aurinkotuolin."
+      },
+      "who": {
+        "q": "Kuka ylläpitää Sunbnbiä ja mistä saan apua?",
+        "a": "Sunbnbin tuottaa {company}. Olemme välittäjä: varauksesi on rantaklubin kanssa, joka tuottaa palvelun paikan päällä. Jos tarvitset apua varaukseen, hyvitykseen tai muuhun, katso <contact>yhteystietosivumme</contact>."
+      }
+    }
+  },
+  "Contact": {
+    "title": "Yhteystiedot",
+    "metaDescription": "Näin tavoitat Sunbnbin: tukisähköposti, Sunbnbiä ylläpitävä yritys ja mihin lähettää kysymykset varauksesta tai paikastasi.",
+    "intro": "Kysyttävää varauksesta, hyvityksestä tai tunnuksestasi? Näin tavoitat meidät.",
+    "guestsHeading": "Vieraille",
+    "emailLabel": "Sähköposti",
+    "phoneLabel": "Puhelin",
+    "guestsNote": "Kerro rantaklubin nimi ja varauksesi päivämäärä, niin löydämme varauksen nopeasti.",
+    "faqPrompt": "Moniin kysymyksiin löytyy vastaus <faq>UKK-sivulta</faq>.",
+    "onSiteNote": "Ongelma ruoka- tai juomatilauksessa? Puhu suoraan paikan henkilökunnalle.",
+    "venuesHeading": "Rantaklubeille",
+    "venuesText": "Pyöritätkö rantaklubia? Ota aurinkotuolivaraukset vastaan verkossa Sunbnbin kautta.",
+    "venuesLink": "Kumppaneille",
+    "companyHeading": "Keitä me olemme",
+    "companyIntro": "Sunbnbin tuottaa {company}.",
+    "businessId": "Y-tunnus",
+    "vatId": "ALV-tunnus",
+    "address": "Osoite"
   }
 }

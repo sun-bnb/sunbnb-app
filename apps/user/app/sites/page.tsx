@@ -1,4 +1,5 @@
 import { searchSites } from '@/service/siteService'
+import { getBusinessEntity } from '@repo/data/business-entity'
 import SitesView from './view'
 import type { Metadata } from 'next'
 
@@ -13,11 +14,11 @@ async function getSites() {
 
 export default async function Sites() {
 
-  const { sites, geography } = await getSites()
+  const [{ sites, geography }, entity] = await Promise.all([getSites(), getBusinessEntity()])
 
   const apiKey = process.env.NEXT_PUBLIC_GOOGLE_MAPS_CLIENT_KEY
     || process.env.GOOGLE_MAPS_API_KEY as string
   
-  return <SitesView sites={sites} geography={geography} apiKey={apiKey} />
+  return <SitesView sites={sites} geography={geography} apiKey={apiKey} entity={entity} />
 
 }

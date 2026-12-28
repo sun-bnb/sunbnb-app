@@ -19,7 +19,9 @@
     "cancellation": "Política de cancelación",
     "partners": "Para socios",
     "operatedBy": "Operado por",
-    "businessId": "CIF"
+    "businessId": "CIF",
+    "faq": "Preguntas frecuentes",
+    "contact": "Contacto"
   },
   "SiteView": {
     "venueAmenities": "SERVICIOS",
@@ -127,7 +129,8 @@
     "Close": "Cerrar",
     "Subtotal": "Subtotal",
     "Sunbnb service fee": "Tarifa de servicio de Sunbnb",
-    "priceWithFee": "{price} + {fee} de tarifa de servicio"
+    "priceWithFee": "{price} + {fee} de tarifa de servicio",
+    "venueBookings": "{count, number}+ reservas"
   },
   "Account": {
     "First name": "Nombre",
@@ -476,5 +479,77 @@
     "Canceled": "Cancelado",
     "Refunded": "Reembolsado",
     "Sunbnb service fee": "Tarifa de servicio de Sunbnb"
+  },
+  "Faq": {
+    "title": "Preguntas frecuentes",
+    "metaTitle": "Preguntas frecuentes",
+    "metaDescription": "Respuestas sobre cómo reservar una hamaca con Sunbnb: cómo funciona la reserva, qué pagas, el pago, cancelaciones y reembolsos, y comida, bebida y equipos en la playa.",
+    "intro": "Respuestas rápidas sobre cómo reservar una hamaca con Sunbnb.",
+    "groupBooking": "Reserva",
+    "groupPayment": "Pago",
+    "groupCancel": "Cancelaciones y reembolsos",
+    "groupBeach": "En la playa",
+    "groupHelp": "Ayuda",
+    "items": {
+      "book": {
+        "q": "¿Cómo reservo una hamaca?",
+        "a": "Abre la página del beach club, elige tus fechas y marca en el mapa las hamacas exactas que quieres. Confirma con tu correo electrónico (o inicia sesión) y paga en línea, o reserva ahora y paga en el local si el local lo ofrece."
+      },
+      "account": {
+        "q": "¿Necesito una cuenta para reservar?",
+        "a": "No. Puedes reservar como invitado solo con tu correo electrónico y te enviamos allí la confirmación de tu reserva. Si prefieres, inicia sesión y tus reservas quedarán guardadas en tu cuenta."
+      },
+      "price": {
+        "q": "¿Cuánto pagaré?",
+        "a": "Pagas el precio del beach club más una tarifa de servicio de Sunbnb. Ambos importes y el total se muestran antes de pagar, así que no hay sorpresas al finalizar. Cuando no se aplica ninguna tarifa de servicio, el total es simplemente el precio del local."
+      },
+      "methods": {
+        "q": "¿Cómo puedo pagar?",
+        "a": "La mayoría de los locales cobran en línea al reservar. Te llevamos a una página de pago segura del proveedor de pagos del local, donde puedes pagar con tarjeta o con los demás métodos que ofrezca (dependen del local y de tu país). Algunos locales permiten reservar ahora y pagar en el local; en ese caso, tu confirmación indica que no se ha cobrado nada."
+      },
+      "receipt": {
+        "q": "¿Qué obtengo tras reservar y puedo pedir un recibo?",
+        "a": "Cuando tu reserva se confirma ves una confirmación con tus asientos, fechas e importe, y te la enviamos por correo a la dirección con la que reservaste. Tras un pago en línea puedes abrir un recibo desde esa página; si reservaste como invitado, puedes pedir que te lo enviemos por correo."
+      },
+      "cancel": {
+        "q": "¿Puedo cancelar mi reserva?",
+        "a": "Se aplica nuestra <policy>política de cancelación</policy>. Si cancelas con más de 24 horas de antelación a la fecha de tu reserva, recibes el reembolso completo (100 %). Con menos de 24 horas, o si no te presentas, no hay reembolso. Algunos beach clubs ofrecen condiciones más generosas; si la página del local lo indica en el momento de reservar, se aplican si te benefician. Los reembolsos se devuelven al método de pago original. Para cancelar o consultar un reembolso, <contact>contáctanos</contact>."
+      },
+      "venueCancels": {
+        "q": "¿Y si cancela el beach club?",
+        "a": "Si un beach club cancela una reserva confirmada, por ejemplo por cierre por mal tiempo, avería de equipos o fuerza mayor, tienes derecho al reembolso completo (100 %). El beach club lo tramita a través de su proveedor de pagos al método de pago original."
+      },
+      "food": {
+        "q": "¿Puedo pedir comida y bebida?",
+        "a": "Donde el local lo ofrece, sí. Una vez hecha la reserva, tu página de reserva tiene un menú de Comida y Bebidas para pedir desde el móvil, y la página del local muestra un adelanto de su carta. No todos los locales venden comida y bebida a través de Sunbnb. Los pedidos no se reembolsan una vez confirmados y empezada su preparación."
+      },
+      "rentals": {
+        "q": "¿Puedo alquilar equipos, como paddleboards o kayaks?",
+        "a": "Algunos locales también alquilan equipos como tablas de surf, paddleboards o kayaks, por horas o por días. Donde el local lo ofrece, encuentras el equipo en su página y lo reservas de forma muy parecida a una hamaca."
+      },
+      "who": {
+        "q": "¿Quién gestiona Sunbnb y cómo consigo ayuda?",
+        "a": "Sunbnb está operado por {company}. Somos un intermediario: tu reserva es con el beach club, que presta el servicio en el lugar. Si necesitas ayuda con una reserva, un reembolso o cualquier otra cosa, visita nuestra <contact>página de contacto</contact>."
+      }
+    }
+  },
+  "Contact": {
+    "title": "Contacto",
+    "metaDescription": "Cómo contactar con Sunbnb: correo de soporte, la empresa que opera Sunbnb y adónde enviar tus preguntas sobre una reserva o tu local.",
+    "intro": "¿Preguntas sobre una reserva, un reembolso o tu cuenta? Así puedes contactarnos.",
+    "guestsHeading": "Para clientes",
+    "emailLabel": "Correo electrónico",
+    "phoneLabel": "Teléfono",
+    "guestsNote": "Indica el nombre del beach club y la fecha de tu reserva para que podamos encontrarla rápido.",
+    "faqPrompt": "Muchas respuestas ya están en las <faq>preguntas frecuentes</faq>.",
+    "onSiteNote": "¿Algún problema con un pedido de comida o bebida? Habla directamente con el personal del local.",
+    "venuesHeading": "Para beach clubs",
+    "venuesText": "¿Gestionas un beach club? Recibe reservas de hamacas en línea con Sunbnb.",
+    "venuesLink": "Para socios",
+    "companyHeading": "Quiénes somos",
+    "companyIntro": "Sunbnb está operado por {company}.",
+    "businessId": "CIF",
+    "vatId": "NIF-IVA",
+    "address": "Dirección"
   }
 }

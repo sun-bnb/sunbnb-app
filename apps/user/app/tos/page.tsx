@@ -1,9 +1,11 @@
 import { getBusinessEntity } from '@repo/data/business-entity'
+import SiteFooter from '@/components/SiteFooter'
 
 export default async function TermsOfService() {
   const co = await getBusinessEntity()
 
   return (
+    <>
     <div className="max-w-3xl mx-auto px-6 py-12 text-sm text-gray-700 leading-relaxed">
 
       <h1 className="text-2xl font-bold text-gray-900 mb-1">Terms of Service</h1>
@@ -107,6 +109,8 @@ export default async function TermsOfService() {
       </section>
 
     </div>
+    <SiteFooter entity={co} className="max-w-3xl mx-auto px-6 pb-16" />
+    </>
   )
 
 }

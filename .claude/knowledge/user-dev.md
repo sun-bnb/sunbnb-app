@@ -28,11 +28,12 @@ What this playbook knows, by section. **Generated** from the entry headings and 
   - 2026-07-23 · Interface method params trip the plain `no-unused-vars` in TYPE position — use `Pick<>` instead — lint, eslint, typescript · track 029
   - 2026-07-09 · Pure helpers live in a sibling `.ts` so tests never import Google Maps / MUI components — tests, preselection, sunbedSelection · track 014
   - 2026-07-25 · `sunbnb_test` deadlocks (`40P01`) / phantom FK failures = another session on the shared local DB — tests, sunbnb_test, postgres
-- **Sunbed units & preselection** (4)
+- **Sunbed units & preselection** (5)
   - 2026-06-14 · `SunbedGroup` is the only unit source — `pair`/`pairedBy` are retired; nest with `include`, not `select` — sunbedGroup, inventoryItem, pos, pairing · track 021
   - 2026-07-09 · Preselection `useEffect` must NOT depend on `selectedItems` (dispatch loop) — preselection, redux, sunbedSelection · track 014
   - 2026-07-09 · Single-day default date range for sunbed reservations — reservation, dateRange, sunbedSelection · track 014
   - 2026-12-28 · Venue gallery/amenities/address — SSR-safe carousel and country-name pitfalls
+  - 2026-12-28 · FAQ / contact / booking badge — one message feeds page and JSON-LD; verify FAQ claims against code
 - **Rejected approaches** — _none yet_
 <!-- nav:end -->
 
@@ -158,6 +159,14 @@ tags: venue-page, gallery, ssr, hydration, i18n
 - Compute `Intl.DisplayNames` country names in the server page and pass down; ICU differences between Node and browsers risk a hydration mismatch in a client component.
 - `Record<AmenityKey, …>` icon/label maps (components/site/amenity-meta.tsx) make new shared keys a compile error; compact renderers go through `compactAmenityKeys` (known only, max 4). `isCompleteAddress` does NOT uppercase the country: `'es'` is incomplete.
 - Local DB tables are PascalCase (`"Site"`) with snake columns; `site_image` is snake. A dev server exits once with the Next security notice, start it twice.
+
+### 2026-12-28: FAQ / contact / booking badge — one message feeds page and JSON-LD; verify FAQ claims against code
+tags: faq, seo, json-ld, i18n, next-intl, unstable_cache, social-proof, footer
+
+- One message string, two renderings: `t.rich` (tag handlers return links) for the page, `t.markup` (handlers return the chunk) for the FAQPage JSON-LD, so the structured data is the exact localised text. Messages carry `<policy>`/`<contact>` tags and `{company}` (from `getBusinessEntity`); pass both handler sets plus the values to either call.
+- FAQ truth-check found product gaps: the QR seating pass (`/reservations/[id]/pass`) is linked from nowhere (the `Tap to open pass` key is unused), and `cancelReservation` has no sunbed UI (only rental has a Cancel button, and it needs a session) -- so the FAQ sends cancel requests to `/contact`, not to a self-serve button. Re-check before adding "show your QR pass" or "cancel from your reservation".
+- Booking-count claim = `qualifyingBookingsWhere` (`app/sites/booking-badge.ts`): status `complete` + `type 'days'` + paymentAmount > 0 + paymentRef set and not `pi_demo_` + not comp/refunded/staff-created/split child. Render as "N+" (a bare "Over N" is untrue at exactly N). `Reservation`'s only index is (site_id, from, to): the count uses the site_id prefix and is wrapped in `unstable_cache` (1 h, per site). The cache lives in `.next/cache/fetch-cache`: seed test rows BEFORE the first venue visit, delete that dir after cleanup.
+- Footer placement: legal pages are fragments (page + `<SiteFooter className="max-w-3xl mx-auto px-6 pb-16">`); new content pages need `pt-24` under the fixed header; leave `pb-16` above the cookie banner.
 
 ## Rejected approaches
 

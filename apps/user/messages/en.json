@@ -19,7 +19,9 @@
     "cancellation": "Cancellation policy",
     "partners": "For partners",
     "operatedBy": "Operated by",
-    "businessId": "Business ID"
+    "businessId": "Business ID",
+    "faq": "FAQ",
+    "contact": "Contact"
   },
   "SiteView": {
     "venueAmenities": "AMENITIES",
@@ -127,7 +129,8 @@
     "Close": "Close",
     "Subtotal": "Subtotal",
     "Sunbnb service fee": "Sunbnb service fee",
-    "priceWithFee": "{price} + {fee} service fee"
+    "priceWithFee": "{price} + {fee} service fee",
+    "venueBookings": "{count, number}+ bookings"
   },
   "Account": {
     "First name": "First name",
@@ -476,5 +479,77 @@
     "Canceled": "Canceled",
     "Refunded": "Refunded",
     "Sunbnb service fee": "Sunbnb service fee"
+  },
+  "Faq": {
+    "title": "Frequently asked questions",
+    "metaTitle": "FAQ",
+    "metaDescription": "Answers about booking a sunbed with Sunbnb: how booking works, what you pay, payment, cancellations and refunds, and food, drinks and equipment at the beach.",
+    "intro": "Quick answers about booking a sunbed with Sunbnb.",
+    "groupBooking": "Booking",
+    "groupPayment": "Payment",
+    "groupCancel": "Cancellation & refunds",
+    "groupBeach": "At the beach",
+    "groupHelp": "Help",
+    "items": {
+      "book": {
+        "q": "How do I book a sunbed?",
+        "a": "Open the beach club's page, choose your dates, then pick the exact sunbeds you want on the map. Confirm with your email address (or sign in), then pay online, or reserve now and pay at the venue where the venue offers that."
+      },
+      "account": {
+        "q": "Do I need an account to book?",
+        "a": "No. You can book as a guest with just your email address, and we send your booking confirmation there. If you prefer, sign in and your bookings are kept under your account."
+      },
+      "price": {
+        "q": "What will I pay?",
+        "a": "You pay the beach club's price plus a Sunbnb service fee. Both amounts and the total are shown before you pay, so there are no surprises at checkout. Where no service fee applies, the total is simply the venue's price."
+      },
+      "methods": {
+        "q": "How can I pay?",
+        "a": "Most venues take payment online when you book. You are sent to a secure payment page run by the venue's payment provider, where you can pay by card or with the other methods it offers (these depend on the venue and your country). Some venues let you reserve now and pay at the venue; your confirmation then says nothing has been charged."
+      },
+      "receipt": {
+        "q": "What do I get after booking, and can I get a receipt?",
+        "a": "Once your booking is confirmed you see a confirmation with your seats, dates and amount, and we email it to the address you booked with. After an online payment you can open a receipt from that page; if you booked as a guest, you can have the receipt emailed to you."
+      },
+      "cancel": {
+        "q": "Can I cancel my booking?",
+        "a": "Our <policy>cancellation policy</policy> applies. Cancel more than 24 hours before your booking date and you get a full refund (100%). Within 24 hours of the booking date, or if you don't show up, there is no refund. Some beach clubs offer more generous terms; where the venue's page says so at the time of booking, that applies if it is better for you. Refunds go back to your original payment method. To cancel or ask about a refund, <contact>contact us</contact>."
+      },
+      "venueCancels": {
+        "q": "What if the beach club cancels?",
+        "a": "If a beach club cancels a confirmed booking, for example because of a weather closure, equipment failure or force majeure, you are entitled to a full refund (100%). The beach club issues it through its payment provider to your original payment method."
+      },
+      "food": {
+        "q": "Can I order food and drinks?",
+        "a": "Where the venue offers it, yes. Once you have booked, your reservation page has a Food & Drinks menu you can order from on your phone, and the venue's page shows a preview of its menu. Not every venue sells food and drinks through Sunbnb. Orders can't be refunded once confirmed and preparation has begun."
+      },
+      "rentals": {
+        "q": "Can I rent equipment, like paddleboards or kayaks?",
+        "a": "Some venues also rent out equipment such as surfboards, paddleboards or kayaks, by the hour or by the day. Where a venue offers it, you find the equipment on its page and book it much like a sunbed."
+      },
+      "who": {
+        "q": "Who runs Sunbnb, and how do I get help?",
+        "a": "Sunbnb is operated by {company}. We are an intermediary: your booking is with the beach club, which provides the service on site. For help with a booking, a refund or anything else, see our <contact>contact page</contact>."
+      }
+    }
+  },
+  "Contact": {
+    "title": "Contact",
+    "metaDescription": "How to reach Sunbnb: support email, the company that operates Sunbnb, and where to send questions about a booking or your venue.",
+    "intro": "Questions about a booking, a refund or your account? This is how to reach us.",
+    "guestsHeading": "For guests",
+    "emailLabel": "Email",
+    "phoneLabel": "Phone",
+    "guestsNote": "Include the name of the beach club and the date of your booking so we can find it quickly.",
+    "faqPrompt": "Many answers are already in the <faq>FAQ</faq>.",
+    "onSiteNote": "A problem with a food or drink order? Please speak to the venue's staff directly.",
+    "venuesHeading": "For beach clubs",
+    "venuesText": "Run a beach club? Take sunbed bookings online with Sunbnb.",
+    "venuesLink": "For partners",
+    "companyHeading": "Who we are",
+    "companyIntro": "Sunbnb is operated by {company}.",
+    "businessId": "Business ID",
+    "vatId": "VAT ID",
+    "address": "Address"
   }
 }

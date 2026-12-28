@@ -8,8 +8,8 @@ export interface FooterEntity {
 }
 
 /**
- * The shared site footer: legal links + copyright line. Used by the home page
- * (dark, on the dusk section) and the standard venue page (light). Server- and
+ * The shared site footer: FAQ / contact / legal links + copyright line. Used by the home page
+ * (dark, on the dusk section), the standard venue page, /sites, /faq, /contact and the legal pages (light). Server- and
  * client-safe. The company identity line shows only when `entity` is passed.
  */
 export default function SiteFooter({
@@ -32,6 +32,8 @@ export default function SiteFooter({
       <div className={`flex flex-col gap-5 border-t pt-8 sm:flex-row sm:items-center sm:justify-between ${dark ? 'border-[rgba(253,246,230,0.14)]' : 'border-gray-200'}`}>
         {logo ?? <span className={`text-sm font-semibold ${dark ? 'text-[#fdf6e6]' : 'text-gray-700'}`}>Sunbnb</span>}
         <nav aria-label="Sunbnb" className={`flex flex-wrap gap-x-6 gap-y-2 text-[13px] ${dark ? 'text-[#b9c6cc]' : 'text-gray-600'}`}>
+          <a href="/faq" className={link}>{t('faq')}</a>
+          <a href="/contact" className={link}>{t('contact')}</a>
           <a href="/tos" className={link}>{t('terms')}</a>
           <a href="/privacy" className={link}>{t('privacy')}</a>
           <a href="/cancellation-policy" className={link}>{t('cancellation')}</a>

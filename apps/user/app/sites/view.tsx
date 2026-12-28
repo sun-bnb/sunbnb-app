@@ -18,6 +18,7 @@ import { useSelector } from 'react-redux'
 import { RootState } from '@/store/store'
 import { useGetPlaceDetailsQuery } from '@/store/features/autocomplete/autocompleteSlice'
 import { useGetSitesByCoordsQuery } from '@/store/features/api/apiSlice'
+import SiteFooter, { type FooterEntity } from '@/components/SiteFooter'
 
 interface MapCenter {
   lat: number;
@@ -300,10 +301,11 @@ function SiteMap({ sites, geography, apiKey }: { sites: SiteProps[], geography?:
 
 }
 
-export default function Sites({ sites, geography, apiKey }: { 
+export default function Sites({ sites, geography, apiKey, entity }: { 
   sites: SiteProps[],
   geography?: SiteGeography,
-  apiKey: string 
+  apiKey: string,
+  entity?: FooterEntity
 } ) {
 
   const [ viewMode, setViewMode ] = useState<string>('list')
@@ -382,11 +384,7 @@ export default function Sites({ sites, geography, apiKey }: {
             apiKey={apiKey} />
         )
       }
-      <footer className="py-6 md:py-8 mt-6 md:mt-8 text-center border-t border-gray-200/60">
-        <p className="text-[11px] text-gray-400">
-          © {new Date().getFullYear()} Sunbnb · <a href="/tos" className="underline hover:text-gray-600">Terms</a> · <a href="/privacy" className="underline hover:text-gray-600">Privacy</a>
-        </p>
-      </footer>
+      <SiteFooter entity={entity} className="px-3 md:px-4 lg:px-6 pt-6 md:pt-8 pb-16" />
     </div>
   )
 

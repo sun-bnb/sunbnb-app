@@ -43,7 +43,7 @@ export interface SiteViewBrand {
   logoUrl?: string | null
 }
 
-export default function SiteView({ site, apiKey, brand, initialAvailableCount, canonicalUrl, menuProducts, addressCountryName }: {
+export default function SiteView({ site, apiKey, brand, initialAvailableCount, canonicalUrl, menuProducts, addressCountryName, bookingBadge }: {
   site: SiteProps
   apiKey: string
   brand?: SiteViewBrand
@@ -52,6 +52,8 @@ export default function SiteView({ site, apiKey, brand, initialAvailableCount, c
   canonicalUrl?: string
   /** Standard page only: active, in-stock products when the venue sells F&B in the app. */
   menuProducts?: MenuPreviewProduct[]
+  /** Rounded-down booking count (see `bookingCountBadge`); null = show nothing. Standard page only. */
+  bookingBadge?: number | null
   /** Standard page only: the venue's country, localised on the server (avoids an ICU mismatch on hydration). */
   addressCountryName?: string
 }) {
@@ -192,7 +194,7 @@ export default function SiteView({ site, apiKey, brand, initialAvailableCount, c
         </div>
         <div className={brand ? 'px-3' : 'py-3 px-3'}>
           <div className={`flex justify-between items-center ${brand ? 'bg-black/30 -mx-3 px-3 py-2' : ''}`}>
-            <div className="flex items-center gap-3 text-sm">
+            <div className="flex flex-wrap items-center gap-x-3 gap-y-1 text-sm">
               {hasSunbedsFeature && (
               <div>
                 <span className="mr-1">&#x26F1;</span>
@@ -214,6 +216,10 @@ export default function SiteView({ site, apiKey, brand, initialAvailableCount, c
                     <span>&#8364;</span>
                     <span>{site.price}</span>
                   </div>
+              }
+              {
+                !brand && bookingBadge != null &&
+                  <div className="text-gray-600">{t('venueBookings', { count: bookingBadge })}</div>
               }
             </div>
             {brand ? (

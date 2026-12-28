@@ -2,6 +2,7 @@ import { describe, it, expect } from 'vitest'
 import { isIndexable, getSiteUrl, venuePath } from './site-url'
 import { buildRobots } from '../robots'
 import { buildSitemapEntries } from './sitemap-entries'
+import { buildFaqJsonLd } from './faq-jsonld'
 import {
   buildLocalBusinessJsonLd,
   buildBreadcrumbJsonLd,
@@ -60,6 +61,8 @@ describe('buildSitemapEntries', () => {
     expect(urls(e)).toEqual([
       'https://sunbnb.app',
       'https://sunbnb.app/sites',
+      'https://sunbnb.app/faq',
+      'https://sunbnb.app/contact',
       'https://sunbnb.app/tos',
       'https://sunbnb.app/privacy',
       'https://sunbnb.app/cancellation-policy',
@@ -148,5 +151,32 @@ describe('venue JSON-LD', () => {
     const out = serializeJsonLd(buildLocalBusinessJsonLd({ ...base, description: '</script><script>alert(1)</script>' }))
     expect(out).not.toContain('<')
     expect(JSON.parse(out).description).toBe('</script><script>alert(1)</script>')
+  })
+})
+
+describe('FAQPage JSON-LD', () => {
+  it('maps each question/answer pair to a schema.org Question', () => {
+    const ld = buildFaqJsonLd([
+      { question: ' Do I need an account? ', answer: 'No.' },
+      { question: 'What do I pay?', answer: 'The venue price plus the service fee.' },
+    ])
+    expect(ld['@type']).toBe('FAQPage')
+    expect(ld.mainEntity).toEqual([
+      { '@type': 'Question', name: 'Do I need an account?', acceptedAnswer: { '@type': 'Answer', text: 'No.' } },
+      { '@type': 'Question', name: 'What do I pay?', acceptedAnswer: { '@type': 'Answer', text: 'The venue price plus the service fee.' } },
+    ])
+  })
+  it('drops entries with an empty question or answer (never publishes a hollow Question)', () => {
+    const ld = buildFaqJsonLd([
+      { question: 'Q', answer: '  ' },
+      { question: '', answer: 'A' },
+      { question: 'Q2', answer: 'A2' },
+    ])
+    expect(ld.mainEntity.map((q) => q.name)).toEqual(['Q2'])
+  })
+  it('serialises with < escaped so answer text cannot close the script tag', () => {
+    const out = serializeJsonLd(buildFaqJsonLd([{ question: 'Q', answer: 'a </script><b>' }]))
+    expect(out).not.toContain('<')
+    expect(JSON.parse(out).mainEntity[0].acceptedAnswer.text).toBe('a </script><b>')
   })
 })
