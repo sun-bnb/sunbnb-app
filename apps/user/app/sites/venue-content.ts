@@ -145,3 +145,15 @@ export function groupMenu(
   }
   return { groups, total, shown: groups.reduce((n, g) => n + g.items.length, 0) }
 }
+
+/**
+ * Opening hours are stored as wall-clock times on a fixed UTC date (the partner app writes
+ * `2000-01-01T<HH:MM>:00.000Z`), so they must be read back in UTC. Formatting them in the
+ * runtime's local zone shifted them by the viewer's offset and made the server HTML (UTC) and
+ * the browser disagree, which is a hydration error.
+ */
+export function formatWallClockTime(value: Date | string): string {
+  const d = new Date(value)
+  if (Number.isNaN(d.getTime())) return ''
+  return `${String(d.getUTCHours()).padStart(2, '0')}:${String(d.getUTCMinutes()).padStart(2, '0')}`
+}

@@ -27,7 +27,7 @@ import SiteFooter from '@/components/SiteFooter'
 import { CompactAmenityIcons } from '@/components/site/amenity-meta'
 import VenueGallery from '@/components/site/VenueGallery'
 import { Amenities, Location, GoodToKnow, MenuPreview } from '@/components/site/VenueSections'
-import { galleryImages, type MenuPreviewProduct } from '@/app/sites/venue-content'
+import { formatWallClockTime, galleryImages, type MenuPreviewProduct } from '@/app/sites/venue-content'
 import { useRouter, usePathname } from 'next/navigation'
 import { CookieConsent } from '@repo/ui/cookie-consent'
 import { trackViewItem } from '@/app/analytics/track'
@@ -265,7 +265,7 @@ export default function SiteView({ site, apiKey, brand, initialAvailableCount, c
                 return (
                   <div key={wh.id} className={`flex justify-between ${isCurrentDay ? 'font-bold' : ''}`}>
                     <div>{weekDays[wh.day - 1]}</div>
-                    <div>{dayjs(wh.openTime).format('HH:mm')} - {dayjs(wh.closeTime).format('HH:mm')}</div>
+                    <div>{formatWallClockTime(wh.openTime)} - {formatWallClockTime(wh.closeTime)}</div>
                   </div>
                 )
               })

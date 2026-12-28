@@ -1,7 +1,7 @@
 import { describe, it, expect } from 'vitest'
 import { AMENITY_KEYS } from '@repo/data/site-amenities'
 import {
-  buildDirectionsUrl, amenityKeys, compactAmenityKeys, galleryImages, countryDisplayName, groupMenu, formatMenuPrice,
+  buildDirectionsUrl, amenityKeys, compactAmenityKeys, galleryImages, countryDisplayName, groupMenu, formatMenuPrice, formatWallClockTime,
 } from './venue-content'
 import { AMENITY_ICON, AMENITY_LABEL_KEY } from '@/components/site/amenity-meta'
 import en from '@/messages/en.json'
@@ -125,5 +125,15 @@ describe('countryDisplayName', () => {
     expect(countryDisplayName('es', 'fi')).toBe('Espanja')
     expect(countryDisplayName('!!', 'en')).toBe('!!')
     expect(countryDisplayName('', 'en')).toBeUndefined()
+  })
+})
+
+describe('formatWallClockTime', () => {
+  it('reads the stored wall-clock time in UTC, whatever the runtime zone', () => {
+    expect(formatWallClockTime(new Date('2000-01-01T09:00:00.000Z'))).toBe('09:00')
+    expect(formatWallClockTime('2000-01-01T19:30:00.000Z')).toBe('19:30')
+  })
+  it('returns an empty string for an invalid value', () => {
+    expect(formatWallClockTime('not a date')).toBe('')
   })
 })
