@@ -45,7 +45,10 @@ export function buildRatingFrameHtml(placeId: unknown, lang: unknown, apiKey: st
 <style>
   html, body { margin: 0; padding: 0; background: transparent; overflow: hidden; }
   body { font-family: system-ui, -apple-system, 'Segoe UI', sans-serif; }
+  #host { width: 500px; max-width: 100vw; overflow: visible; }
   gmp-place-details-compact {
+    /* Leaves a strip free at the right edge for the dialog hit-test in the script below. */
+    width: calc(100% - 4px);
     border: none;
     color-scheme: light;
     --gmp-mat-color-surface: transparent;
@@ -61,6 +64,7 @@ export function buildRatingFrameHtml(placeId: unknown, lang: unknown, apiKey: st
 (function () {
   var cfg = ${config};
   var done = false;
+  var host = document.getElementById('host');
   function send(state, height) {
     try { parent.postMessage({ type: cfg.type, state: state, height: height || 0 }, location.origin); } catch (e) {}
   }
@@ -82,18 +86,57 @@ export function buildRatingFrameHtml(placeId: unknown, lang: unknown, apiKey: st
       // Google changes the layout we show the element whole rather than cut into the rating.
       // The count next to the stars still links to Google Maps and the attribution stays visible.
       function report() {
-        if (done) return;
+        if (done || dialogOpen) return;
         var full = Math.ceil(el.offsetHeight);
         var crop = Math.abs(full - ${KNOWN_HEIGHT}) <= 4 ? ${TOP_ROW_HEIGHT} : 0;
         el.style.marginTop = crop ? '-' + crop + 'px' : '0';
         send('loaded', full - crop);
       }
+      // The attribution's info button opens a modal dialog inside the element. In a frame the
+      // height of the rating it would be clipped to a grey sliver, so the parent stretches the
+      // frame over the viewport while it is open. The dialog is in a closed shadow root; a modal
+      // makes the rest of the document inert, so a point outside the element (the strip its
+      // width leaves free) hit-tests to the element only while the dialog is up.
+      var dialogOpen = false;
+      var poll = null;
+      function isDialogOpen() {
+        return document.elementFromPoint(window.innerWidth - 1, 1) === el;
+      }
+      function check() {
+        var open = isDialogOpen();
+        if (open === dialogOpen) return;
+        dialogOpen = open;
+        if (open) {
+          // The dialog paints on the element's surface colour, which is transparent for the
+          // inline rating: give it a real surface while it is open.
+          el.style.setProperty('--gmp-mat-color-surface', '#ffffff');
+          send('dialog-open');
+          if (!poll) poll = setInterval(check, 150);
+        } else {
+          clearInterval(poll); poll = null;
+          el.style.setProperty('--gmp-mat-color-surface', 'transparent');
+          host.style.transform = '';
+          send('dialog-closed');
+        }
+      }
+      function checkSoon() { setTimeout(check, 60); setTimeout(check, 300); }
+      document.addEventListener('click', checkSoon, true);
+      document.addEventListener('keyup', checkSoon, true);
+      // The parent answers dialog-open with where the frame sat on the page, so the rating
+      // stays put under the dialog's backdrop instead of jumping to the viewport corner.
+      window.addEventListener('message', function (event) {
+        if (event.origin !== location.origin || event.source !== parent) return;
+        var d = event.data;
+        if (!d || d.type !== cfg.type || d.state !== 'offset' || !dialogOpen) return;
+        var x = Number(d.x), y = Number(d.y);
+        if (isFinite(x) && isFinite(y)) host.style.transform = 'translate(' + x + 'px,' + y + 'px)';
+      });
       el.addEventListener('gmp-load', function () {
         report();
         if (window.ResizeObserver) new ResizeObserver(report).observe(el);
       });
       el.addEventListener('gmp-error', fail);
-      document.getElementById('host').replaceChildren(el);
+      host.replaceChildren(el);
     }).catch(fail);
   };
   setTimeout(function () { if (!document.querySelector('gmp-place-details-compact')) fail(); }, 15000);

@@ -22,17 +22,32 @@ export default function GoogleRating({ placeId }: { placeId: string }) {
   const frameRef = useRef<HTMLIFrameElement | null>(null)
   const [state, setState] = useState<'loading' | 'loaded' | 'failed'>('loading')
   const [height, setHeight] = useState(0)
+  // Google's info dialog opens inside the frame: while it is up the frame covers the viewport.
+  const [dialogOpen, setDialogOpen] = useState(false)
   const valid = isGooglePlaceId(placeId)
 
   useEffect(() => {
     if (!valid) return
     setState('loading')
+    setDialogOpen(false)
     const onMessage = (event: MessageEvent) => {
       if (event.origin !== window.location.origin) return
       if (event.source !== frameRef.current?.contentWindow) return
       const data = event.data
       if (!data || data.type !== RATING_FRAME_MESSAGE) return
-      if (data.state === 'failed') {
+      if (data.state === 'dialog-open') {
+        // Tell the frame where it sat, so the rating does not move under the dialog's backdrop.
+        const rect = frameRef.current?.getBoundingClientRect()
+        if (rect) {
+          frameRef.current?.contentWindow?.postMessage(
+            { type: RATING_FRAME_MESSAGE, state: 'offset', x: rect.left, y: rect.top },
+            window.location.origin,
+          )
+        }
+        setDialogOpen(true)
+      } else if (data.state === 'dialog-closed') {
+        setDialogOpen(false)
+      } else if (data.state === 'failed') {
         setState('failed')
       } else if (data.state === 'loaded' && Number.isFinite(data.height) && data.height > 0) {
         setHeight(Math.min(Math.ceil(data.height), MAX_FRAME_HEIGHT))
@@ -47,18 +62,23 @@ export default function GoogleRating({ placeId }: { placeId: string }) {
 
   const src = `/frames/google-rating?place=${encodeURIComponent(placeId)}&lang=${encodeURIComponent(locale)}`
   // Collapsed (h-0, clipped) until Google confirms the load, so a failure never shifts the page.
+  // The wrapper keeps the rating's height while the frame is lifted over the page for the dialog.
   return (
     <div
       className={state === 'loaded' ? '-ml-3 pt-2' : 'h-0 overflow-hidden'}
       aria-hidden={state !== 'loaded'}
     >
-      <iframe
-        ref={frameRef}
-        src={src}
-        title="Google Maps rating"
-        className="block w-full max-w-[500px] border-0"
-        style={{ height: state === 'loaded' ? height : 120, colorScheme: 'light' }}
-      />
+      <div style={state === 'loaded' ? { height } : undefined}>
+        <iframe
+          ref={frameRef}
+          src={src}
+          title="Google Maps rating"
+          className={dialogOpen
+            ? 'fixed inset-0 z-[1000] block h-screen w-screen border-0'
+            : 'block w-full max-w-[500px] border-0'}
+          style={{ height: dialogOpen ? undefined : state === 'loaded' ? height : 120, colorScheme: 'light' }}
+        />
+      </div>
     </div>
   )
 }
