@@ -77,6 +77,8 @@ export interface SiteProps {
   features?: string[]
   /** Guests may book part of a sunbed unit (a SunbedGroup), not just the whole unit. */
   partialGroupBookingEnabled?: boolean
+  /** Site.googlePlaceId — the linked Google Maps listing (id only; rating is rendered live on the guest page). */
+  googlePlaceId?: string | null
   /** Readiness of the site's EFFECTIVE payment provider (server-computed, token-free). */
   /** The owner can take payments / go live (has a plan); false = not subscribed. */
   canTakePayments?: boolean

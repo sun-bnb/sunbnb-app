@@ -27,6 +27,7 @@ import {
   deleteSite,
   setSiteStatus,
   setPartialGroupBooking,
+  setGooglePlaceId,
   setPaymentProvider,
   checkSlug,
   generateSlug,
@@ -886,5 +887,49 @@ describe('saveSlug', () => {
     expect(res.status).toBe('error')
     expect(res.errors?.[0]).toContain('at least 3')
     expect(vi.mocked(prisma.site.update)).not.toHaveBeenCalled()
+  })
+})
+
+// ─── setGooglePlaceId ───────────────────────────────────────────────────────
+
+describe('setGooglePlaceId', () => {
+  const VALID = 'ChIJN1t_tDeuEmsRUsoyG83frY4'
+
+  it('rejects a non-owner without writing', async () => {
+    const res = await setGooglePlaceId({ id: SITE_ID, googlePlaceId: VALID })
+    expect(res.status).toBe('error')
+    expect(mockRequireSiteOwner).toHaveBeenCalledWith(SITE_ID)
+    expect(vi.mocked(prisma.site.update)).not.toHaveBeenCalled()
+  })
+
+  it('refuses a malformed place id', async () => {
+    authorizeOwner()
+    for (const bad of ['', 'not a place id', 'x'.repeat(500), '<script>']) {
+      const res = await setGooglePlaceId({ id: SITE_ID, googlePlaceId: bad })
+      expect(res.status).toBe('error')
+    }
+    expect(vi.mocked(prisma.site.update)).not.toHaveBeenCalled()
+  })
+
+  it('saves a valid place id for the owner', async () => {
+    authorizeOwner()
+    vi.mocked(prisma.site.update).mockResolvedValue({} as any)
+    const res = await setGooglePlaceId({ id: SITE_ID, googlePlaceId: VALID })
+    expect(res.status).toBe('ok')
+    expect(vi.mocked(prisma.site.update)).toHaveBeenCalledWith({
+      where: { id: SITE_ID },
+      data: { googlePlaceId: VALID },
+    })
+  })
+
+  it('null clears the link', async () => {
+    authorizeOwner()
+    vi.mocked(prisma.site.update).mockResolvedValue({} as any)
+    const res = await setGooglePlaceId({ id: SITE_ID, googlePlaceId: null })
+    expect(res.status).toBe('ok')
+    expect(vi.mocked(prisma.site.update)).toHaveBeenCalledWith({
+      where: { id: SITE_ID },
+      data: { googlePlaceId: null },
+    })
   })
 })

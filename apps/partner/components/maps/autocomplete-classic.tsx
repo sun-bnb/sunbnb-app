@@ -2,7 +2,15 @@ import React, { useRef, useCallback, useEffect } from 'react'
 import { useMapsLibrary } from '@vis.gl/react-google-maps'
 
 interface Props {
-  onPlaceSelect: (place: google.maps.places.PlaceResult | null) => void
+  onPlaceSelect?: (place: google.maps.places.PlaceResult | null) => void
+  /**
+   * Listing-picker mode: restrict suggestions to businesses and report ONLY the
+   * place ID (no fetchFields — the id is on the prediction, so no billable Place
+   * Details fields are requested). Takes precedence over `onPlaceSelect`.
+   */
+  onPlaceIdSelect?: (placeId: string) => void
+  /** Bias suggestions toward a point (listing-picker mode). */
+  biasCenter?: { lat: number; lng: number }
 }
 
 // Inject global styles for the autocomplete web component
@@ -75,10 +83,12 @@ function ensureStyles() {
   document.head.appendChild(style)
 }
 
-export const PlaceAutocompleteClassic = ({onPlaceSelect}: Props) => {
+export const PlaceAutocompleteClassic = ({ onPlaceSelect, onPlaceIdSelect, biasCenter }: Props) => {
   const acRef = useRef<google.maps.places.PlaceAutocompleteElement | null>(null)
-  const onPlaceSelectRef = useRef(onPlaceSelect)
-  onPlaceSelectRef.current = onPlaceSelect
+  const onPlaceSelectRef = useRef<NonNullable<Props['onPlaceSelect']>>(() => {})
+  onPlaceSelectRef.current = onPlaceSelect ?? (() => {})
+  const onPlaceIdSelectRef = useRef(onPlaceIdSelect)
+  onPlaceIdSelectRef.current = onPlaceIdSelect
 
   // Ensure places library is loaded so the web component registers
   const places = useMapsLibrary('places')
@@ -92,7 +102,18 @@ export const PlaceAutocompleteClassic = ({onPlaceSelect}: Props) => {
     if (!el) return
     acRef.current = el
 
+    if (onPlaceIdSelectRef.current) {
+      el.includedPrimaryTypes = ['establishment']
+      if (biasCenter) el.locationBias = biasCenter
+    }
+
     const handler = async (event: any) => {
+      if (onPlaceIdSelectRef.current) {
+        const picked = event.placePrediction?.placeId ?? event.place?.id
+        if (typeof picked === 'string' && picked) onPlaceIdSelectRef.current(picked)
+        if (document.activeElement instanceof HTMLElement) document.activeElement.blur()
+        return
+      }
       // New API: gmp-select event with placePrediction
       if (event.placePrediction) {
         const place = event.placePrediction.toPlace()
@@ -127,7 +148,7 @@ export const PlaceAutocompleteClassic = ({onPlaceSelect}: Props) => {
 
     el.addEventListener('gmp-placeselect', handler as EventListener)
     el.addEventListener('gmp-select', handler as EventListener)
-  }, [])
+  }, [biasCenter])
 
   if (!places) return null
 

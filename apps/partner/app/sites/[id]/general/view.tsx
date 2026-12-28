@@ -45,8 +45,10 @@ import type { ReadinessStatus } from '@repo/data/payment-providers/readiness'
 import { trackOnce } from '@/components/Analytics'
 import MapHandler from '@/components/maps/map-handler'
 import { CustomMapControl } from '@/components/maps/map-control'
+import { PlaceAutocompleteClassic } from '@/components/maps/autocomplete-classic'
 import {
   saveGeneral,
+  setGooglePlaceId,
   deleteSite,
   setSiteStatus,
   setPartialGroupBooking,
@@ -373,6 +375,9 @@ export default function GeneralView() {
   const [selectedPlace, setSelectedPlace] =
     useState<google.maps.places.PlaceResult | null>(null)
 
+  const [googlePlaceId, setGooglePlaceIdState] = useState<string | null>(site.googlePlaceId ?? null)
+  const [placeIdError, setPlaceIdError] = useState(false)
+  const [placeIdBusy, setPlaceIdBusy] = useState(false)
   const [name, setName] = useState(site.name || '')
   const [siteType, setSiteType] = useState(site.type ?? 'paid')
   const [price, setPrice] = useState(site.price?.toString() || '')
@@ -399,6 +404,25 @@ export default function GeneralView() {
   const [layoutLockedReason, setLayoutLockedReason] = useState<string | null>(null)
   // Layout mode lock is based on map-placed items only; pool seats (status:'pool') don't count
   const layoutLocked = (site.inventoryItems?.filter(i => i.status !== 'pool').length ?? 0) > 0
+
+  // Google listing: a discrete pick saved by its own action (not the debounced general autosave).
+  const linkGooglePlace = useCallback(async (next: string | null) => {
+    setPlaceIdBusy(true)
+    setPlaceIdError(false)
+    try {
+      const result = await setGooglePlaceId({ id: site.id!, googlePlaceId: next })
+      if (result.status === 'ok') setGooglePlaceIdState(next)
+      else setPlaceIdError(true)
+    } catch {
+      setPlaceIdError(true)
+    } finally {
+      setPlaceIdBusy(false)
+    }
+  }, [site.id])
+  const placeBias = useMemo(
+    () => ({ lat: Number(site.locationLat), lng: Number(site.locationLng) }),
+    [site.locationLat, site.locationLng],
+  )
 
   const debounceRef = useRef<NodeJS.Timeout | null>(null)
   const savedTimerRef = useRef<NodeJS.Timeout | null>(null)
@@ -673,6 +697,48 @@ export default function GeneralView() {
             </SafeMap>
           </SafeAPIProvider>
         </div>
+      </div>
+
+      {/* Google listing — id only; guests see the live Google rating on the venue page */}
+      <div className="mb-5">
+        <h3 className="text-sm font-medium text-gray-700 mb-2">{t('googleListing')}</h3>
+        <p className="text-xs text-gray-500 mb-3">{t('googleListingDesc')}</p>
+        {googlePlaceId ? (
+          <div className="flex flex-wrap items-center gap-3">
+            <div className="flex items-center gap-2 px-3 py-2 rounded-sm text-sm bg-green-50 border border-green-200 text-green-700">
+              <CheckCircleIcon fontSize="small" />
+              <span>{t('googleListingLinked')}</span>
+            </div>
+            <a
+              href={`https://www.google.com/maps/place/?q=place_id:${encodeURIComponent(googlePlaceId)}`}
+              target="_blank"
+              rel="noopener noreferrer"
+              className="text-sm text-blue-600 underline underline-offset-2"
+            >
+              {t('googleListingView')}
+            </a>
+            <button
+              type="button"
+              className="btn-ghost"
+              disabled={placeIdBusy}
+              onClick={() => linkGooglePlace(null)}
+            >
+              {t('googleListingRemove')}
+            </button>
+          </div>
+        ) : (
+          <div role="group" aria-label={t('googleListingSearch')} className="max-w-md">
+            <SafeAPIProvider apiKey={apiKey}>
+              <PlaceAutocompleteClassic
+                onPlaceIdSelect={(id) => { void linkGooglePlace(id) }}
+                biasCenter={placeBias}
+              />
+            </SafeAPIProvider>
+          </div>
+        )}
+        {placeIdError && (
+          <p role="status" className="mt-2 text-xs text-red-600">{t('googleListingError')}</p>
+        )}
       </div>
 
       {/* Row 3: functional groups, two columns from lg (left first when stacked) */}

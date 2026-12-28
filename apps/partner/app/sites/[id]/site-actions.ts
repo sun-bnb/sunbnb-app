@@ -6,6 +6,7 @@ import { requireSiteOwner } from '@/lib/auth-helpers'
 import { isValidSiteStatus } from '@/lib/validation'
 import prisma from '@repo/data/PrismaCient'
 import { getEffectiveSubscriptionForUser } from '@repo/data/subscription'
+import { isGooglePlaceId } from '@repo/data/google-place-id'
 import { deriveTimeZoneFromCoords } from '@repo/data/site-day'
 import { resolveBrandRender } from '@repo/data/brand-manifest'
 import { createSiteWithCode } from '@/lib/site-create'
@@ -351,6 +352,32 @@ export async function setPartialGroupBooking(siteId: string, enabled: boolean) {
 
   revalidatePath('/sites')
   return { status: 'ok', partialGroupBookingEnabled: enabled }
+}
+
+// ─── Set Google Place ID ────────────────────────────────────────────────────
+
+/**
+ * Link (or, with `null`, unlink) the venue's Google Maps listing. We store ONLY
+ * the place ID — Google's terms forbid persisting rating/name/address — and the
+ * guest page renders the live rating from it. Its own action, not a
+ * `saveGeneral` field: this is a discrete pick, not debounced text autosave.
+ */
+export async function setGooglePlaceId(input: { id: string; googlePlaceId: string | null }) {
+  const { error } = await requireSiteOwner(input.id)
+  if (error) return { status: 'error', errors: [error] }
+
+  const value = input.googlePlaceId
+  if (value !== null && !isGooglePlaceId(value)) {
+    return { status: 'error', errors: ['Invalid Google place ID'] }
+  }
+
+  await prisma.site.update({
+    where: { id: input.id },
+    data: { googlePlaceId: value },
+  })
+
+  revalidatePath('/sites')
+  return { status: 'ok' }
 }
 
 // ─── Set Payment Provider ───────────────────────────────────────────────────
