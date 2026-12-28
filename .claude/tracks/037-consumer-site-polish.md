@@ -46,10 +46,12 @@ Google terms that drove the rating decision (read 2026-12-28, not legal advice):
 
 ## Resume here
 
-- **Next action:** demo content for the venues visible in test discovery (founder request
-  2026-12-28): good free-licence photos (cover + gallery), amenities, address, menu, and a Google
-  place ID of a real nearby beach place per venue; record photo sources in
-  `037-demo-photo-credits.md`. P1–P4 are built, committed and (see Log) pushed / promoted to test.
+- **Next action:** founder review of test.sunbnb.app — P1–P4 and the demo content are on test
+  (promoted 2026-12-28). Then decide the open items below; item 5 (discovery sort/filters) still
+  needs discussion and item 6 is the backlog. Demo content (test DB only): 9 active venues got
+  amenities, address, Google place ID, 53 gallery photos, 23 menu items (Brisa Marina, La Playa
+  Digital), 9 rental items, sensible opening hours; sources in `037-demo-photo-credits.md`. The
+  throwaway scripts that built it were in the session scratchpad and are not in the repo.
 - **Open with the founder:** (1) published cancellation policy says no refund within 24h, but
   `cancelReservation` / `user.cancel` apply no time check, and the user app has no guest-facing
   cancel button for sunbed reservations; venue page and FAQ repeat the policy wording. (2)
@@ -154,6 +156,11 @@ Google terms that drove the rating decision (read 2026-12-28, not legal advice):
 
 ## Log
 
+- 2026-12-28 — Promoted to test. Demo content written to the test DB. Found on test: venue
+  opening hours were formatted in the runtime zone although stored as UTC wall-clock times, so
+  server HTML and browser disagreed (React #418) for any visitor outside UTC; fixed with
+  `formatWallClockTime`. `Reservation.tsx` / `SunbedSelection.tsx` still read those hours with
+  local `getHours()` (hour-mode windows shift by the viewer's offset) — not fixed.
 - 2026-12-28 — P3 and P4 built, browser-checked per surface and committed; founder asked to push,
   promote to test and then build demo content.
 - 2026-12-28 — P1 built and committed (7fb951c4, 7e2de91b, b5ac82af, 26e99894). P2 built and
