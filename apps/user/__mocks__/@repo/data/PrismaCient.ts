@@ -40,6 +40,15 @@ const prisma = {
     findFirst: vi.fn(),
     findMany: vi.fn(),
   },
+  // Venue gallery extras (track 037 P3b).
+  siteImage: {
+    findMany: vi.fn(),
+    create: vi.fn(),
+    update: vi.fn(),
+    delete: vi.fn(),
+    deleteMany: vi.fn(),
+    count: vi.fn(),
+  },
   site: {
     findUnique: vi.fn(),
     findFirst: vi.fn(),

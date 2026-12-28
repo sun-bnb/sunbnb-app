@@ -97,6 +97,8 @@
     "./viva/refs": "./src/viva/refs.ts",
     "./payment-refs": "./src/payment-refs.ts",
     "./google-place-id": "./src/google-place-id.ts",
+    "./site-amenities": "./src/site-amenities.ts",
+    "./site-address": "./src/site-address.ts",
     "./payment-providers": "./src/payment-providers/index.ts",
     "./payment-providers/types": "./src/payment-providers/types.ts",
     "./payment-providers/availability": "./src/payment-providers/availability.ts",
@@ -321,6 +323,12 @@
       ],
       "google-place-id": [
         "./src/google-place-id.ts"
+      ],
+      "site-amenities": [
+        "./src/site-amenities.ts"
+      ],
+      "site-address": [
+        "./src/site-address.ts"
       ],
       "payment-providers": [
         "./src/payment-providers/index.ts"

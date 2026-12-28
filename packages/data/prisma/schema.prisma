@@ -361,6 +361,13 @@ model Site {
   /// place ID to be kept indefinitely, but not rating / review count, which the consumer venue page
   /// renders live through the Places UI Kit from this ID. Nullable: no listing linked.
   googlePlaceId              String?                  @map("google_place_id")
+  /// The VENUE's postal address, typed by the partner in site settings. Never prefilled from Google
+  /// Places (its terms forbid storing it) nor from `PartnerAccount` (that is the legal entity's
+  /// address, not the venue's). `addressCountry` is ISO 3166-1 alpha-2 (`src/site-address.ts`).
+  addressStreet              String?                  @map("address_street")
+  addressPostalCode          String?                  @map("address_postal_code")
+  addressCity                String?                  @map("address_city")
+  addressCountry             String?                  @map("address_country")
   noShowDeadlineMinutes      Int?                     @map("no_show_deadline_minutes")
   features                   String[]                 @default(["sunbeds"])
   /// Sunbed reservations are unit-granular by default: a guest books a whole
@@ -428,6 +435,7 @@ model Site {
   assistantConversations AssistantConversation[]
   assistantActions       AssistantAction[]
   assistantUploads       AssistantUpload[]
+  images                 SiteImage[]
 
   @@index([coords], map: "site_coords_idx", type: Gist)
 }
@@ -2219,4 +2227,21 @@ model PaymentAttempt {
   @@index([status, updatedAt])
   @@index([kind, entityId])
   @@map("payment_attempt")
+}
+
+/// A venue's EXTRA photos. `Site.image` stays the cover; the gallery is the cover followed by these
+/// ordered by `position`. Track 037 P3b.
+model SiteImage {
+  id        String   @id @default(cuid())
+  siteId    String   @map("site_id")
+  site      Site     @relation(fields: [siteId], references: [id], onDelete: Cascade)
+  url       String
+  width     Int?
+  height    Int?
+  position  Int      @default(0)
+  alt       String?
+  createdAt DateTime @default(now()) @map("created_at")
+
+  @@index([siteId, position])
+  @@map("site_image")
 }
