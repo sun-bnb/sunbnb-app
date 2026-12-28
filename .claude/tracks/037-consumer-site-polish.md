@@ -46,16 +46,19 @@ Google terms that drove the rating decision (read 2026-12-28, not legal advice):
 
 ## Resume here
 
-- **Next action:** P3b per `037-p3b-design.md`: T1 (data-dev: `SiteImage` table, four address
-  columns, `@repo/data/site-amenities` + `site-address`) is running; then T2 partner-dev and T3
-  user-dev in parallel, then a joint browser check. P3a is committed (b50a4c61).
-- **Open with the founder:** (1) the published cancellation policy says no refund within 24h but
-  `cancelReservation` / `user.cancel` apply no time check; the venue page "Good to know" repeats
-  the policy wording — keep, cut to a link, or change the code. (2) Maps-project decision below
-  (needs the Google account that owns the current Maps key). (3) `cd packages/data && npm run
-  migrate:test` before any push of `main`. (4) After the first test deploy, check
-  `https://test.sunbnb.app/robots.txt` says `Disallow: /`. (5) Partner "Google listing" picker
-  has never run in a browser.
+- **Next action:** demo content for the venues visible in test discovery (founder request
+  2026-12-28): good free-licence photos (cover + gallery), amenities, address, menu, and a Google
+  place ID of a real nearby beach place per venue; record photo sources in
+  `037-demo-photo-credits.md`. P1–P4 are built, committed and (see Log) pushed / promoted to test.
+- **Open with the founder:** (1) published cancellation policy says no refund within 24h, but
+  `cancelReservation` / `user.cancel` apply no time check, and the user app has no guest-facing
+  cancel button for sunbed reservations; venue page and FAQ repeat the policy wording. (2)
+  Maps-project decision below (needs the Google account that owns the current Maps key) — until
+  then the Google rating renders nothing. (3) `/reservations/[id]/pass` (QR pass) is not linked
+  from the UI. (4) `/tos` says the operator is registered in Finland while Settings name Sunbnb
+  España SL. (5) The cover upload still posts the raw file (EXIF kept) and has no error state.
+  (6) All new ES/FI copy is first-pass. (7) Check `https://test.sunbnb.app/robots.txt` says
+  `Disallow: /`.
 - **P2 state (2026-12-28): built, committed (303d6317, 0aedc18f).** Root cause of the empty pages: `app/app.tsx`
   kept the page in state filled by an effect, so NO route had content in server HTML. Now
   `chromeForPath` (`app/app-chrome.ts`) picks the wrapper during render and the server session is
@@ -139,10 +142,10 @@ Google terms that drove the rating decision (read 2026-12-28, not legal advice):
   the `<title>` as text, no JSON-LD, `/sitemap.xml` and `/robots.txt` are 404. Scope: `sitemap.ts`,
   `robots.ts`, canonical URLs, `LocalBusiness` / `BreadcrumbList` JSON-LD on venue pages, check that
   venue pages server-render their content.
-- **P3 Richer venue page** — *P3a done 2026-12-28 (b50a4c61); P3b in progress (`037-p3b-design.md`)*. Photo gallery, labelled amenities, address + directions
+- **P3 Richer venue page** — *done 2026-12-28: P3a b50a4c61; P3b d8607d16 (data), d24d215a (user), 2e758ef4 (partner)*. Photo gallery, labelled amenities, address + directions
   link, cancellation / weather policy before booking, menu preview (today only after booking),
   share button, footer on the venue page.
-- **P4 Trust layer** — *backlog*. FAQ and contact pages, full footer everywhere, "booked N times"
+- **P4 Trust layer** — *done 2026-12-28 (f043e201)*. FAQ and contact pages, full footer everywhere, "booked N times"
   from our own reservations. No testimonials or user counters until the numbers are real.
 - **P5 Discovery** — *deferred, needs discussion*. Sort (distance / price), amenity filters,
   "available on date" filter using real per-sunbed availability.
@@ -151,6 +154,8 @@ Google terms that drove the rating decision (read 2026-12-28, not legal advice):
 
 ## Log
 
+- 2026-12-28 — P3 and P4 built, browser-checked per surface and committed; founder asked to push,
+  promote to test and then build demo content.
 - 2026-12-28 — P1 built and committed (7fb951c4, 7e2de91b, b5ac82af, 26e99894). P2 built and
   verified locally.
 - 2026-12-28 — Track created from a brainstorm. Surveyed mysunbed.com and inventoried `apps/user`;
