@@ -84,7 +84,7 @@ export default async function RootLayout({
             <GlobalStyles styles="@layer theme, base, mui, components, utilities;" />
             {isImpersonating && <ImpersonationBanner email={impersonatingUser?.email} />}
             <FlagsProvider value={flags}>
-              <NextAuthProvider>
+              <NextAuthProvider session={session}>
                 <NextIntlClientProvider messages={messages}>
                   <App>
                     {children}
