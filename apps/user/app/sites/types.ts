@@ -10,6 +10,8 @@ export interface SiteProps {
   imageHeight?: number | null
   type?: string | null
   description?: string | null
+  /** Site.googlePlaceId (track 037) — drives the Google rating element. */
+  googlePlaceId?: string | null
   distance?: number | null
   price?: number | null
   itemCount?: number

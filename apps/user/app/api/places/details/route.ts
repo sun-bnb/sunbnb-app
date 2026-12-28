@@ -6,9 +6,7 @@
  */
 
 import { NextRequest } from "next/server"
-
-/** Google Place IDs are alphanumeric with underscores/dashes, typically < 300 chars. */
-const PLACE_ID_PATTERN = /^[A-Za-z0-9_-]{1,300}$/
+import { isGooglePlaceId } from "@repo/data/google-place-id"
 
 export async function GET(request: NextRequest) {
   const apiKey = process.env.GOOGLE_MAPS_API_KEY as string
@@ -19,7 +17,7 @@ export async function GET(request: NextRequest) {
     return Response.json({ error: 'placeId parameter is required' }, { status: 400 })
   }
 
-  if (!PLACE_ID_PATTERN.test(placeId)) {
+  if (!isGooglePlaceId(placeId)) {
     return Response.json({ error: 'Invalid placeId format' }, { status: 400 })
   }
 

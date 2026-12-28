@@ -22,6 +22,8 @@ import {
   useGetAvailabilityBySiteAndTimeRangeQuery,
 } from '@/store/features/api/apiSlice'
 
+import GoogleRating from '@/components/site/GoogleRating'
+import { shouldShowGoogleRating } from '@/app/sites/googleRatingGate'
 import BookingSurface from '@/components/booking/BookingSurface'
 import { useRouter, usePathname } from 'next/navigation'
 import { CookieConsent } from '@repo/ui/cookie-consent'
@@ -217,6 +219,9 @@ export default function SiteView({ site, apiKey, brand, initialAvailableCount }:
               }
             </div>
           </div>
+          {shouldShowGoogleRating(site.googlePlaceId, !!brand) && (
+            <GoogleRating placeId={site.googlePlaceId} apiKey={apiKey} />
+          )}
           <div className={`pt-2 text-sm leading-relaxed ${brand ? 'mt-2' : 'text-gray-600'}`}>
             { site.description }
           </div>
