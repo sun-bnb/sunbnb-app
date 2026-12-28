@@ -56,9 +56,18 @@ const nextConfig = {
           { key: 'Content-Security-Policy', value: 'frame-ancestors *' },
         ],
       },
-      // Everything except /embed keeps the strict no-framing posture.
+      // The Google rating frame (track 037) is embedded by our own venue page only.
       {
-        source: '/((?!embed).*)',
+        source: '/frames/:path*',
+        headers: [
+          ...baseSecurity,
+          { key: 'X-Frame-Options', value: 'SAMEORIGIN' },
+          { key: 'Content-Security-Policy', value: "frame-ancestors 'self'" },
+        ],
+      },
+      // Everything except /embed and /frames keeps the strict no-framing posture.
+      {
+        source: '/((?!embed|frames).*)',
         headers: [
           { key: 'X-Frame-Options', value: 'DENY' },
           ...baseSecurity,

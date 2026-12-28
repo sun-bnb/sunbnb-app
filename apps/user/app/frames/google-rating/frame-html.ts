@@ -1,0 +1,93 @@
+import { isGooglePlaceId } from '@repo/data/google-place-id'
+
+/** postMessage `type` the frame sends to the venue page (same origin only). */
+export const RATING_FRAME_MESSAGE = 'sunbnb:google-rating'
+
+const LANG_PATTERN = /^[a-z]{2}$/
+/** Browser API keys are URL-safe; anything else is not interpolated into the page. */
+const API_KEY_PATTERN = /^[A-Za-z0-9_-]{20,100}$/
+
+/**
+ * The key the rating frame loads Maps with. Track 037: Places UI Kit must be enabled on the key's
+ * Cloud project, and the project that owns the map key (and its cloud map style) is not one we
+ * can administer — so the rating may use its own key. A page loads Maps once, with one key, which
+ * is why the rating lives in a frame at all.
+ */
+export function ratingFrameKey(env: Record<string, string | undefined> = process.env): string | null {
+  const key = env.NEXT_PUBLIC_GOOGLE_PLACES_UI_KIT_KEY || env.NEXT_PUBLIC_GOOGLE_MAPS_CLIENT_KEY || ''
+  return API_KEY_PATTERN.test(key) ? key : null
+}
+
+/**
+ * Self-contained document for the rating frame, or null when the inputs are not usable. No React:
+ * the frame holds one Google web component and reports `loaded` (with its height) or `failed` to
+ * the parent, which keeps the frame collapsed until `loaded`.
+ */
+export function buildRatingFrameHtml(placeId: unknown, lang: unknown, apiKey: string | null): string | null {
+  if (!isGooglePlaceId(placeId) || !apiKey) return null
+  const language = typeof lang === 'string' && LANG_PATTERN.test(lang) ? lang : 'en'
+  // JSON.stringify + the validated patterns above: nothing here can close the script element.
+  const config = JSON.stringify({ placeId, type: RATING_FRAME_MESSAGE })
+  const src =
+    `https://maps.googleapis.com/maps/api/js?key=${apiKey}&v=weekly&loading=async` +
+    `&language=${language}&callback=__ratingInit`
+  return `<!doctype html>
+<html lang="${language}">
+<head>
+<meta charset="utf-8">
+<meta name="robots" content="noindex">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Google rating</title>
+<style>
+  html, body { margin: 0; padding: 0; background: transparent; overflow: hidden; }
+  body { font-family: system-ui, -apple-system, 'Segoe UI', sans-serif; }
+  gmp-place-details-compact {
+    border: none;
+    color-scheme: light;
+    --gmp-mat-color-surface: transparent;
+    --gmp-mat-color-on-surface: #4b5563;
+    --gmp-mat-color-on-surface-variant: #6b7280;
+    --gmp-mat-font-family: system-ui, -apple-system, 'Segoe UI', sans-serif;
+  }
+</style>
+</head>
+<body>
+<div id="host"></div>
+<script>
+(function () {
+  var cfg = ${config};
+  var done = false;
+  function send(state, height) {
+    try { parent.postMessage({ type: cfg.type, state: state, height: height || 0 }, location.origin); } catch (e) {}
+  }
+  function fail() { if (!done) { done = true; send('failed'); } }
+  window.gm_authFailure = fail;
+  window.__ratingInit = function () {
+    google.maps.importLibrary('places').then(function () {
+      var el = document.createElement('gmp-place-details-compact');
+      el.setAttribute('orientation', 'horizontal');
+      var request = document.createElement('gmp-place-details-place-request');
+      request.setAttribute('place', cfg.placeId);
+      var attribution = document.createElement('gmp-place-attribution');
+      attribution.setAttribute('light-scheme-color', 'gray');
+      attribution.setAttribute('dark-scheme-color', 'white');
+      el.append(request, document.createElement('gmp-place-rating'), attribution);
+      function report() {
+        if (done) return;
+        send('loaded', Math.ceil(el.getBoundingClientRect().height));
+      }
+      el.addEventListener('gmp-load', function () {
+        report();
+        if (window.ResizeObserver) new ResizeObserver(report).observe(el);
+      });
+      el.addEventListener('gmp-error', fail);
+      document.getElementById('host').replaceChildren(el);
+    }).catch(fail);
+  };
+  setTimeout(function () { if (!document.querySelector('gmp-place-details-compact')) fail(); }, 15000);
+})();
+</script>
+<script async src="${src}" onerror="window.gm_authFailure && window.gm_authFailure()"></script>
+</body>
+</html>`
+}

@@ -80,7 +80,16 @@ Google terms that drove the rating decision (read 2026-12-28, not legal advice):
   ['establishment']` may be rejected, fall back to unrestricted. User:
   `components/site/GoogleRating.tsx` on `sites/[id]/view.tsx` (not on branded pages), verified in a
   browser against the new project's key with a test place ID on local Brisa Marina (since cleared).
-- **Key/project decision (open):** the venue page loads Maps once, with one key, and the maps use
+- **Rating key (2026-12-28, resolved by a frame):** the rating now renders in a same-origin frame,
+  `apps/user/app/frames/google-rating/route.ts` (+ `frame-html.ts`), which loads Maps with
+  `NEXT_PUBLIC_GOOGLE_PLACES_UI_KIT_KEY` (the `sunbnb-519108` key; falls back to the map key).
+  `GoogleRating.tsx` embeds it and listens for a `sunbnb:google-rating` postMessage (loaded +
+  height / failed). The venue page keeps the old map key and map style untouched. The env var is
+  set in `apps/user/.env.local` and on Vercel for Preview (all branches); NOT on Production — set
+  it there before the rating can show on sunbnb.app. The project that owns the old map key is in a
+  Google account not signed in to the founder's Chrome; `sunbnb-447011` (refactory.fi account) is
+  NOT it — Places UI Kit + EEA terms were enabled there by mistake, harmless, no traffic.
+- **Key/project decision (superseded by the frame above):** the venue page loads Maps once, with one key, and the maps use
   map ID `7a0196a7ba317ea5`, which belongs to the OLD Cloud project. Either enable Places UI Kit on
   the old project (recommended; nothing in the app changes) or move the user app to `sunbnb-519108`
   (recreate the map ID + style, change `mapId` in `app/sites/view.tsx` and

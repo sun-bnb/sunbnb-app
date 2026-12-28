@@ -43,6 +43,7 @@ impersonation: `/api/auth/impersonate` (single-use signed token) + `/api/auth/en
 | `/tabs/[tabId]/receipt` | Dine-in tab receipt | Public |
 | `/table-reservations/[id]` | Table reservation detail + deposit return/poll | Mixed |
 | `/embed/[restaurantId]` | Embeddable restaurant booking widget | Public |
+| `/frames/google-rating` | Same-origin frame for the Places UI Kit rating (`NEXT_PUBLIC_GOOGLE_PLACES_UI_KIT_KEY`, track 037) | Public |
 | `/reservations` | User's reservations — Active/History tabs | Auth |
 | `/reservations/[id]` | Reservation detail — swipeable confirmation + F&B menu | Mixed |
 | `/reservations/[id]/pass` | QR ticket pass — printable | Mixed |

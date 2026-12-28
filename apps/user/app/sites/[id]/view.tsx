@@ -240,7 +240,7 @@ export default function SiteView({ site, apiKey, brand, initialAvailableCount, c
             ) : null}
           </div>
           {shouldShowGoogleRating(site.googlePlaceId, !!brand) && (
-            <GoogleRating placeId={site.googlePlaceId} apiKey={apiKey} />
+            <GoogleRating placeId={site.googlePlaceId} />
           )}
           <div className={`pt-2 text-sm leading-relaxed ${brand ? 'mt-2' : 'text-gray-600'}`}>
             { site.description }
