@@ -25,6 +25,10 @@ import {
 import GoogleRating from '@/components/site/GoogleRating'
 import { shouldShowGoogleRating } from '@/app/sites/googleRatingGate'
 import BookingSurface from '@/components/booking/BookingSurface'
+import ShareButton from '@/components/site/ShareButton'
+import SiteFooter from '@/components/SiteFooter'
+import { Amenities, Location, GoodToKnow, MenuPreview } from '@/components/site/VenueSections'
+import type { MenuPreviewProduct } from '@/app/sites/venue-content'
 import { useRouter, usePathname } from 'next/navigation'
 import { CookieConsent } from '@repo/ui/cookie-consent'
 import { trackViewItem } from '@/app/analytics/track'
@@ -49,7 +53,16 @@ export interface SiteViewBrand {
   logoUrl?: string | null
 }
 
-export default function SiteView({ site, apiKey, brand, initialAvailableCount }: { site: SiteProps, apiKey: string, brand?: SiteViewBrand, initialAvailableCount?: number }) {
+export default function SiteView({ site, apiKey, brand, initialAvailableCount, canonicalUrl, menuProducts }: {
+  site: SiteProps
+  apiKey: string
+  brand?: SiteViewBrand
+  initialAvailableCount?: number
+  /** Standard page only: absolute canonical URL for the share button. */
+  canonicalUrl?: string
+  /** Standard page only: active, in-stock products when the venue sells F&B in the app. */
+  menuProducts?: MenuPreviewProduct[]
+}) {
 
   const router = useRouter()
   const pathname = usePathname()
@@ -121,6 +134,7 @@ export default function SiteView({ site, apiKey, brand, initialAvailableCount }:
   const whMaxHeight = weekDaysOpen ? 'max-h-[260px]' : 'max-h-[100px]'
 
   const t = useTranslations('SiteView')
+  const hasMenu = !brand && (menuProducts?.length ?? 0) > 0
 
   return (
     <div className={`mx-auto max-w-6xl min-h-screen ${brand ? '' : 'bg-cream pt-[80px]'}`}
@@ -205,19 +219,25 @@ export default function SiteView({ site, apiKey, brand, initialAvailableCount }:
                   </div>
               }
             </div>
-            <div className="flex gap-1">
-              {
-                (site.services || []).map(service => {
-                  return (
-                    <div key={`service-${service}`} className={brand ? 'border border-white/30 rounded-md px-1 py-px text-white/80' : 'border border-gray-200 rounded-md px-1 py-px text-gray-500'}>
-                      <div className="-mt-px">
-                        { serviceIcons[service] }
+            {brand ? (
+              <div className="flex gap-1">
+                {
+                  (site.services || []).map(service => {
+                    return (
+                      <div key={`service-${service}`} className="border border-white/30 rounded-md px-1 py-px text-white/80">
+                        <div className="-mt-px">
+                          { serviceIcons[service] }
+                        </div>
                       </div>
-                    </div>
-                  )
-                })
-              }
-            </div>
+                    )
+                  })
+                }
+              </div>
+            ) : canonicalUrl ? (
+              // Standard page: amenities are listed with labels below, so the
+              // compact icons give way to the share button.
+              <ShareButton url={canonicalUrl} title={site.name || ''} />
+            ) : null}
           </div>
           {shouldShowGoogleRating(site.googlePlaceId, !!brand) && (
             <GoogleRating placeId={site.googlePlaceId} apiKey={apiKey} />
@@ -264,7 +284,17 @@ export default function SiteView({ site, apiKey, brand, initialAvailableCount }:
               </span>
             </Divider>
           </div>
+          {!brand && (
+            <>
+              <Amenities services={site.services} />
+              {hasMenu && <MenuPreview products={menuProducts!} />}
+              <Location site={site} />
+              <GoodToKnow hasMenu={hasMenu} />
+            </>
+          )}
         </div>
+        {/* Mobile footer sits above the booking bar's spacer; desktop gets a full-width one below. */}
+        {!brand && <SiteFooter className="lg:hidden px-3 pt-6 pb-4" />}
         </div>
         {/* The booking funnel: sticky sidebar at lg, fixed drawer below it. */}
         <BookingSurface
@@ -273,6 +303,7 @@ export default function SiteView({ site, apiKey, brand, initialAvailableCount }:
           theme={brand ? { background: brand.bgColor, foreground: brand.fgColor } : undefined}
         />
       </div>
+      {!brand && <SiteFooter className="hidden lg:block px-6 pt-8 pb-10" />}
     </div>
   );
 

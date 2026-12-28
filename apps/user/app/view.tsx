@@ -29,6 +29,7 @@ import { useEffect, useRef, type CSSProperties, type ReactNode } from 'react'
 import { fraunces as display } from '@/fonts/fraunces'
 import SearchBar from '@/components/search/search-bar'
 import BeachStage from '@/components/landing/beach-stage'
+import SiteFooter from '@/components/SiteFooter'
 import sunbnbHorizontalBlack from './sunbnb-horizontal-black.png'
 import sunbnbWordmark from './sunbnb-wordmark-black.png'
 
@@ -365,22 +366,12 @@ export default function HomeView({ businessEntity }: { businessEntity: BusinessE
         </div>
 
         {/* extra bottom room: the docked search is fixed over the page bottom */}
-        <footer className="mx-auto max-w-6xl px-5 pb-32 pt-10 md:px-8 md:pb-36 md:pt-14">
-          <div className="flex flex-col gap-5 border-t border-[rgba(253,246,230,0.14)] pt-8 sm:flex-row sm:items-center sm:justify-between">
-            <Image src={sunbnbHorizontalBlack} alt="Sunbnb" className="w-[96px] opacity-70 invert" />
-            <nav className="flex flex-wrap gap-x-6 gap-y-2 text-[13px] text-[#b9c6cc]">
-              <a href="/tos" className="hover:text-white">{t('footerTerms')}</a>
-              <a href="/privacy" className="hover:text-white">{t('footerPrivacy')}</a>
-              <a href="/cancellation-policy" className="hover:text-white">{t('footerCancellation')}</a>
-              <a href="https://partner.sunbnb.app" className="hover:text-white">{t('footerPartners')}</a>
-            </nav>
-          </div>
-          <p className="mt-6 text-[12px] leading-relaxed text-[#8d9ca3]">
-            © {new Date().getFullYear()} Sunbnb · {t('operatedBy')} {businessEntity.companyName}
-            {businessEntity.businessId ? ` · ${t('businessId')} ${businessEntity.businessId}` : ''}
-            {businessEntity.companyAddress ? ` · ${businessEntity.companyAddress}` : ''}
-          </p>
-        </footer>
+        <SiteFooter
+          tone="dark"
+          entity={businessEntity}
+          className="mx-auto max-w-6xl px-5 pb-32 pt-10 md:px-8 md:pb-36 md:pt-14"
+          logo={<Image src={sunbnbHorizontalBlack} alt="Sunbnb" className="w-[96px] opacity-70 invert" />}
+        />
       </section>
     </div>
   )

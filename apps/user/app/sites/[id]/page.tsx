@@ -124,6 +124,17 @@ export default async function Site({ params }: { params: Promise<{ id: string }>
     ? (await countAvailableToday(site.id)).availableCount
     : undefined
 
+  // Menu preview (track 037 P3a): same gate as the ordering menu — the venue sells
+  // F&B in the app (appSalesEnabled) AND has active products. One tight query, only
+  // for venues that sell; sold-out products are left out as Menu.tsx does.
+  const menuProducts = site.appSalesEnabled
+    ? await prisma.product.findMany({
+        where: { siteId: site.id, active: true, soldOut: false },
+        select: { id: true, name: true, category: true, totalPrice: true },
+        orderBy: { name: 'asc' },
+      })
+    : []
+
   // Structured data only for venues that are in the public catalogue.
   const seo = await getVenueSeo(id)
   const jsonLd = seo?.discoverable
@@ -142,7 +153,7 @@ export default async function Site({ params }: { params: Promise<{ id: string }>
       {jsonLd.map((entry, i) => (
         <script key={i} type="application/ld+json" dangerouslySetInnerHTML={{ __html: serializeJsonLd(entry) }} />
       ))}
-      <SiteView site={site} apiKey={apiKey} initialAvailableCount={initialAvailableCount} />
+      <SiteView site={site} apiKey={apiKey} initialAvailableCount={initialAvailableCount} canonicalUrl={`${getSiteUrl()}${venuePath(site)}`} menuProducts={menuProducts} />
     </div>
   )
 
