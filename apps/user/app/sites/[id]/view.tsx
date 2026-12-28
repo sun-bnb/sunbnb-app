@@ -19,7 +19,8 @@ import {
   useGetAvailabilityBySiteAndTimeRangeQuery,
 } from '@/store/features/api/apiSlice'
 
-import GoogleRating from '@/components/site/GoogleRating'
+import GoogleRatingLine from '@/components/site/GoogleRatingLine'
+import { currentGoogleRating } from '@repo/data/google-rating'
 import { shouldShowGoogleRating } from '@/app/sites/googleRatingGate'
 import BookingSurface from '@/components/booking/BookingSurface'
 import ShareButton from '@/components/site/ShareButton'
@@ -105,6 +106,8 @@ export default function SiteView({ site, apiKey, brand, initialAvailableCount, c
     { skip: !hasSunbedsFeature }
   )
 
+  // Stored snapshot only (track 037); null unless it belongs to the current place ID.
+  const googleRating = currentGoogleRating(site)
   // itemCount: number of active inventory items (length of page.tsx's active-filtered list)
   const itemCount = hasSunbedsFeature ? inventoryItems?.length : undefined
   // availableCount: from RTK Query (canonical rule), falling back to server-computed
@@ -221,6 +224,9 @@ export default function SiteView({ site, apiKey, brand, initialAvailableCount, c
                 !brand && bookingBadge != null &&
                   <div className="text-gray-600">{t('venueBookings', { count: bookingBadge })}</div>
               }
+              {googleRating && shouldShowGoogleRating(site.googlePlaceId, !!brand) && (
+                <GoogleRatingLine placeId={site.googlePlaceId} rating={googleRating.rating} count={googleRating.count} />
+              )}
             </div>
             {brand ? (
               <div className="flex gap-1">
@@ -239,9 +245,6 @@ export default function SiteView({ site, apiKey, brand, initialAvailableCount, c
               <ShareButton url={canonicalUrl} title={site.name || ''} />
             ) : null}
           </div>
-          {shouldShowGoogleRating(site.googlePlaceId, !!brand) && (
-            <GoogleRating placeId={site.googlePlaceId} />
-          )}
           <div className={`pt-2 text-sm leading-relaxed ${brand ? 'mt-2' : 'text-gray-600'}`}>
             { site.description }
           </div>

@@ -34,7 +34,8 @@ What this playbook knows, by section. **Generated** from the entry headings and 
   - 2026-07-09 · Single-day default date range for sunbed reservations — reservation, dateRange, sunbedSelection · track 014
   - 2026-12-28 · Venue gallery/amenities/address — SSR-safe carousel and country-name pitfalls
   - 2026-12-28 · FAQ / contact / booking badge — one message feeds page and JSON-LD; verify FAQ claims against code
-- **Rejected approaches** — _none yet_
+- **Rejected approaches** (1)
+  - 2026-12-28 · Stored Google rating snapshot — refresh via `after()`, test placement, logger has no `warn` — site, google-rating, venue-page, tests · track 037
 <!-- nav:end -->
 
 ## Payment flow
@@ -171,3 +172,9 @@ tags: faq, seo, json-ld, i18n, next-intl, unstable_cache, social-proof, footer
 ## Rejected approaches
 
 <!-- Approaches tried and rejected — record so a future session doesn't re-try them -->
+
+### 2026-12-28: Stored Google rating snapshot — refresh via `after()`, test placement, logger has no `warn`
+tags: entities=site,google-rating,venue-page,tests · files=apps/user/service/googleRatingService.ts,apps/user/components/site/GoogleRatingLine.tsx,apps/user/app/sites/[id]/page.tsx · track=037
+**Problem:** Rating line from `Site.googleRating*` (replaces the Places UI Kit frame). Three non-obvious bits: (1) apps/user vitest only includes `app/**/*.test.ts` (no jsdom, no `.tsx`), so a test for `service/*` or `components/*` must live under `app/` (here `app/sites/*.test.ts`) and render components with `renderToStaticMarkup(createElement(...))` + a mocked `next-intl`; (2) `@/utils/logger` has only `debug/info/error` — `logger.warn` typechecks red and, worse, throws at runtime inside a "never throws" catch; (3) `/api/sites` search is raw SQL: new Site columns reach the list only through the explicit SELECT + `sites` map in `service/siteService.ts`.
+**Solution:** `refreshGoogleRatingIfStale(site)` is called as `after(() => ...)` in the venue page (only; list cards and branded pages never refresh), with an in-memory per-site 10-min attempt throttle. `GoogleRatingLine` has no `'use client'` and uses `useLocale`/`useTranslations`, so it renders in both the server page tree and client list cards. Local dev check: set `google_place_id`, load the page twice — the first load schedules the fetch, the second shows the line.
+**Prevention:** New "fire after response" work -> `after()` from `next/server`; add Prisma methods you call to `__mocks__/@repo/data/PrismaCient.ts` (`site.update` was missing).

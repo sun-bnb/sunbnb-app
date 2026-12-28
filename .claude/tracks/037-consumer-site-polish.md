@@ -80,7 +80,19 @@ Google terms that drove the rating decision (read 2026-12-28, not legal advice):
   ['establishment']` may be rejected, fall back to unrestricted. User:
   `components/site/GoogleRating.tsx` on `sites/[id]/view.tsx` (not on branded pages), verified in a
   browser against the new project's key with a test place ID on local Brisa Marina (since cleared).
-- **Rating key (2026-12-28, resolved by a frame):** the rating now renders in a same-origin frame,
+- **Rating = our own line from a stored snapshot (founder decision 2026-12-28, supersedes the
+  Places UI Kit choice and every UI-Kit / frame note below).** The kit could not be laid out
+  compactly (empty button row, its own dialog), so the founder chose mysunbed's approach knowing
+  the terms risk (no grant to store `rating` / `userRatingCount`; EEA limits on showing Places
+  content near a map). `Site.googleRating*` columns (`20261228153348_site_google_rating_snapshot`),
+  `@repo/data/google-rating`, `apps/user/service/googleRatingService.ts` (venue page refreshes a
+  snapshot older than a day via `after()`; server key `GOOGLE_MAPS_API_KEY`, Place Details
+  `rating,userRatingCount`), `components/site/GoogleRatingLine.tsx` on the venue meta row and the
+  `/sites` cards. The frame, `GoogleRating.tsx` and the `/frames` rules are deleted;
+  `NEXT_PUBLIC_GOOGLE_PLACES_UI_KIT_KEY` (Vercel Preview + Production, `.env.local`) is unused.
+  Still never feed it into `AggregateRating` JSON-LD. First visit after a place ID is set shows no
+  rating; the next one does.
+- **Rating key (2026-12-28, historical — frame removed the same day):** the rating now renders in a same-origin frame,
   `apps/user/app/frames/google-rating/route.ts` (+ `frame-html.ts`), which loads Maps with
   `NEXT_PUBLIC_GOOGLE_PLACES_UI_KIT_KEY` (the `sunbnb-519108` key; falls back to the map key).
   `GoogleRating.tsx` embeds it and listens for a `sunbnb:google-rating` postMessage (loaded +

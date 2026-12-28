@@ -12,7 +12,6 @@ export const DISALLOWED_PATHS = [
   '/tables/',
   '/tabs/',
   '/embed/',
-  '/frames/',
   '/demo',
   '/sign-in',
   '/forgot-password',

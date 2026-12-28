@@ -2,8 +2,8 @@
  * Pure JSON-LD builders (track 037 P2). No I/O; the page passes in plain data.
  *
  * `address` is emitted only for a complete typed venue address (track 037 P3b).
- * Deliberately absent: `aggregateRating` (no first-party reviews; Google's rating is shown live under
- * Google's terms and must never be marked up as ours).
+ * Deliberately absent: `aggregateRating` (no first-party reviews; the stored Google rating snapshot shown on the
+ * page must never be marked up as ours).
  */
 
 import { isCompleteAddress, type SiteAddress } from '@repo/data/site-address'

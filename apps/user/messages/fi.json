@@ -130,7 +130,8 @@
     "Subtotal": "Välisumma",
     "Sunbnb service fee": "Sunbnb-palvelumaksu",
     "priceWithFee": "{price} + {fee} palvelumaksu",
-    "venueBookings": "{count, number}+ varausta"
+    "venueBookings": "{count, number}+ varausta",
+    "googleRatingLabel": "Googlen arvosana {rating} / 5, {count} arvostelua"
   },
   "Account": {
     "First name": "Etunimi",

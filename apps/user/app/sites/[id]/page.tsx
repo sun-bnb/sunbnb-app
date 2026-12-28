@@ -2,6 +2,8 @@ import logger from '@/utils/logger'
 
 import prisma from '@repo/data/PrismaCient'
 import { Metadata } from 'next'
+import { after } from 'next/server'
+import { refreshGoogleRatingIfStale } from '@/service/googleRatingService'
 import { auth } from '@/app/auth'
 import SiteView from './view'
 import ErrorCard from '@/components/ErrorCard'
@@ -124,6 +126,10 @@ export default async function Site({ params }: { params: Promise<{ id: string }>
 
   const site = await getSite(id, session?.user?.id)
   if (!site) return <ErrorCard title="Beach not found" message={`We couldn't find the beach you're looking for.`} showHomeLink />
+
+  // Refresh a stale Google rating snapshot (track 037) after the response is sent, so the visitor
+  // never waits on Google; this render shows whatever is stored. Never throws.
+  after(() => refreshGoogleRatingIfStale(site))
 
   // Compute today's canonical availability count server-side so the header has
   // a correct initial value before the client-side RTK Query resolves. Only

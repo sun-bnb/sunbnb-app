@@ -18,6 +18,10 @@ export interface SiteProps {
   description?: string | null
   /** Site.googlePlaceId (track 037) — drives the Google rating element. */
   googlePlaceId?: string | null
+  /** Stored Google rating snapshot (track 037); read via `currentGoogleRating`. */
+  googleRating?: number | null
+  googleRatingCount?: number | null
+  googleRatingPlaceId?: string | null
   distance?: number | null
   price?: number | null
   itemCount?: number

@@ -130,7 +130,8 @@
     "Subtotal": "Subtotal",
     "Sunbnb service fee": "Sunbnb service fee",
     "priceWithFee": "{price} + {fee} service fee",
-    "venueBookings": "{count, number}+ bookings"
+    "venueBookings": "{count, number}+ bookings",
+    "googleRatingLabel": "Rated {rating} out of 5 on Google, {count} reviews"
   },
   "Account": {
     "First name": "First name",

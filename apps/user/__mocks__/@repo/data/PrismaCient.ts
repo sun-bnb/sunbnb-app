@@ -52,6 +52,7 @@ const prisma = {
   site: {
     findUnique: vi.fn(),
     findFirst: vi.fn(),
+    update: vi.fn(),
   },
   restaurant: {
     findUnique: vi.fn(),

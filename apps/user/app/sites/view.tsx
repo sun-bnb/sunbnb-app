@@ -8,6 +8,8 @@ import MapIcon from '@mui/icons-material/Map'
 import ListAltIcon from '@mui/icons-material/ListAlt'
 import { useTranslations } from 'next-intl'
 import { CompactAmenityIcons } from '@/components/site/amenity-meta'
+import GoogleRatingLine from '@/components/site/GoogleRatingLine'
+import { currentGoogleRating } from '@repo/data/google-rating'
 import { compactAmenityKeys } from '@/app/sites/venue-content'
 import { SiteGeography, SiteProps } from './types'
 import { APIProvider, AdvancedMarker, Map, useMap } from '@vis.gl/react-google-maps'
@@ -36,6 +38,8 @@ function Site({ site }: { site: SiteProps }) {
   const t = useTranslations('SitesView')
   // Treat missing features as the default (sunbeds enabled per schema default ["sunbeds"])
   const siteFeatures = site.features ?? ['sunbeds']
+  // Stored snapshot (track 037); list cards never trigger a refresh.
+  const rating = currentGoogleRating(site)
   const hasSunbeds = siteFeatures.includes('sunbeds')
 
   return (
@@ -82,6 +86,9 @@ function Site({ site }: { site: SiteProps }) {
                   <span>{site.price}</span>
                 </div>
             }
+            {rating && site.googlePlaceId && (
+              <GoogleRatingLine placeId={site.googlePlaceId} rating={rating.rating} count={rating.count} compact />
+            )}
           </div>
           {compactAmenityKeys(site.services).length > 0 && (
             <div className="flex shrink-0 gap-1">
