@@ -12,7 +12,8 @@ export async function GET(request: Request) {
   return new Response(html, {
     headers: {
       'Content-Type': 'text/html; charset=utf-8',
-      'Cache-Control': 'public, max-age=3600',
+      // Short: the document is tiny and a layout fix must reach phones quickly.
+      'Cache-Control': 'public, max-age=300',
     },
   })
 }

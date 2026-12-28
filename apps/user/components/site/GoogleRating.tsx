@@ -60,7 +60,8 @@ export default function GoogleRating({ placeId }: { placeId: string }) {
 
   if (!valid || state === 'failed') return null
 
-  const src = `/frames/google-rating?place=${encodeURIComponent(placeId)}&lang=${encodeURIComponent(locale)}`
+  // `v` busts copies of the frame document cached before a layout change; bump it with one.
+  const src = `/frames/google-rating?place=${encodeURIComponent(placeId)}&lang=${encodeURIComponent(locale)}&v=2`
   // Collapsed (h-0, clipped) until Google confirms the load, so a failure never shifts the page.
   // The wrapper keeps the rating's height while the frame is lifted over the page for the dialog.
   return (

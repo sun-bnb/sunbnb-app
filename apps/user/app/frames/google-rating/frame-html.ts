@@ -3,8 +3,14 @@ import { isGooglePlaceId } from '@repo/data/google-place-id'
 /** postMessage `type` the frame sends to the venue page (same origin only). */
 export const RATING_FRAME_MESSAGE = 'sunbnb:google-rating'
 
-/** Layout of `gmp-place-details-compact` (horizontal, rating + attribution) as measured 2026-12-28. */
-const KNOWN_HEIGHT = 105
+/**
+ * Layout of `gmp-place-details-compact` (horizontal, rating + attribution) as measured 2026-12-28:
+ * 105px in Chrome, of which the top 46px is the button row (fixed-size button + padding). Text
+ * metrics differ by a few px between engines (iOS Safari), so the crop applies across a height
+ * range rather than at one exact value.
+ */
+const MIN_KNOWN_HEIGHT = 92
+const MAX_KNOWN_HEIGHT = 124
 const TOP_ROW_HEIGHT = 46
 
 const LANG_PATTERN = /^[a-z]{2}$/
@@ -88,7 +94,7 @@ export function buildRatingFrameHtml(placeId: unknown, lang: unknown, apiKey: st
       function report() {
         if (done || dialogOpen) return;
         var full = Math.ceil(el.offsetHeight);
-        var crop = Math.abs(full - ${KNOWN_HEIGHT}) <= 4 ? ${TOP_ROW_HEIGHT} : 0;
+        var crop = full >= ${MIN_KNOWN_HEIGHT} && full <= ${MAX_KNOWN_HEIGHT} ? ${TOP_ROW_HEIGHT} : 0;
         el.style.marginTop = crop ? '-' + crop + 'px' : '0';
         send('loaded', full - crop);
       }
