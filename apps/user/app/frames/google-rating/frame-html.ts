@@ -3,6 +3,10 @@ import { isGooglePlaceId } from '@repo/data/google-place-id'
 /** postMessage `type` the frame sends to the venue page (same origin only). */
 export const RATING_FRAME_MESSAGE = 'sunbnb:google-rating'
 
+/** Layout of `gmp-place-details-compact` (horizontal, rating + attribution) as measured 2026-12-28. */
+const KNOWN_HEIGHT = 105
+const TOP_ROW_HEIGHT = 46
+
 const LANG_PATTERN = /^[a-z]{2}$/
 /** Browser API keys are URL-safe; anything else is not interpolated into the page. */
 const API_KEY_PATTERN = /^[A-Za-z0-9_-]{20,100}$/
@@ -72,9 +76,17 @@ export function buildRatingFrameHtml(placeId: unknown, lang: unknown, apiKey: st
       attribution.setAttribute('light-scheme-color', 'gray');
       attribution.setAttribute('dark-scheme-color', 'white');
       el.append(request, document.createElement('gmp-place-rating'), attribution);
+      // Google's compact element always draws a top row holding an "open in Maps" button, which
+      // without a place name is an empty band above the stars. Its shadow root is closed, so the
+      // only lever is to slide that row out of the frame. Guarded by the known total height: if
+      // Google changes the layout we show the element whole rather than cut into the rating.
+      // The count next to the stars still links to Google Maps and the attribution stays visible.
       function report() {
         if (done) return;
-        send('loaded', Math.ceil(el.getBoundingClientRect().height));
+        var full = Math.ceil(el.offsetHeight);
+        var crop = Math.abs(full - ${KNOWN_HEIGHT}) <= 4 ? ${TOP_ROW_HEIGHT} : 0;
+        el.style.marginTop = crop ? '-' + crop + 'px' : '0';
+        send('loaded', full - crop);
       }
       el.addEventListener('gmp-load', function () {
         report();
