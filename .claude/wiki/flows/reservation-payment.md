@@ -3,13 +3,13 @@ type: flow
 slug: reservation-payment
 status: stable
 sources:
-  - apps/user/app/sites/[id]/actions.ts#saveReservationForMultipleItems
-  - apps/user/app/payment/Payment.tsx
+  - apps/user/app/(app)/sites/[id]/actions.ts#saveReservationForMultipleItems
+  - apps/user/app/(app)/payment/Payment.tsx
   - apps/user/app/api/payment/mollie/create-payment/route.ts
   - apps/user/app/api/payment/create/route.ts
   - apps/user/app/api/webhooks/mollie/route.ts
   - apps/user/app/api/reservations/[id]/route.ts
-  - apps/user/app/payment/actions.ts#initiateDemoReservationPayment
+  - apps/user/app/(app)/payment/actions.ts#initiateDemoReservationPayment
   - packages/data/src/payment.ts#processConfirmedReservation
 related:
   - entity:reservation
@@ -37,12 +37,12 @@ User clicks "Book" after selecting sunbeds and a date range in the consumer app 
 
 ## Sequence — Mollie (the real-payment path)
 
-1. **Create reservation** — `apps/user/app/sites/[id]/actions.ts#saveReservationForMultipleItems`
+1. **Create reservation** — `apps/user/app/(app)/sites/[id]/actions.ts#saveReservationForMultipleItems`
    - Auth/anonId check
    - Availability re-check inside the same operation
    - `paymentAmount` calculated from DB (`InventoryItem.price` × duration logic), not from client input
    - Insert `Reservation` with `status: pending`
-2. **Enter payment step** — the booking flow mounts the in-page `Payment` component (`apps/user/app/payment/Payment.tsx`, rendered from `sites/[id]/Reservation.tsx` + the POS variants) for the new reservation — there is no standalone `/payment` route
+2. **Enter payment step** — the booking flow mounts the in-page `Payment` component (`apps/user/app/(app)/payment/Payment.tsx`, rendered from `sites/[id]/Reservation.tsx` + the POS variants) for the new reservation — there is no standalone `/payment` route
 3. **Create the payment — branches by provider.** `Payment.tsx` picks the endpoint with `checkout-endpoint.ts#usesLegacyMollieEndpoint(site.paymentProvider)` (the prop only picks a URL; the server re-resolves the provider from the reservation's site).
    - **Mollie (default / unknown)** — POST `apps/user/app/api/payment/mollie/create-payment/route.ts`
      - Entity id format validated (`isValidEntityId`)
@@ -78,7 +78,7 @@ Webhook + polling + `/api/reconcile` are three layers of confirmation; all call 
 
 Demo mode is enabled by `NEXT_PUBLIC_DEMO_MODE`.
 
-3. **No provider payment** — `apps/user/app/payment/actions.ts#initiateDemoReservationPayment`
+3. **No provider payment** — `apps/user/app/(app)/payment/actions.ts#initiateDemoReservationPayment`
    - Generates `paymentRef = pi_demo_${timestamp}`
    - Calls `processConfirmedReservation` immediately (wrapped in try/catch for resilience)
 4. **Fake redirect** — `DemoCheckoutForm` redirects to `/payment/complete` reusing the `payment_intent` query shape (a legacy Stripe-shaped contract the demo path kept)

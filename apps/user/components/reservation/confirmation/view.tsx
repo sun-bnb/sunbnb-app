@@ -2,17 +2,17 @@
 
 import { useEffect, useState, useTransition, type FormEvent } from 'react'
 import logger from '@/utils/logger'
-import { requestReceipt } from '@/app/reservations/[id]/receipt/actions'
+import { requestReceipt } from '@/app/(app)/reservations/[id]/receipt/actions'
 
 import LaunchIcon from '@mui/icons-material/Launch'
 import MailOutlineIcon from '@mui/icons-material/MailOutlined'
 import CircularProgress from '@mui/material/CircularProgress'
 import { useTranslations } from 'next-intl'
-import { guestPaid } from '@/app/payment/guest-paid'
+import { guestPaid } from '@/app/(app)/payment/guest-paid'
 // `display` = the landing page's display face (Fraunces), for the venue name on the ticket.
 import { fraunces as display } from '@/fonts/fraunces'
 import { useSession } from 'next-auth/react'
-import { Reservation } from '@/app/sites/types'
+import { Reservation } from '@/app/(app)/sites/types'
 import {
   RESERVATION_COMPLETE,
   RESERVATION_PROCESSING,

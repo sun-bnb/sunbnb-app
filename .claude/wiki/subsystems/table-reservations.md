@@ -7,7 +7,7 @@ sources:
   - packages/table-reservations-core/src/availability.ts#getRestaurantAvailability
   - packages/table-reservations-core/src/reservations/actions.ts#createTableReservation
   - packages/table-reservations-ui/src/index.ts
-  - apps/user/app/sites/[id]/table/actions.ts#bookTableForSite
+  - apps/user/app/(app)/sites/[id]/table/actions.ts#bookTableForSite
   - apps/user/app/api/restaurants/[id]/availability/route.ts
   - apps/partner/app/restaurants/[id]/reservations/actions.ts
   - apps/partner/app/restaurants/layout.tsx

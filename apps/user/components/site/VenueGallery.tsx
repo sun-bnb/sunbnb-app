@@ -5,7 +5,7 @@ import Image from 'next/image'
 import ChevronLeftIcon from '@mui/icons-material/ChevronLeft'
 import ChevronRightIcon from '@mui/icons-material/ChevronRight'
 import { useTranslations } from 'next-intl'
-import type { GalleryImage } from '@/app/sites/venue-content'
+import type { GalleryImage } from '@/app/(app)/sites/venue-content'
 
 /**
  * Photo gallery of the standard venue page (track 037 P3b). A CSS scroll-snap

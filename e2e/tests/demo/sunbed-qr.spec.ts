@@ -23,9 +23,9 @@ import { assertNoOrphans, assertSettled } from '../../support/invariants'
  * A POS booking has no email step, so there is no confirmation email to count.
  *
  * Also seen, not asserted: the seat page's header reads "Chiringuito La Cepa Playa" for EVERY
- * venue (hard-coded, apps/user/app/sites/[id]/pos/[itemId]/Reservation.tsx:336), and its view
+ * venue (hard-coded, apps/user/app/(app)/sites/[id]/pos/[itemId]/Reservation.tsx:336), and its view
  * calls a server action during render (`findAnonReservation`,
- * apps/user/app/sites/[id]/pos/[itemId]/view.tsx:32 — React logs "Cannot update a component
+ * apps/user/app/(app)/sites/[id]/pos/[itemId]/view.tsx:32 — React logs "Cannot update a component
  * while rendering a different component").
  */
 

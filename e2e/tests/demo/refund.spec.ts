@@ -11,7 +11,7 @@ import { test } from '../../fixtures'
  * `test.fixme`, for two product gaps found while building this (track 036 P0, 2026-12-05):
  *
  *  1. NOT REACHABLE IN A BROWSER. The server action `cancelReservation`
- *     (apps/user/app/reservations/[id]/actions.ts:20) has no caller in the user app — no
+ *     (apps/user/app/(app)/reservations/[id]/actions.ts:20) has no caller in the user app — no
  *     component imports it (the rental twin `cancelRentalBooking` is wired to "Cancel booking" in
  *     app/reservations/rental/[id]/view.tsx). A guest cannot cancel a paid sunbed booking from
  *     the UI, so there is nothing to click.

@@ -181,7 +181,7 @@ const viva: RailDriver = {
   openCheckoutSurvivesCleanup: false,
   inFailureSpecs: true,
   failLabel: 'declined at the provider',
-  // The neutral route of the Stripe / Viva rails (apps/user/app/payment/checkout-endpoint.ts).
+  // The neutral route of the Stripe / Viva rails (apps/user/app/(app)/payment/checkout-endpoint.ts).
   createRequest: (body, redirectUrl) => ({ path: '/api/payment/create', data: { ...body, redirectUrl } }),
   refOfCheckoutUrl(checkoutUrl) {
     const code = /[?&]ref=(\d{10,20})/.exec(checkoutUrl)?.[1]

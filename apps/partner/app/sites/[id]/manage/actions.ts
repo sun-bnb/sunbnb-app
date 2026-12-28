@@ -1954,7 +1954,7 @@ const DEMO_MODE = process.env.NEXT_PUBLIC_DEMO_MODE === 'true'
 /**
  * Amount owed for a walk-in's chairs, computed from DB prices only (never a
  * client value — payments.md). Mirrors the consumer calc in
- * apps/user/app/sites/[id]/actions.ts: per-seat price (item.price ?? site.price)
+ * apps/user/app/(app)/sites/[id]/actions.ts: per-seat price (item.price ?? site.price)
  * summed across the reservation's items, times the number of days in [from, to].
  */
 function computeWalkInAmount(

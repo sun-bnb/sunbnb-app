@@ -5,7 +5,7 @@ status: stable
 sources:
   - packages/data/prisma/schema.prisma#model-RentalItem
   - packages/data/prisma/schema.prisma#model-RentalBooking
-  - apps/user/app/sites/[id]/actions.ts#saveRentalBooking
+  - apps/user/app/(app)/sites/[id]/actions.ts#saveRentalBooking
   - packages/data/src/reservations.ts#createRentalBookingsWithGuard
   - apps/user/app/api/payment/mollie/create-rental-payment/route.ts
   - packages/data/src/payment.ts#processConfirmedRentalBooking
@@ -34,12 +34,12 @@ Equipment rental (surfboards, paddleboards, kayaks, etc.) — hourly or daily. D
 
 | Path | Where |
 |---|---|
-| Consumer self-serve | `apps/user/app/sites/[id]` → equipment tab → cart of items + duration |
+| Consumer self-serve | `apps/user/app/(app)/sites/[id]` → equipment tab → cart of items + duration |
 | Walk-in (partner on-site) | `apps/partner/app/sites/[id]/manage` → "Create Walk-in Rental" |
 
 ## Sequence — Consumer self-serve
 
-1. **Create bookings** — `apps/user/app/sites/[id]/actions.ts#saveRentalBooking`
+1. **Create bookings** — `apps/user/app/(app)/sites/[id]/actions.ts#saveRentalBooking`
    - Validates ids, `durationType` (`hours` | `days`), quantities, `from < to`
    - Loads `RentalItem`s scoped to the site with `active: true`; prices from DB: `pricePerHour × ceil(hours) × qty` or `pricePerDay × days × qty` (falls back to whichever price exists)
    - `status`: `pending` when the site's `rentalPaymentType ?? type` is `paid`, else `complete` (off-platform billing); `operationalStatus: reserved`; `paymentAmount = totalPrice`

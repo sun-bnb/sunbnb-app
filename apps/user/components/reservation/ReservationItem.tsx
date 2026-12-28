@@ -1,7 +1,7 @@
 import dayjs from 'dayjs'
 import Chip from '@mui/material/Chip'
 import Link from 'next/link'
-import { Reservation } from '@/app/sites/types'
+import { Reservation } from '@/app/(app)/sites/types'
 import { useTranslations } from 'next-intl'
 import EventSeatIcon from '@mui/icons-material/EventSeat'
 import CalendarTodayIcon from '@mui/icons-material/CalendarToday'

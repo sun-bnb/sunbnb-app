@@ -2,7 +2,7 @@
 
 import { useTranslations } from 'next-intl'
 
-import { fmtHour, type HourBounds } from '@/app/sites/[id]/equipment-time'
+import { fmtHour, type HourBounds } from '@/app/(app)/sites/[id]/equipment-time'
 
 /**
  * Start + Duration for hourly equipment rental: two steppers side by side, in

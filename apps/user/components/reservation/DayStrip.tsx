@@ -10,7 +10,7 @@ import {
   visibleDayCount,
   type AvailabilityTone,
   type StripDay,
-} from '@/app/sites/[id]/day-strip'
+} from '@/app/(app)/sites/[id]/day-strip'
 
 /**
  * The booking sheet's date control: the next days as calendar tiles (weekday,

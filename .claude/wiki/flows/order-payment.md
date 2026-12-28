@@ -3,12 +3,12 @@ type: flow
 slug: order-payment
 status: stable
 sources:
-  - apps/user/app/reservations/[id]/actions.ts#createOrder
+  - apps/user/app/(app)/reservations/[id]/actions.ts#createOrder
   - apps/user/app/api/order-payment/mollie/create-payment/route.ts
   - apps/user/app/api/orders/[id]/route.ts
   - apps/user/app/api/payment/create/route.ts
   - packages/data/src/checkout.ts#createOnlineCheckout
-  - apps/user/app/payment/actions.ts#initiateDemoOrderPayment
+  - apps/user/app/(app)/payment/actions.ts#initiateDemoOrderPayment
   - packages/data/src/payment.ts#processConfirmedOrder
 related:
   - entity:order
@@ -36,7 +36,7 @@ User opens the menu inside an active reservation (`/reservations/[id]`, in `Menu
 
 ## Sequence
 
-1. **Create order** — `apps/user/app/reservations/[id]/actions.ts#createOrder`
+1. **Create order** — `apps/user/app/(app)/reservations/[id]/actions.ts#createOrder`
    - Validates `siteId`, item count/quantities (positive ints, ≤ 50 distinct, ≤ 200 total), entity ids; site must have `appSalesEnabled`
    - Session user, or `anonId` (order `userId` = site owner to satisfy the FK); reservation ownership checked when `reservationId` is given
    - Fetches `Product`s scoped to the site with `active: true`, rejects `soldOut`; snapshots `name`, line `price` (net), `tax` (rate), line `totalPrice` (gross) into `OrderItem`. **Client-supplied price is ignored.**

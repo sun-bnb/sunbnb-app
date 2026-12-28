@@ -34,17 +34,18 @@ What this playbook knows, by section. **Generated** from the entry headings and 
   - 2026-07-09 · Single-day default date range for sunbed reservations — reservation, dateRange, sunbedSelection · track 014
   - 2026-12-28 · Venue gallery/amenities/address — SSR-safe carousel and country-name pitfalls
   - 2026-12-28 · FAQ / contact / booking badge — one message feeds page and JSON-LD; verify FAQ claims against code
-- **Rejected approaches** (1)
+- **Rejected approaches** (2)
   - 2026-12-28 · Stored Google rating snapshot — refresh via `after()`, test placement, logger has no `warn` — site, google-rating, venue-page, tests · track 037
+  - 2026-12-28 · Static landing page — two document shells under a pass-through root, `proxy.ts` locale rewrite — landing, layout, locale, proxy, static
 <!-- nav:end -->
 
 ## Payment flow
 
 ### 2026-07-19: Tab payment claim — revert only on failures BEFORE a payment commitment
-tags: entities=tab,payment,paymentRef,checkout · files=apps/user/app/api/tab-payment/mollie/create-payment/route.ts,apps/user/app/api/payment/create/route.ts,apps/user/app/payment/actions.ts,packages/data/src/checkout.ts · track=002,028
+tags: entities=tab,payment,paymentRef,checkout · files=apps/user/app/api/tab-payment/mollie/create-payment/route.ts,apps/user/app/api/payment/create/route.ts,apps/user/app/(app)/payment/actions.ts,packages/data/src/checkout.ts · track=002,028
 **Problem:** Three entry points claim a tab (`TAB_OPEN → TAB_PENDING_PAYMENT`, `paymentRef` set) before the total is computed, and each has a subtly different revert policy: the Mollie route reverts via a local `revertClaim()` on credential/zero-total/API failures but NOT when `getCheckoutUrl()` returns null after a successful Mollie call; the demo action (`initiateDemoRentalPayment`'s sibling `initiateDemoTabPayment`) reverts on zero-total but NOT when `processConfirmedTabPayment` throws; the neutral dispatcher `POST /api/payment/create` (Stripe Connect / Viva, track 028) claims via `claimTabForPayment` and calls `releaseTabClaim` on every bail-out EXCEPT `provider_error`.
 **Solution:** One rule explains all three: **revert = failure before a real payment commitment; no-revert = failure after it.** Once the provider has (or may have) a payment for that `paymentRef`, never clear it — return ok/500 and let the tab poll route (`/api/tabs/[id]`) or `/api/reconcile` recover. `releaseTabClaim` is idempotent (only reverts a `TAB_PENDING_PAYMENT` tab), so calling it on a safe bail-out is never harmful.
-**Prevention:** Any new claim-before-total payment path (any provider) must classify each failure branch as pre- or post-commitment before deciding to revert. See `apps/user/app/api/tab-payment/mollie/create-payment/route.ts` (`revertClaim`), `apps/user/app/api/payment/create/route.ts` (`bail` + the `provider_error` exception), `apps/user/app/payment/actions.ts#initiateDemoTabPayment`, `packages/data/src/checkout.ts#claimTabForPayment`.
+**Prevention:** Any new claim-before-total payment path (any provider) must classify each failure branch as pre- or post-commitment before deciding to revert. See `apps/user/app/api/tab-payment/mollie/create-payment/route.ts` (`revertClaim`), `apps/user/app/api/payment/create/route.ts` (`bail` + the `provider_error` exception), `apps/user/app/(app)/payment/actions.ts#initiateDemoTabPayment`, `packages/data/src/checkout.ts#claimTabForPayment`.
 
 ### 2026-07-19: Webhook tab revert is safe only because of the `status: TAB_PENDING_PAYMENT` where-guard
 tags: entities=tab,webhook,payment · files=apps/user/app/api/_lib/payment-events.ts
@@ -53,15 +54,15 @@ tags: entities=tab,webhook,payment · files=apps/user/app/api/_lib/payment-event
 **Prevention:** Tests for any revert path must assert the EXACT where-clause (`{ id, status: 'pending_payment' }`), not just the data written. See `apps/user/app/api/_lib/payment-events.ts#handlePaymentFailed`.
 
 ### 2026-06-19: `cancelRentalBooking` — one refund per paymentRef group, past-pickup guard
-tags: entities=rental,refund,paymentRef,operationalStatus · files=apps/user/app/reservations/rental/[id]/actions.ts,apps/user/app/api/_lib/payment-provider.ts · track=009
+tags: entities=rental,refund,paymentRef,operationalStatus · files=apps/user/app/(app)/reservations/rental/[id]/actions.ts,apps/user/app/api/_lib/payment-provider.ts · track=009
 **Problem:** (1) One online payment can cover several `RentalBooking` rows (`processConfirmedRentalBooking` groups by `paymentRef`); cancelling one row must cancel all siblings and refund exactly once, not per row. (2) Cancellation must be refused after pickup/return — the service has been delivered — but the sunbed `TERMINAL_STATUSES` list covers payment status only, not rental operational status, and no shared rental analogue exists.
 **Solution:** After ownership + terminal guards: return idempotent ok if `status` is `RENTAL_CANCELED`/`RENTAL_REFUNDED`; reject if `operationalStatus` is `OP_PICKED_UP`/`OP_RETURNED`; then `updateMany({ where: { paymentRef } })` + at most one `issueRefund(paymentRef)` (provider-neutral, dispatches by ref prefix via `@repo/data/payment-refs`), falling back to `updateMany({ where: { id } })` for unpaid bookings.
-**Prevention:** Think in paymentRef groups, and check BOTH payment status and operational status. Regression test: two bookings sharing a `paymentRef` → cancel one → both canceled, one refund. See `apps/user/app/reservations/rental/[id]/actions.ts#cancelRentalBooking`, `apps/user/app/api/_lib/payment-provider.ts#issueRefund`.
+**Prevention:** Think in paymentRef groups, and check BOTH payment status and operational status. Regression test: two bookings sharing a `paymentRef` → cancel one → both canceled, one refund. See `apps/user/app/(app)/reservations/rental/[id]/actions.ts#cancelRentalBooking`, `apps/user/app/api/_lib/payment-provider.ts#issueRefund`.
 
 ## Anonymous (anonId) flow
 
 ### 2026-03-17: anonId in tests must be a valid UUID v4 — validation fires before any ownership logic
-tags: entities=anonId,auth,tests · files=apps/user/app/api/_lib/auth.ts,apps/user/app/payment/actions.ts,apps/user/app/reservations/rental/[id]/actions.ts
+tags: entities=anonId,auth,tests · files=apps/user/app/api/_lib/auth.ts,apps/user/app/(app)/payment/actions.ts,apps/user/app/(app)/reservations/rental/[id]/actions.ts
 **Problem:** `getRequestIdentity` (API routes) and the anon-aware server actions (`initiateDemoRentalPayment`, `cancelRentalBooking`, …) validate `anonId` against `/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i` (max 36 chars) BEFORE touching the DB. Tests that pass informal strings (`'anon-123'`, `'anon-real'`, `'anon-wrong'`) get 401 / `'Invalid anonId format'` instead of reaching the ownership branch they meant to exercise — a masked test.
 **Solution:** Use real UUID v4 strings in anon fixtures, e.g. `550e8400-e29b-41d4-a716-446655440000` (owner) and `660e8400-e29b-41d4-a716-446655440001` (wrong caller). Informal strings are only valid for paths that do not validate (e.g. the `createPendingOrder`/`completeUnpaidOrder` integration tests) or as a deliberate negative case.
 **Prevention:** When adding anonId validation to a path, grep its tests for non-UUID anonIds first. See `apps/user/app/api/_lib/auth.ts#getRequestIdentity`.
@@ -73,30 +74,30 @@ tags: entities=anonId,ownership,rental · files=apps/user/app/api/_lib/auth.ts,a
 **Prevention:** An ownership guard must have a deny branch for the anon identity. API routes: `apps/user/app/api/_lib/auth.ts#verifyOwnership`. The neutral `POST /api/payment/create` mirrors the per-kind ownership of the Mollie routes — keep them in step.
 
 ### 2026-06-19: Anon ownership in a server action — the explicit two-branch pattern
-tags: entities=anonId,ownership,server-action · files=apps/user/app/reservations/rental/[id]/actions.ts · track=009
+tags: entities=anonId,ownership,server-action · files=apps/user/app/(app)/reservations/rental/[id]/actions.ts · track=009
 **Problem:** `getRequestIdentity` reads a `NextRequest`, so server actions cannot use it or `verifyOwnership`.
 **Solution:** After fetching the entity: `if (session?.user?.id) { if (entity.userId !== session.user.id) reject } else { if (!entity.anonId || entity.anonId !== anonId) reject }`, with the anonId UUID check done before the fetch so bad input fails fast.
-**Prevention:** Server actions own their identity check inline with an explicit `else` for the anon path. Reference implementation: `apps/user/app/reservations/rental/[id]/actions.ts#cancelRentalBooking`.
+**Prevention:** Server actions own their identity check inline with an explicit `else` for the anon path. Reference implementation: `apps/user/app/(app)/reservations/rental/[id]/actions.ts#cancelRentalBooking`.
 
 ### 2026-06-19: Anon equipment rental — the backend already accepted anonId; only the UI gate blocked it
-tags: entities=anonId,rental,guestEmail · files=apps/user/app/sites/[id]/Reservation.tsx,apps/user/app/sites/[id]/actions.ts · track=009
+tags: entities=anonId,rental,guestEmail · files=apps/user/app/(app)/sites/[id]/Reservation.tsx,apps/user/app/(app)/sites/[id]/actions.ts · track=009
 **Problem:** The rental booking UI hard-gated on `session?.user?.id` ("Login to reserve") while `saveRentalBooking` already accepted `anonId` + `guestEmail`. The fix was UI-only: guest-email input + validation, generate/read `anonId` from `localStorage` (`sunbnb-anonId`, same as the sunbed flow), pass both into the action, thread `anonId` into the unpaid-site navigation URL.
-**Solution:** The rental and sunbed anon affordances now live together in `apps/user/app/sites/[id]/Reservation.tsx` (`submitReservation({ anonId, email })`); the i18n keys (`Email`, `Enter a valid email`, `Reserve as guest`, `Sign in instead`) are shared.
-**Prevention:** Before building an anon path, check whether the server action already takes `anonId?` — if so the change is UI-only and reuses the existing keys. See `apps/user/app/sites/[id]/actions.ts#saveRentalBooking`.
+**Solution:** The rental and sunbed anon affordances now live together in `apps/user/app/(app)/sites/[id]/Reservation.tsx` (`submitReservation({ anonId, email })`); the i18n keys (`Email`, `Enter a valid email`, `Reserve as guest`, `Sign in instead`) are shared.
+**Prevention:** Before building an anon path, check whether the server action already takes `anonId?` — if so the change is UI-only and reuses the existing keys. See `apps/user/app/(app)/sites/[id]/actions.ts#saveRentalBooking`.
 
 ## Dine-in tab lifecycle & polling
 
 ### 2026-07-19: `getTabState` visibility — `openTableId` nulls at CLOSE, not at pending_payment
-tags: entities=tab,openTableId,polling · files=apps/user/app/tables/[tableId]/actions.ts,packages/data/src/payment.ts,apps/partner/app/restaurants/[id]/orders/actions.ts · track=002
+tags: entities=tab,openTableId,polling · files=apps/user/app/(app)/tables/[tableId]/actions.ts,packages/data/src/payment.ts,apps/partner/app/restaurants/[id]/orders/actions.ts · track=002
 **Problem:** Easy to misread: the pay claim only flips `status` open→pending_payment; `openTableId` stays set (which is what lets `placeTabOrder` find the tab and reject with "payment in progress", and keeps the dine view's pending banner working). Only tab-CLOSING paths (paid / settled_cash / discarded) null `openTableId`, after which `getTabState` returns `tab: null`. An earlier phase report claimed the opposite — it was wrong; the code is right.
 **Solution:** Companion-phone "paid" detection relies on exactly this transition: poll shows `pending_payment` → later poll shows `null` ⇒ treat as paid (`settled_cash` and the rare `discarded` produce the same transition — accepted v1 imprecision).
-**Prevention:** Every terminal tab transition MUST null `openTableId` in the same update that sets the terminal status; no non-terminal transition may touch it. Closing writers: `packages/data/src/payment.ts#processConfirmedTabPayment`, the partner settle/discard actions in `apps/partner/app/restaurants/[id]/orders/actions.ts` and `apps/partner/app/sites/[id]/orders/actions.ts`. Reader: `apps/user/app/tables/[tableId]/actions.ts#getTabState`.
+**Prevention:** Every terminal tab transition MUST null `openTableId` in the same update that sets the terminal status; no non-terminal transition may touch it. Closing writers: `packages/data/src/payment.ts#processConfirmedTabPayment`, the partner settle/discard actions in `apps/partner/app/restaurants/[id]/orders/actions.ts` and `apps/partner/app/sites/[id]/orders/actions.ts`. Reader: `apps/user/app/(app)/tables/[tableId]/actions.ts#getTabState`.
 
 ### 2026-07-23: Extract timer/scheduling logic to a pure exported function — apps/user has no jsdom
-tags: entities=tab,polling,tests · files=apps/user/app/tables/[tableId]/view.tsx,apps/user/vitest.config.ts
+tags: entities=tab,polling,tests · files=apps/user/app/(app)/tables/[tableId]/view.tsx,apps/user/vitest.config.ts
 **Problem:** `apps/user` runs vitest in the default `node` environment (no jsdom/testing-library), so a client component's `useEffect` scheduler can never be exercised by rendering. "Replica" tests that re-implement the logic inline only prove the author's understanding and never catch drift from the shipped code.
 **Solution:** The dine view's adaptive poll (5 s while visible, paused hidden, immediate refetch on return) is a named export `createTabPoller({ fetchTab, intervalMs, doc })` returning `{ start, stop }` — closures + `setTimeout` + `visibilitychange`, no React. The `useEffect` shrinks to start/stop. Tests import it from `./view`, drive it with `vi.useFakeTimers()` and a hand-rolled stub (`Set` of listeners + `setVisibility()`), no DOM needed.
-**Prevention:** Non-trivial effect scheduling → extract to an exported pure function with its dependencies (including `document`) injectable; it can stay in the same file. See `apps/user/app/tables/[tableId]/view.tsx#createTabPoller`.
+**Prevention:** Non-trivial effect scheduling → extract to an exported pure function with its dependencies (including `document`) injectable; it can stay in the same file. See `apps/user/app/(app)/tables/[tableId]/view.tsx#createTabPoller`.
 
 ## Cron route patterns
 
@@ -115,16 +116,16 @@ tags: entities=tests,mocks,prisma · files=apps/user/__mocks__/@repo/data/Prisma
 **Prevention:** Before writing a route/action test, list every `prisma.<model>.<method>` and every `@repo/data/*` export the code calls and confirm each exists in the mock (or in the alias list). Mock gaps surface as test errors, not as mock warnings.
 
 ### 2026-07-23: Interface method params trip the plain `no-unused-vars` in TYPE position — use `Pick<>` instead
-tags: entities=lint,eslint,typescript · files=packages/eslint-config/next.js,packages/eslint-config/base.js,packages/eslint-config/react-internal.js,apps/user/app/tables/[tableId]/view.tsx · track=029
+tags: entities=lint,eslint,typescript · files=packages/eslint-config/next.js,packages/eslint-config/base.js,packages/eslint-config/react-internal.js,apps/user/app/(app)/tables/[tableId]/view.tsx · track=029
 **Problem:** `apps/user` extends `@repo/eslint-config/next.js` → `base.js` → `js.configs.recommended`, i.e. the plain `no-unused-vars`, not `@typescript-eslint/no-unused-vars` (only `react-internal.js` swaps them, with a comment naming this exact bug). A hand-written `interface Foo { addEventListener(type: 'x', listener: () => void): void }` flags `type`/`listener` as unused, and `_`-prefixing does NOT help — the ignore pattern only applies in implementations. Still true after the ESLint 9 flat-config move (track 029 S6).
 **Solution:** Reference the ambient lib type instead of declaring parameter names: `export type PollDocument = Pick<Document, 'visibilityState' | 'addEventListener' | 'removeEventListener'>`. A plain stub object still satisfies it.
-**Prevention:** In any package on `next.js` (not `react-internal.js`), avoid hand-rolled interfaces for subsets of DOM/lib types; use `Pick<>`/`Omit<>`. Run `npm run lint` on the file before assuming an underscore fixes a type-position warning. See `apps/user/app/tables/[tableId]/view.tsx` (`PollDocument`).
+**Prevention:** In any package on `next.js` (not `react-internal.js`), avoid hand-rolled interfaces for subsets of DOM/lib types; use `Pick<>`/`Omit<>`. Run `npm run lint` on the file before assuming an underscore fixes a type-position warning. See `apps/user/app/(app)/tables/[tableId]/view.tsx` (`PollDocument`).
 
 ### 2026-07-09: Pure helpers live in a sibling `.ts` so tests never import Google Maps / MUI components
-tags: entities=tests,preselection,sunbedSelection · files=apps/user/app/sites/[id]/sunbed-preselection.ts,apps/user/components/reservation/SunbedSelection.tsx,apps/user/vitest.config.ts · track=014
+tags: entities=tests,preselection,sunbedSelection · files=apps/user/app/(app)/sites/[id]/sunbed-preselection.ts,apps/user/components/reservation/SunbedSelection.tsx,apps/user/vitest.config.ts · track=014
 **Problem:** Preselection logic written inline in `SunbedSelection.tsx` could not be unit-tested: the component imports `@vis.gl/react-google-maps`, `next/image`, MUI — importing it in vitest (no DOM) crashes.
-**Solution:** `resolveSelectionSet`, `pickFirstAvailablePair`, `pickRandomAvailablePair`, `selectionCenter`, `inventoryAnchor` live in `apps/user/app/sites/[id]/sunbed-preselection.ts`; the component re-exports the first two for backward-compatible imports. Tests import the pure module directly.
-**Prevention:** Testable logic in a browser-heavy client component goes in a sibling `.ts`. The unit config only scans `app/**`, `store/**`, `brands/**` — put the test there. See `apps/user/app/sites/[id]/sunbed-preselection.ts#resolveSelectionSet`.
+**Solution:** `resolveSelectionSet`, `pickFirstAvailablePair`, `pickRandomAvailablePair`, `selectionCenter`, `inventoryAnchor` live in `apps/user/app/(app)/sites/[id]/sunbed-preselection.ts`; the component re-exports the first two for backward-compatible imports. Tests import the pure module directly.
+**Prevention:** Testable logic in a browser-heavy client component goes in a sibling `.ts`. The unit config only scans `app/**`, `store/**`, `brands/**` — put the test there. See `apps/user/app/(app)/sites/[id]/sunbed-preselection.ts#resolveSelectionSet`.
 
 ### 2026-07-25: `sunbnb_test` deadlocks (`40P01`) / phantom FK failures = another session on the shared local DB
 tags: entities=tests,sunbnb_test,postgres · files=apps/user/vitest.integration.config.ts,packages/data/TESTING.md
@@ -135,10 +136,10 @@ tags: entities=tests,sunbnb_test,postgres · files=apps/user/vitest.integration.
 ## Sunbed units & preselection
 
 ### 2026-06-14: `SunbedGroup` is the only unit source — `pair`/`pairedBy` are retired; nest with `include`, not `select`
-tags: entities=sunbedGroup,inventoryItem,pos,pairing · files=apps/user/app/sites/[id]/pos/[itemId]/queries.ts,apps/user/app/sites/[id]/sunbed-preselection.ts,packages/data/prisma/schema.prisma · track=021
+tags: entities=sunbedGroup,inventoryItem,pos,pairing · files=apps/user/app/(app)/sites/[id]/pos/[itemId]/queries.ts,apps/user/app/(app)/sites/[id]/sunbed-preselection.ts,packages/data/prisma/schema.prisma · track=021
 **Problem:** Sibling-seat resolution used to walk the one-directional `pair`/`pairedBy` self-relation (primary held `pairId`, secondary only `pairedBy` — walking one side missed half of all pairs), with `SunbedGroup` as a newer first choice. Track 021 dropped the self-relation; `InventoryItem.pairId` survives one release as a dead column (deployed code still writes `null`). Code that reaches for `item.pair`/`item.pairedBy` no longer compiles, and an agent searching for "the pair partner" is chasing a retired concept.
 **Solution:** Resolve a unit from `item.sunbedGroup.items` only — `resolveSelectionSet` (reserve flow) and `loadPosUnitByItem` (POS direct-item page, `queries.ts`) both do `[item, ...otherGroupMembers]` and treat a seat with no group as standalone. When the nested `items` must carry sub-relations (reservations), use `include: { … }` — Prisma cannot mix `select` and `include` at one nesting level, and `include` returns all scalars.
-**Prevention:** Never reintroduce pair walking; a unit is its `SunbedGroup`. See `apps/user/app/sites/[id]/sunbed-preselection.ts#resolveSelectionSet`, `apps/user/app/sites/[id]/pos/[itemId]/queries.ts#loadPosUnitByItem`.
+**Prevention:** Never reintroduce pair walking; a unit is its `SunbedGroup`. See `apps/user/app/(app)/sites/[id]/sunbed-preselection.ts#resolveSelectionSet`, `apps/user/app/(app)/sites/[id]/pos/[itemId]/queries.ts#loadPosUnitByItem`.
 
 ### 2026-07-09: Preselection `useEffect` must NOT depend on `selectedItems` (dispatch loop)
 tags: entities=preselection,redux,sunbedSelection · files=apps/user/components/reservation/SunbedSelection.tsx · track=014
@@ -147,10 +148,10 @@ tags: entities=preselection,redux,sunbedSelection · files=apps/user/components/
 **Prevention:** An effect that dispatches to a Redux slice must not list that slice's value as a dep. `react-hooks/exhaustive-deps` is registered OFF in `@repo/eslint-config/next.js`, so nothing will flag it — comment the exclusion. See `apps/user/components/reservation/SunbedSelection.tsx`.
 
 ### 2026-07-09: Single-day default date range for sunbed reservations
-tags: entities=reservation,dateRange,sunbedSelection · files=apps/user/components/reservation/SunbedSelection.tsx,apps/user/app/sites/[id]/Reservation.tsx · track=014
+tags: entities=reservation,dateRange,sunbedSelection · files=apps/user/components/reservation/SunbedSelection.tsx,apps/user/app/(app)/sites/[id]/Reservation.tsx · track=014
 **Problem:** The `dateRange` fallback in `SunbedSelection.tsx` and `Reservation.tsx` (`ReservationTimerangeSelector`) ended at `dayjs().add(1,'day').endOf('day')` — a first-time visitor who never touched the picker booked 2 days.
 **Solution:** `dayjs().endOf('day')` in both files (days mode only; hours mode untouched). The committed `dateRange` in the availability effect derives from this fallback when `sitesState.dateRange` is null, so fixing the fallback fixes the committed value.
-**Prevention:** Default ranges are single-day; the two fallbacks must stay identical. See `apps/user/components/reservation/SunbedSelection.tsx` and `apps/user/app/sites/[id]/Reservation.tsx` (search `endOf('day')`).
+**Prevention:** Default ranges are single-day; the two fallbacks must stay identical. See `apps/user/components/reservation/SunbedSelection.tsx` and `apps/user/app/(app)/sites/[id]/Reservation.tsx` (search `endOf('day')`).
 
 ### 2026-12-28: Venue gallery/amenities/address — SSR-safe carousel and country-name pitfalls
 tags: venue-page, gallery, ssr, hydration, i18n
@@ -166,7 +167,7 @@ tags: faq, seo, json-ld, i18n, next-intl, unstable_cache, social-proof, footer
 
 - One message string, two renderings: `t.rich` (tag handlers return links) for the page, `t.markup` (handlers return the chunk) for the FAQPage JSON-LD, so the structured data is the exact localised text. Messages carry `<policy>`/`<contact>` tags and `{company}` (from `getBusinessEntity`); pass both handler sets plus the values to either call.
 - FAQ truth-check found product gaps: the QR seating pass (`/reservations/[id]/pass`) is linked from nowhere (the `Tap to open pass` key is unused), and `cancelReservation` has no sunbed UI (only rental has a Cancel button, and it needs a session) -- so the FAQ sends cancel requests to `/contact`, not to a self-serve button. Re-check before adding "show your QR pass" or "cancel from your reservation".
-- Booking-count claim = `qualifyingBookingsWhere` (`app/sites/booking-badge.ts`): status `complete` + `type 'days'` + paymentAmount > 0 + paymentRef set and not `pi_demo_` + not comp/refunded/staff-created/split child. Render as "N+" (a bare "Over N" is untrue at exactly N). `Reservation`'s only index is (site_id, from, to): the count uses the site_id prefix and is wrapped in `unstable_cache` (1 h, per site). The cache lives in `.next/cache/fetch-cache`: seed test rows BEFORE the first venue visit, delete that dir after cleanup.
+- Booking-count claim = `qualifyingBookingsWhere` (`app/(app)/sites/booking-badge.ts`): status `complete` + `type 'days'` + paymentAmount > 0 + paymentRef set and not `pi_demo_` + not comp/refunded/staff-created/split child. Render as "N+" (a bare "Over N" is untrue at exactly N). `Reservation`'s only index is (site_id, from, to): the count uses the site_id prefix and is wrapped in `unstable_cache` (1 h, per site). The cache lives in `.next/cache/fetch-cache`: seed test rows BEFORE the first venue visit, delete that dir after cleanup.
 - Footer placement: legal pages are fragments (page + `<SiteFooter className="max-w-3xl mx-auto px-6 pb-16">`); new content pages need `pt-24` under the fixed header; leave `pb-16` above the cookie banner.
 
 ## Rejected approaches
@@ -174,7 +175,13 @@ tags: faq, seo, json-ld, i18n, next-intl, unstable_cache, social-proof, footer
 <!-- Approaches tried and rejected — record so a future session doesn't re-try them -->
 
 ### 2026-12-28: Stored Google rating snapshot — refresh via `after()`, test placement, logger has no `warn`
-tags: entities=site,google-rating,venue-page,tests · files=apps/user/service/googleRatingService.ts,apps/user/components/site/GoogleRatingLine.tsx,apps/user/app/sites/[id]/page.tsx · track=037
-**Problem:** Rating line from `Site.googleRating*` (replaces the Places UI Kit frame). Three non-obvious bits: (1) apps/user vitest only includes `app/**/*.test.ts` (no jsdom, no `.tsx`), so a test for `service/*` or `components/*` must live under `app/` (here `app/sites/*.test.ts`) and render components with `renderToStaticMarkup(createElement(...))` + a mocked `next-intl`; (2) `@/utils/logger` has only `debug/info/error` — `logger.warn` typechecks red and, worse, throws at runtime inside a "never throws" catch; (3) `/api/sites` search is raw SQL: new Site columns reach the list only through the explicit SELECT + `sites` map in `service/siteService.ts`.
+tags: entities=site,google-rating,venue-page,tests · files=apps/user/service/googleRatingService.ts,apps/user/components/site/GoogleRatingLine.tsx,apps/user/app/(app)/sites/[id]/page.tsx · track=037
+**Problem:** Rating line from `Site.googleRating*` (replaces the Places UI Kit frame). Three non-obvious bits: (1) apps/user vitest only includes `app/**/*.test.ts` (no jsdom, no `.tsx`), so a test for `service/*` or `components/*` must live under `app/` (here `app/(app)/sites/*.test.ts`) and render components with `renderToStaticMarkup(createElement(...))` + a mocked `next-intl`; (2) `@/utils/logger` has only `debug/info/error` — `logger.warn` typechecks red and, worse, throws at runtime inside a "never throws" catch; (3) `/api/sites` search is raw SQL: new Site columns reach the list only through the explicit SELECT + `sites` map in `service/siteService.ts`.
 **Solution:** `refreshGoogleRatingIfStale(site)` is called as `after(() => ...)` in the venue page (only; list cards and branded pages never refresh), with an in-memory per-site 10-min attempt throttle. `GoogleRatingLine` has no `'use client'` and uses `useLocale`/`useTranslations`, so it renders in both the server page tree and client list cards. Local dev check: set `google_place_id`, load the page twice — the first load schedules the fetch, the second shows the line.
 **Prevention:** New "fire after response" work -> `after()` from `next/server`; add Prisma methods you call to `__mocks__/@repo/data/PrismaCient.ts` (`site.update` was missing).
+
+### 2026-12-28: Static landing page — two document shells under a pass-through root, `proxy.ts` locale rewrite
+tags: entities=landing,layout,locale,proxy,static · files=apps/user/app/layout.tsx,apps/user/app/(app)/layout.tsx,apps/user/app/(landing)/l/[locale]/layout.tsx,apps/user/proxy.ts,apps/user/i18n/resolve-locale.ts
+**Problem:** Every page was dynamic because the root layout read `auth()`, the locale and flags, so the landing HTML waited for a server function (3.3 s cold on test, `no-store`). A layout cannot branch on the path, and Next 16 has no per-route PPR without the app-wide `cacheComponents` switch.
+**Solution:** `app/layout.tsx` is a pass-through (metadata + `StoreProvider`); `<html>` is rendered by `app/(app)/layout.tsx` (dynamic, all existing routes moved under `app/(app)/`) or `app/(landing)/l/[locale]/layout.tsx` (static, `generateStaticParams` en/fi/es, `revalidate = 3600` for the footer's business entity). `proxy.ts` (matcher `/`) rewrites `/` → `/l/<locale>`; no `app/page.tsx`. Non-obvious: (1) `setRequestLocale(locale)` must run in the landing layout AND page, and `i18n/request.ts` must not touch `cookies()`/`headers()` when `requestLocale` is set, or `NextIntlClientProvider` makes the page dynamic; (2) the Redux store must sit ABOVE both shells (root layout) — the landing search bar stores `selectedPlace` and `/sites` reads it, a per-shell store resets on the soft navigation; (3) the landing session is client-fetched (`SessionProvider` without `session`), so PostHog waits for it (`components/landing/landing-posthog.tsx`) to keep impersonation out of analytics; (4) `app/not-found.tsx` (unmatched URLs) renders its own `<html>`, `app/(app)/not-found.tsx` serves `notFound()` inside the app; (5) soft navigation between the shells works (React swaps the `<html>` contents, no document reload).
+**Prevention:** After touching anything under `app/(landing)` or `i18n/request.ts`, run `next build` and confirm `/l/en|fi|es` are `●`. The local build ends with a Next security-upgrade notice and exit 1 after the route table — the output is complete; `next start` works. New routes go in `app/(app)/`; relative imports that climb out of a route dir (`../analytics`, `../../messages`) break on such a move — use `@/`.

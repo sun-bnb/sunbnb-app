@@ -32,7 +32,7 @@ import { assertRefundCreditNotes, assertSettled, publicAvailability, publicRenta
  * invoice, `credits_invoice_id` → the fee invoice). A canceled group's stock is free again.
  *
  * NOT covered, and why:
- *   - Sunbed consumer cancel: `cancelReservation` (apps/user/app/reservations/[id]/actions.ts) has
+ *   - Sunbed consumer cancel: `cancelReservation` (apps/user/app/(app)/reservations/[id]/actions.ts) has
  *     no caller in the user app — nothing to click (fixme below).
  *   - Partner-side refund of a Viva ONLINE payment (`vso_`): the checkout stub's order store lives
  *     in the USER app's process, so the partner app (:3001) cannot see the order
@@ -224,7 +224,7 @@ export function refundSpecs(rail: Rail): void {
     // REGRESSION (fixed in track 036; was:) gap G8 (failure test F13, fix M7). The public stock query
     // (apps/user/app/api/sites/[id]/rental-availability/route.ts:57) excludes bookings only by
     // `operationalStatus NOT IN ('returned', 'canceled')`; `cancelRentalBooking`
-    // (apps/user/app/reservations/rental/[id]/actions.ts:119-128) writes the PAYMENT `status`
+    // (apps/user/app/(app)/reservations/rental/[id]/actions.ts:119-128) writes the PAYMENT `status`
     // = 'canceled' and leaves `operationalStatus` at 'reserved'. Observed: after the guest canceled
     // and was refunded, 2 of 3 kayaks and 1 of 2 boards still read as available (the canceled units
     // stay "in use" for the booked day). Expected: 3 and 2.
@@ -297,7 +297,7 @@ export function refundSpecs(rail: Rail): void {
   })
 
   test.fixme(`signed-in guest cancels a paid ${driver.label} sunbed booking: refund incl. fee, seat freed`, async () => {
-    // NOT REACHABLE IN A BROWSER: `cancelReservation` (apps/user/app/reservations/[id]/actions.ts:20)
+    // NOT REACHABLE IN A BROWSER: `cancelReservation` (apps/user/app/(app)/reservations/[id]/actions.ts:20)
     // has no caller in the user app (track 036 P0 finding). When a cancel control exists:
     // 1. signInGuest + book on a site of this rail + driver.pay → assertSettled.
     // 2. Cancel from /reservations/<id>.

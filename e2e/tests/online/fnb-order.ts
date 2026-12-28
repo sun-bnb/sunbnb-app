@@ -158,7 +158,7 @@ export function fnbOrderSpecs(rail: Rail): void {
     expect(await prisma.invoice.count({ where: { orderId: order.id } }), 'no invoice for a failed order').toBe(0)
 
     // No success toast for an order whose payment failed: it follows the polled order status
-    // (`isOrderConfirmed`, apps/user/app/reservations/[id]/orderConfirmation.ts) — a defect found
+    // (`isOrderConfirmed`, apps/user/app/(app)/reservations/[id]/orderConfirmation.ts) — a defect found
     // by the first Mollie run (the toast opened on the mere `?orderId=`), fixed 2026-12-06.
     const toast = page.getByRole('status').filter({ hasText: 'Order received' })
     await expect(toast).toHaveCount(0)

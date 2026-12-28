@@ -9,7 +9,7 @@ sources:
   - packages/table-reservations-core/src/reservations/actions.ts#createTableReservation
   - packages/table-reservations-core/src/reservations/queries.ts
   - packages/table-reservations-core/src/availability.ts#getRestaurantAvailability
-  - apps/user/app/sites/[id]/table/actions.ts#bookTableForSite
+  - apps/user/app/(app)/sites/[id]/table/actions.ts#bookTableForSite
 related:
   - entity:restaurant
   - subsystem:table-reservations
@@ -109,9 +109,9 @@ money movement is in the apps:
 
 | Path | Where | Notes |
 |---|---|---|
-| Consumer booking | `apps/user/app/sites/[id]/table/actions.ts#bookTableForSite` → core `createTableReservation` | Resolves `Site.restaurantId`; auth or `anonId`; `tableId` required; returns `requiresDeposit` when a deposit is due |
-| Consumer combo booking | `apps/user/app/sites/[id]/table/actions.ts#bookCombinationForSite` → `createCombinationReservation` | Large parties; N linked rows share `bookingGroupId` |
-| Consumer modify / cancel | `apps/user/app/sites/[id]/table/actions.ts#modifyTableBooking` / `#cancelTableBooking` → `modifyTableReservation` / `cancelTableReservation` | Ownership by `userId|anonId`; modify re-checks availability+pacing |
+| Consumer booking | `apps/user/app/(app)/sites/[id]/table/actions.ts#bookTableForSite` → core `createTableReservation` | Resolves `Site.restaurantId`; auth or `anonId`; `tableId` required; returns `requiresDeposit` when a deposit is due |
+| Consumer combo booking | `apps/user/app/(app)/sites/[id]/table/actions.ts#bookCombinationForSite` → `createCombinationReservation` | Large parties; N linked rows share `bookingGroupId` |
+| Consumer modify / cancel | `apps/user/app/(app)/sites/[id]/table/actions.ts#modifyTableBooking` / `#cancelTableBooking` → `modifyTableReservation` / `cancelTableReservation` | Ownership by `userId|anonId`; modify re-checks availability+pacing |
 | Public widget / API | `apps/user/app/api/restaurants/[id]/book` (POST, CORS, rate-limited) → core create | Anonymous; restaurant-keyed; single-table or combination |
 | Staff transitions | `apps/partner/app/restaurants/[id]/reservations/actions.ts` — `markRestaurantReservationSeated`/`…Departed`/`…NoShow`, `cancelRestaurantReservation`, `modifyRestaurantReservation`, `chargeRestaurantReservationDeposit`, `setRestaurantReservationNotes` → core `markSeated`/`markDeparted`/`markNoShow`/… | Auth via `requireRestaurantOwnerWithFlag(restaurantId, 'restaurants')` |
 

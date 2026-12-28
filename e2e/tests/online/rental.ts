@@ -104,9 +104,9 @@ export function rentalSpecs(rail: Rail): void {
 
   test('an anonymous guest lands on their booking after paying', async ({ page, context }) => {
     // REGRESSION (fixed in track 036; was:) product gap on every redirect rail, no track gap id.
-    // apps/user/app/payment/complete/rental/RentalCompletePage.tsx:43 forwards with
+    // apps/user/app/(app)/payment/complete/rental/RentalCompletePage.tsx:43 forwards with
     // `router.push(`/reservations/rental/${bookingId}`)` — WITHOUT the anonId the complete page was
-    // opened with — and apps/user/app/reservations/rental/[id]/page.tsx:42 requires `?anonId=` for
+    // opened with — and apps/user/app/(app)/reservations/rental/[id]/page.tsx:42 requires `?anonId=` for
     // anyone not signed in. Observed: an anonymous guest who just paid lands on "No booking found".
     // Expected: their booking, "Paid" (the sunbed twin, payment/complete/CompleteView.tsx:62, does
     // append `&anonId=`).

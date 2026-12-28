@@ -1,7 +1,7 @@
 'use client'
 
 import React from 'react'
-import { RentalItemProps } from '@/app/sites/types'
+import { RentalItemProps } from '@/app/(app)/sites/types'
 import { useTranslations } from 'next-intl'
 
 const CATEGORY_EMOJI: Record<string, string> = {

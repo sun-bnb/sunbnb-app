@@ -54,7 +54,7 @@ Consumer-facing + **mobile-first**, so it diverges from partner:
   (shared gradients). The per-seat QR page (`pos/[itemId]`) still uses the PNGs. The marketing site
   paints the same art on canvas (`paintBed`/`paintParasol`, `@repo/schematic/art`) — change the look in
   `bed-art.ts` and both surfaces follow.
-- **Reservation view (`app/reservations/[id]/` + `components/reservation/confirmation/view.tsx`):** one
+- **Reservation view (`app/(app)/reservations/[id]/` + `components/reservation/confirmation/view.tsx`):** one
   cream page under both swipe pages (ticket + menu). Dark tone is `brand-ink` (`#17323a`, the landing's
   sea-pine; `brand-ink-hover`), accents `brand-gold`; muted text is `brand-ink/70` (≥4.5:1 on white —
   gray-400/500 fail on cream). The ticket: gold small-caps eyebrow, venue name in Fraunces, status as a

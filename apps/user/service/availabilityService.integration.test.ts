@@ -29,7 +29,7 @@ import { siteDayKey, siteDateBounds } from '@repo/data/site-day'
 import { RESERVATION_COMPLETE, RESERVATION_CANCELED } from '@repo/data/reservation-status'
 import { cleanDatabase, disconnectDatabase, prisma } from '@/app/test/setup'
 import { createTestUser, createTestSite, createTestInventoryItem } from '@/app/test/fixtures'
-import { pickFirstAvailablePair } from '@/app/sites/[id]/sunbed-preselection'
+import { pickFirstAvailablePair } from '@/app/(app)/sites/[id]/sunbed-preselection'
 
 beforeEach(async () => {
   await cleanDatabase()

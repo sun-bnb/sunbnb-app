@@ -8,7 +8,7 @@ sources:
   - packages/data/prisma/schema.prisma#model-Product
   - packages/data/src/reservation-status.ts
   - packages/data/src/payment.ts#processConfirmedOrder
-  - apps/user/app/reservations/[id]/actions.ts#createOrder
+  - apps/user/app/(app)/reservations/[id]/actions.ts#createOrder
   - apps/partner/app/sites/[id]/orders
 related:
   - entity:reservation

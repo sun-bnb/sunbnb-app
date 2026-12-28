@@ -20,7 +20,7 @@ export const KNOWLEDGE: KnowledgeEntry[] = [
     status: 'shipped',
     say: 'Guests pick their exact sunbed on the venue\'s map and book it for one day or a range of days, paying by card online. They don\'t need an account — an email address is enough. They get a booking page with a QR pass and a receipt, a confirmation email and a reminder email on the day. The venue chooses whether guests book the whole sunshade unit or single sunbeds. Walk-in guests can scan the QR card on a free sunbed or parasol to book it for today and pay on their own phone; scanning a sunbed they have already booked opens their booking.',
     neverClaim: ['sunbeds can be booked by the hour (hourly booking exists only for equipment rentals)', 'guests can cancel a sunbed booking themselves'],
-    sources: ['apps/user/app/sites/[id]/actions.ts', 'apps/user/app/sites/[id]/Reservation.tsx', 'packages/data/src/reservation-emails.ts', 'apps/user/app/q/[site]/[unit]/page.tsx (seat QR card → today\'s booking for that spot)'],
+    sources: ['apps/user/app/(app)/sites/[id]/actions.ts', 'apps/user/app/(app)/sites/[id]/Reservation.tsx', 'packages/data/src/reservation-emails.ts', 'apps/user/app/(app)/q/[site]/[unit]/page.tsx (seat QR card → today\'s booking for that spot)'],
   },
   {
     id: 'arrival',
@@ -28,7 +28,7 @@ export const KNOWLEDGE: KnowledgeEntry[] = [
     status: 'shipped',
     say: 'On arrival, staff find the booking by the guest\'s name, phone or email on the staff view and check the guest in with one tap. The sunbed then shows as occupied.',
     neverClaim: ['staff scan the QR pass', 'there is a scanner app', 'guests check themselves in'],
-    sources: ['apps/partner/app/sites/[id]/manage/actions.ts', 'apps/user/app/reservations/[id]/pass/PassView.tsx (QR encodes the reservation id; no scanner exists)'],
+    sources: ['apps/partner/app/sites/[id]/manage/actions.ts', 'apps/user/app/(app)/reservations/[id]/pass/PassView.tsx (QR encodes the reservation id; no scanner exists)'],
   },
   {
     id: 'payments',
@@ -53,7 +53,7 @@ export const KNOWLEDGE: KnowledgeEntry[] = [
     say: 'Guests who cancel more than 24 hours before the booking date get a full refund; within 24 hours of the booking date, or for a no-show, there is no refund. If the venue cancels (for example for weather), the guest gets a full refund. Refunds go back through the payment provider to the guest\'s card.',
     neverClaim: ['partial refunds', 'a 50% refund tier'],
     figures: [24],
-    sources: ['apps/user/app/cancellation-policy/page.tsx (founder decision 2026-10-06: 100% if > 24 h before, none within 24 h)', 'packages/data/src/refund.ts'],
+    sources: ['apps/user/app/(app)/cancellation-policy/page.tsx (founder decision 2026-10-06: 100% if > 24 h before, none within 24 h)', 'packages/data/src/refund.ts'],
   },
   {
     id: 'food-drink',
@@ -61,21 +61,21 @@ export const KNOWLEDGE: KnowledgeEntry[] = [
     status: 'shipped',
     say: 'Guests order food and drinks to their sunbed from their booking page, or by scanning the QR card on the sunbed, and pay in the same flow (or the venue bills it off-platform). Staff see orders on a live order board with a sound alert and move them through new, accepted, preparing, ready and delivered. At restaurant tables, guests can open a tab with the table\'s QR code, order in rounds and pay at the end.',
     neverClaim: ['a separate kitchen display system', 'printer or POS integrations'],
-    sources: ['apps/user/app/reservations/[id]/Menu.tsx', 'apps/partner/app/sites/[id]/orders/view.tsx', 'apps/user/app/tables/[tableId]'],
+    sources: ['apps/user/app/(app)/reservations/[id]/Menu.tsx', 'apps/partner/app/sites/[id]/orders/view.tsx', 'apps/user/app/(app)/tables/[tableId]'],
   },
   {
     id: 'rentals',
     topic: 'Equipment rentals',
     status: 'shipped',
     say: 'Venues can rent out equipment — surfboards, paddleboards, kayaks, pedal boats, snorkel gear and more — by the hour or by the day, with stock limits. Guests book and pay without an account and can cancel themselves; staff can add walk-in rentals and mark items picked up and returned.',
-    sources: ['packages/data/prisma/schema.prisma (RentalItem, RentalBooking)', 'apps/user/app/reservations/rental/[id]', 'apps/partner/app/sites/[id]/manage (createWalkInRental)'],
+    sources: ['packages/data/prisma/schema.prisma (RentalItem, RentalBooking)', 'apps/user/app/(app)/reservations/rental/[id]', 'apps/partner/app/sites/[id]/manage (createWalkInRental)'],
   },
   {
     id: 'tables',
     topic: 'Restaurant table reservations',
     status: 'shipped',
     say: 'Beach restaurants get table reservations with a floor plan of their tables, table combinations, shifts and opening hours, a waitlist, and a booking widget they can embed on their own website.',
-    sources: ['apps/partner/app/restaurants/[id]/tables', 'apps/partner/app/restaurants/[id]/reservations', 'apps/user/app/embed/[restaurantId]'],
+    sources: ['apps/partner/app/restaurants/[id]/tables', 'apps/partner/app/restaurants/[id]/reservations', 'apps/user/app/(app)/embed/[restaurantId]'],
   },
   {
     id: 'staff-view',

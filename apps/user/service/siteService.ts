@@ -1,7 +1,7 @@
 
 import prisma from '@repo/data/PrismaCient'
 import { Prisma } from '@prisma/client'
-import { MapCenter, MapBounds, SiteGeography } from '@/app/sites/types'
+import { MapCenter, MapBounds, SiteGeography } from '@/app/(app)/sites/types'
 import { BLOCKING_STATUSES, OP_NO_SHOW, OP_DEPARTED } from '@repo/data/reservation-status'
 
 function parsePointWKT(wkt: string): [number, number] {

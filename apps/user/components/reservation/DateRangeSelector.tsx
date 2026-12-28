@@ -5,7 +5,7 @@ import { DayPicker, type DateRange } from 'react-day-picker'
 import dayjs from 'dayjs'
 import { useLocale } from 'next-intl'
 
-import { formatStay } from '@/app/sites/[id]/day-strip'
+import { formatStay } from '@/app/(app)/sites/[id]/day-strip'
 
 interface DateRangeSelectorProps {
   value: [string | null, string | null]

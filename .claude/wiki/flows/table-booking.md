@@ -5,10 +5,10 @@ status: stable
 sources:
   - apps/user/app/api/restaurants/[id]/availability/route.ts
   - packages/table-reservations-core/src/availability.ts#getRestaurantAvailability
-  - apps/user/app/sites/[id]/table/actions.ts#bookTableForSite
+  - apps/user/app/(app)/sites/[id]/table/actions.ts#bookTableForSite
   - packages/table-reservations-core/src/reservations/actions.ts#createTableReservation
   - packages/table-reservations-core/src/emails.ts#confirmationEmailHtml
-  - apps/user/app/sites/[id]/table/actions.ts#cancelTableBooking
+  - apps/user/app/(app)/sites/[id]/table/actions.ts#cancelTableBooking
   - apps/partner/app/restaurants/[id]/reservations/actions.ts
   - packages/data/src/checkout.ts#claimTabForPayment
 related:
@@ -49,7 +49,7 @@ the table-booking surface (`/sites/[id]/table`).
      mealDurationMinutes }`.
 2. **Pick** — the client (`AvailabilityPicker` + `BookingForm`) selects a slot + a `tableId` (or a
    combination), and collects guest details.
-3. **Book** — `apps/user/app/sites/[id]/table/actions.ts#bookTableForSite` (or `bookCombinationForSite`)
+3. **Book** — `apps/user/app/(app)/sites/[id]/table/actions.ts#bookTableForSite` (or `bookCombinationForSite`)
    - Flag gate; resolves `Site.restaurantId` → restaurant; identity = `session.user.id` or `anonId`.
    - Calls core `createTableReservation` / `createCombinationReservation`. (A public CORS route
      `app/api/restaurants/[id]/book` does the same for an external widget.)

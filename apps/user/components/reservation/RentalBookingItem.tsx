@@ -5,7 +5,7 @@ import { useTranslations } from 'next-intl'
 import CalendarTodayIcon from '@mui/icons-material/CalendarToday'
 import AccessTimeIcon from '@mui/icons-material/AccessTime'
 import SurfingIcon from '@mui/icons-material/Surfing'
-import type { RentalBookingListItem } from '@/app/reservations/Reservations'
+import type { RentalBookingListItem } from '@/app/(app)/reservations/Reservations'
 import {
   RENTAL_PENDING,
   RENTAL_COMPLETE,

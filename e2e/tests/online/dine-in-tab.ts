@@ -111,7 +111,7 @@ export function dineInTabSpecs(rail: Rail): void {
     context,
   }) => {
     // REGRESSION (fixed in track 036; was:) product gap on every REDIRECT rail (Mollie / Stripe / Viva), no track gap id.
-    // apps/user/app/tables/[tableId]/view.tsx keeps the paid total and the tab id in React state
+    // apps/user/app/(app)/tables/[tableId]/view.tsx keeps the paid total and the tab id in React state
     // set before the redirect (`handlePayClick`, :445-446). The hosted page is a full navigation, so
     // on return both are gone: the `tabReturn` poll sets `{ phase: 'paid', paidTotal: prePaidTotal }`
     // with `prePaidTotal` undefined (:373) and never sets `paidTabId` although it holds the id

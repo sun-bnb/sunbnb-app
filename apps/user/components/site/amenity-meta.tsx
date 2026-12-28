@@ -17,7 +17,7 @@ import PoolIcon from '@mui/icons-material/Pool'
 import MusicNoteIcon from '@mui/icons-material/MusicNote'
 import SpaIcon from '@mui/icons-material/Spa'
 import DryIcon from '@mui/icons-material/Dry'
-import { type AmenityKey, compactAmenityKeys } from '@/app/sites/venue-content'
+import { type AmenityKey, compactAmenityKeys } from '@/app/(app)/sites/venue-content'
 
 /**
  * Icon + `SiteView` message key for every amenity (track 037 P3b). Both are

@@ -1,6 +1,6 @@
 import { unstable_cache } from 'next/cache'
 import prisma from '@repo/data/PrismaCient'
-import { qualifyingBookingsWhere } from '@/app/sites/booking-badge'
+import { qualifyingBookingsWhere } from '@/app/(app)/sites/booking-badge'
 
 /**
  * Qualifying bookings for a venue (definition: `qualifyingBookingsWhere`). `Reservation` grows

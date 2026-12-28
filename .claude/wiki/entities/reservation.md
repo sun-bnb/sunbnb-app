@@ -7,7 +7,7 @@ sources:
   - packages/data/src/reservation-status.ts
   - packages/data/src/payment.ts#processConfirmedReservation
   - packages/data/src/reservations.ts#reserveWithConflictGuard
-  - apps/user/app/sites/[id]/actions.ts#saveReservationForMultipleItems
+  - apps/user/app/(app)/sites/[id]/actions.ts#saveReservationForMultipleItems
   - apps/partner/app/sites/[id]/manage/actions.ts
 related:
   - entity:invoice
@@ -59,8 +59,8 @@ Status values are **String columns**, not Prisma enums. Constants live in `packa
 
 | Path | Where | Notes |
 |---|---|---|
-| Online booking | `apps/user/app/sites/[id]/actions.ts#saveReservationForMultipleItems` | Auth or anonId; multi-item; price from DB |
-| POS / QR (anonymous) | `apps/user/app/q/[site]/[unit]` (canonical; legacy `sites/[id]/pos/...` redirects) → same action | URL keyed by **site code + unit address** (`/q/S-K7M2X9/1-1-1`), never ids, so the card survives a parcel rebuilt in place (track 022) |
+| Online booking | `apps/user/app/(app)/sites/[id]/actions.ts#saveReservationForMultipleItems` | Auth or anonId; multi-item; price from DB |
+| POS / QR (anonymous) | `apps/user/app/(app)/q/[site]/[unit]` (canonical; legacy `sites/[id]/pos/...` redirects) → same action | URL keyed by **site code + unit address** (`/q/S-K7M2X9/1-1-1`), never ids, so the card survives a parcel rebuilt in place (track 022) |
 | Walk-in (partner) | `apps/partner/app/sites/[id]/manage/actions.ts#reserveItem` / `reserveItems` | Token-gated via `accessKey`; `status: paid-in-cash`, `operationalStatus: walked-in` |
 | Hold / comp / block (partner) | same file — `holdBed(s)`, `compBed(s)`, `blockBed(s)` | `held` / `paid-in-cash`+`comp` / `paid-in-cash`+`blocked` |
 | Calendar (partner) | `apps/partner/app/calendar/actions.ts#createPartnerReservation` | Authenticated partner action |

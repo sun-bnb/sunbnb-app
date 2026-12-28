@@ -1,7 +1,15 @@
 import Link from 'next/link'
+import { geistMono, geistSans } from '@/fonts/geist'
+import './globals.css'
+
+// For URLs that match no route. The root layout is a pass-through, so this page renders its
+// own document. notFound() thrown inside the app renders app/(app)/not-found.tsx instead,
+// inside the app shell.
 
 export default function NotFound() {
   return (
+    <html lang="en">
+      <body className={`${geistSans.variable} ${geistMono.variable} font-sans antialiased`}>
     <div className="min-h-screen bg-gray-50 flex items-center justify-center px-4">
       <div className="bg-white rounded-2xl shadow-md p-10 max-w-md w-full text-center">
         <div className="text-5xl mb-4">🏖️</div>
@@ -25,5 +33,7 @@ export default function NotFound() {
         </div>
       </div>
     </div>
+      </body>
+    </html>
   )
 }

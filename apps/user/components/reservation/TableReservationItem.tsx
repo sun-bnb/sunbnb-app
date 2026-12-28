@@ -6,7 +6,7 @@ import CalendarTodayIcon from '@mui/icons-material/CalendarToday'
 import AccessTimeIcon from '@mui/icons-material/AccessTime'
 import RestaurantIcon from '@mui/icons-material/Restaurant'
 import GroupIcon from '@mui/icons-material/Group'
-import type { TableReservationListItem } from '@/app/reservations/Reservations'
+import type { TableReservationListItem } from '@/app/(app)/reservations/Reservations'
 
 type ChipColor = 'default' | 'success' | 'error' | 'warning'
 

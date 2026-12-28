@@ -15,7 +15,7 @@ Pulled on demand; **not** auto-loaded. Narratives behind the one-line pointers i
   80 → 35 chars, QR v5 (37×37) → v3 (29×29). Keyed by the unit ADDRESS, not a seat row: the card
   belongs to the **spot**, so a parcel rebuilt in place keeps working (a genuine rearrange can
   re-point one — the accepted trade, matching how a device resolves).
-  - Resolution: `app/q/resolve.ts` `resolveQrTarget` — syntax checked pre-DB, code folded, unit by
+  - Resolution: `app/(app)/q/resolve.ts` `resolveQrTarget` — syntax checked pre-DB, code folded, unit by
     `unitAddressWhere` on `UNIQUE(site_id, parcel, row_idx, seq)`, `pool` spares excluded, seats
     ordered by `number`. Accepts the four-segment seat id `1-1-1-2` as the same unit.
   - Declines (never renders an empty unit) on unknown code, no unit at the address, or a unit of
@@ -46,12 +46,12 @@ Pulled on demand; **not** auto-loaded. Narratives behind the one-line pointers i
 - Default: selection is unit-granular — a click takes or drops the whole SunbedGroup. Flag on: the
   FIRST click on an untouched unit takes the whole unit, every later click toggles ONE seat;
   emptying a unit returns it to untouched.
-- One pure module — `app/sites/[id]/seat-selection.ts` `toggleSeatSelection` — shared by
+- One pure module — `app/(app)/sites/[id]/seat-selection.ts` `toggleSeatSelection` — shared by
   `SunbedSelection` (geo) and `SchematicSelection` so the canvases cannot drift. Flag read off the
   site payload (all Site scalars arrive via `include`). `/sites/[id]/pos` renders the same component.
 - In both modes selection drops unit members that are NOT available (a unit can be partly booked;
   co-selecting a held seat earned a server rejection of the whole reservation). Same for on-open
-  preselection: `app/sites/[id]/sunbed-preselection.ts` `pickRandomAvailablePair` (a random fully
+  preselection: `app/(app)/sites/[id]/sunbed-preselection.ts` `pickRandomAvailablePair` (a random fully
   free pair, else a random unit trimmed to its free beds; the geo map pans to it).
 - **Not enforced server-side**: `saveReservationForMultipleItems` books exactly the ids it is sent
   (never expanded units) — the flag is client-side policy until venue/POS flows land.

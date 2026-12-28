@@ -144,7 +144,7 @@ The same `searchSites` WHERE also requires `status = 'active'`, a name, a valid 
   **server-side from the entity's site** and calls `createOnlineCheckout` (`@repo/data/checkout`:
   `resolveCheckoutIntent` computes amount + commission with the same fee loaders as the Mollie
   paths, then `getOnlineAdapter('stripe'|'viva')`). Clients pick the URL with
-  `apps/user/app/payment/checkout-endpoint.ts#usesLegacyMollieEndpoint`.
+  `apps/user/app/(app)/payment/checkout-endpoint.ts#usesLegacyMollieEndpoint`.
 - **Confirm** — every webhook, poll route and reconcile funnels into one dispatcher,
   `onPaymentState(meta, ref, state)` (`apps/user/app/api/_lib/payment-events.ts`, lifted verbatim
   from the Mollie webhook), with `findPaymentEntity(ref)` to locate the entity.
@@ -220,7 +220,7 @@ A partner's OAuth grant is frozen at the scope set in force when they authorized
 
 ## Demo specifics
 
-`NEXT_PUBLIC_DEMO_MODE=true` enables. Demo actions live in `apps/user/app/payment/actions.ts`:
+`NEXT_PUBLIC_DEMO_MODE=true` enables. Demo actions live in `apps/user/app/(app)/payment/actions.ts`:
 
 - `initiateDemoReservationPayment(reservationId, anonId?)`
 - `initiateDemoOrderPayment(orderId, anonId?)`

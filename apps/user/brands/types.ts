@@ -13,7 +13,7 @@
  * reaches every shell at once.
  */
 
-import type { SiteProps } from '@/app/sites/types'
+import type { SiteProps } from '@/app/(app)/sites/types'
 
 export interface BrandPageProps {
   /** The site, loaded exactly as the standard branded page loads it. */

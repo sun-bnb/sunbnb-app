@@ -2,7 +2,7 @@
 
 import Chip from '@mui/material/Chip'
 import { useEffect, useMemo, useState } from 'react'
-import { InventoryItem, SiteProps, WorkingHours } from '@/app/sites/types'
+import { InventoryItem, SiteProps, WorkingHours } from '@/app/(app)/sites/types'
 import { useSelector, useDispatch } from 'react-redux'
 import { setValue } from '@/store/features/sites/sitesSlice'
 import { RootState } from '@/store/store'
@@ -28,9 +28,9 @@ import {
   type BedGlyphState,
   type ViewportBounds,
 } from '@repo/schematic'
-import { inventoryAnchor, pickRandomAvailablePair, selectionCenter } from '@/app/sites/[id]/sunbed-preselection'
-import { toggleSeatSelection } from '@/app/sites/[id]/seat-selection'
-export { resolveSelectionSet, pickFirstAvailablePair } from '@/app/sites/[id]/sunbed-preselection'
+import { inventoryAnchor, pickRandomAvailablePair, selectionCenter } from '@/app/(app)/sites/[id]/sunbed-preselection'
+import { toggleSeatSelection } from '@/app/(app)/sites/[id]/seat-selection'
+export { resolveSelectionSet, pickFirstAvailablePair } from '@/app/(app)/sites/[id]/sunbed-preselection'
 
 /** Helper: Check if the site is open on a given day and time range */
 function isSiteOpen(

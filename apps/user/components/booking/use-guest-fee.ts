@@ -1,7 +1,7 @@
 'use client'
 
 import { useEffect, useState } from 'react'
-import { quoteGuestFee, type GuestFeeQuote, type GuestFeeServiceCode } from '@/app/sites/[id]/guest-fee-quote'
+import { quoteGuestFee, type GuestFeeQuote, type GuestFeeServiceCode } from '@/app/(app)/sites/[id]/guest-fee-quote'
 
 /**
  * The guest's price breakdown (venue price + Sunbnb service fee = total) for display before the

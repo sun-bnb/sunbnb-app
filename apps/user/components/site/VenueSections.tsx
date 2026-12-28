@@ -9,7 +9,7 @@ import {
   formatMenuPrice,
   groupMenu,
   type MenuPreviewProduct,
-} from '@/app/sites/venue-content'
+} from '@/app/(app)/sites/venue-content'
 import { AMENITY_ICON, AMENITY_LABEL_KEY } from '@/components/site/amenity-meta'
 import { formatSiteAddress, isDisplayableAddress } from '@repo/data/site-address'
 

@@ -14,10 +14,22 @@ Port 3002 (`https://local.sunbnb.app:3002`). Run: `cd apps/user && source .env.l
   state transitions, payment-route details, dine-in tabs
 - Payments end to end: `.claude/wiki/flows/reservation-payment.md`, `.claude/wiki/subsystems/payments.md`
 
-**Analytics:** GA4 via `@repo/ui/google-analytics` in `app/layout.tsx` (consent-gated;
+**Analytics:** GA4 via `@repo/ui/google-analytics` in both document shells (consent-gated;
 `NEXT_PUBLIC_GA4_ID` per env). Funnel events in `app/analytics/` (`funnel.ts` builders + once-per-
 transaction guard, `track.ts` wrappers); never pass email/name/anonId/user ids as params.
 `gaEvent` also forwards to PostHog (`@repo/ui/posthog`, `NEXT_PUBLIC_POSTHOG_KEY`, `/ingest` rewrite).
+
+## Document shells — the landing page is static
+
+`app/layout.tsx` is a pass-through (metadata + Redux `StoreProvider` only). The document is
+rendered by one of two shells: `app/(app)/layout.tsx` (session, locale, flags per request —
+every route under `app/(app)/` is dynamic) and `app/(landing)/l/[locale]/layout.tsx` (reads
+nothing from the request; prerendered per language, footer company details revalidated hourly).
+`proxy.ts` (matcher `/` only) rewrites `/` to `/l/<locale>` with `i18n/resolve-locale.ts`; there
+is no `app/page.tsx`. Keep the landing shell static: no `auth()`, `cookies()`, `headers()` or
+`getLocale()` without `setRequestLocale()` under it — `next build` must list `/l/en|fi|es` as
+`●`. New routes go under `app/(app)/`; non-route modules (`auth.ts`, `flags.ts`, `seo/`, `api/`,
+`analytics/`) stay in `app/`.
 
 ## Auth Model
 
@@ -30,12 +42,12 @@ impersonation: `/api/auth/impersonate` (single-use signed token) + `/api/auth/en
 
 | Route | Purpose | Auth |
 |---|---|---|
-| `/` | Landing — hero, marketing sections, search | Public |
+| `/` | Landing — STATIC, `proxy.ts` rewrites to `/l/[locale]` (see Document shells) | Public |
 | `/sites` | Site discovery — list + map, search by location | Public |
 | `/sites/[id]` | Site detail — services, hours, booking funnel (`BookingSurface`) | Public |
 | `/sites/[id]/table` | Restaurant table booking for a site | Public |
 | `/q/[site]` | Canonical venue QR (track 022) → `PosView`; see PATTERNS.md | Public |
-| `/q/[site]/[unit]` | Canonical seat QR, keyed by unit address (`app/q/resolve.ts`) | Public |
+| `/q/[site]/[unit]` | Canonical seat QR, keyed by unit address (`app/(app)/q/resolve.ts`) | Public |
 | `/sites/[id]/pos` | Legacy venue QR — redirects to `/q/[site]` when the site has a code | Public |
 | `/sites/[id]/pos/[itemId]` | Legacy seat QR — redirects when code + address exist | Public |
 | `/tables/[tableId]` | Dine-in tab (v2, restaurant-anchored): menu, rounds, running tab, Close & pay | Public |
