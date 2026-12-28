@@ -6,19 +6,9 @@ import Button from '@mui/material/Button'
 import Divider from '@mui/material/Divider'
 import CloudUploadIcon from '@mui/icons-material/CloudUpload'
 import DeleteOutlineIcon from '@mui/icons-material/DeleteOutlined'
-import RestaurantIcon from '@mui/icons-material/Restaurant'
-import WcIcon from '@mui/icons-material/Wc'
-import SurfingIcon from '@mui/icons-material/Surfing'
-import LocalBarIcon from '@mui/icons-material/LocalBar'
-import CheckCircleOutlineIcon from '@mui/icons-material/CheckCircleOutlined'
+import AmenityPicker from '@/components/AmenityPicker'
+import { normalizeAmenities, type AmenityKey } from '@repo/data/site-amenities'
 import { WizardData } from './create-site-wizard'
-
-const ALL_SERVICES = [
-  { value: 'wc', label: 'WC', description: 'Restroom facilities', icon: <WcIcon /> },
-  { value: 'food', label: 'Food', description: 'Food service available', icon: <RestaurantIcon /> },
-  { value: 'drinks', label: 'Drinks', description: 'Bar or refreshments', icon: <LocalBarIcon /> },
-  { value: 'rental', label: 'Rental', description: 'Equipment rental', icon: <SurfingIcon /> },
-]
 
 export default function StepContent({
   data,
@@ -61,10 +51,10 @@ export default function StepContent({
     setDragging(false)
   }, [])
 
-  const toggleService = (value: string) => {
-    const next = data.services.includes(value)
+  const toggleService = (value: AmenityKey) => {
+    const next = normalizeAmenities(data.services.includes(value)
       ? data.services.filter(s => s !== value)
-      : [...data.services, value]
+      : [...data.services, value])
     update({ services: next })
   }
 
@@ -197,36 +187,7 @@ export default function StepContent({
         <p className="text-xs text-gray-500 mb-3">
           Select what's available at your beach. These are shown as icons on the booking page.
         </p>
-        <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-1 xl:grid-cols-2 gap-2">
-          {ALL_SERVICES.map(service => {
-            const selected = data.services.includes(service.value)
-            return (
-              <button
-                key={service.value}
-                type="button"
-                onClick={() => toggleService(service.value)}
-                className={`flex items-center gap-3 rounded-lg border-2 px-4 py-3 text-left transition-all ${
-                  selected
-                    ? 'border-blue-500 bg-blue-50'
-                    : 'border-gray-200 bg-white hover:border-gray-300'
-                }`}
-              >
-                <div className={`shrink-0 ${selected ? 'text-blue-600' : 'text-gray-400'}`}>
-                  {service.icon}
-                </div>
-                <div className="flex-1 min-w-0">
-                  <div className={`text-sm font-medium ${selected ? 'text-blue-700' : 'text-gray-700'}`}>
-                    {service.label}
-                  </div>
-                  <div className="text-xs text-gray-500">{service.description}</div>
-                </div>
-                {selected && (
-                  <CheckCircleOutlineIcon fontSize="small" className="text-blue-500 shrink-0" />
-                )}
-              </button>
-            )
-          })}
-        </div>
+        <AmenityPicker selected={data.services} onToggle={toggleService} />
       </div>
       </div>
       </div>

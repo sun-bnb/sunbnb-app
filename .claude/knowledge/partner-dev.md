@@ -35,9 +35,10 @@ What this playbook knows, by section. **Generated** from the entry headings and 
   - 2026-07-10 · Employee.accountId is an FK to PartnerAccount, not User — employee, partner-account, integration-tests
   - 2026-07-25 · No React component tests — verify .tsx via tsc — testing, vitest
   - 2026-07-25 · Concurrent sessions share the tree and local Postgres — testing, integration-tests, postgres
-- **Bug patterns & fixes** (2)
+- **Bug patterns & fixes** (3)
   - 2026-06-21 · Prisma upsert races under RSC prefetch (P2002) — reservation-day, prisma, race
   - 2026-07-05 · Emoji glyphs ignore CSS font-size and clip in small tiles — bed-state, grid
+  - 2026-12-28 · Content tab (amenities, address, gallery) gotchas — site-content, gallery, amenities, server-action
 - **Cross-package plumbing** (1)
   - 2026-07-25 · Restaurant boolean toggle — four touch points, not two — restaurant, settings · track 002
 - **Card-present payments (Viva, track 024)** (2)
@@ -210,6 +211,11 @@ tags: entities=reservation-day,prisma,race · files=apps/partner/app/sites/[id]/
 tags: entities=bed-state,grid · files=packages/floor-core/src/bed-state.ts
 **Problem:** A 💳 marker in the grid tile rendered at OS emoji size (16–20 px) regardless of `text-[10px]` and clipped.
 **Solution/Prevention:** `paymentGlyph` returns a `'card'` sentinel that `Item.tsx` renders as `CreditCardIcon`, or the text glyph `'€'`. In tile/badge contexts use text glyphs or icon components; emoji cannot be sized by Tailwind text classes.
+
+### 2026-12-28: Content tab (amenities, address, gallery) gotchas
+tags: entities=site-content,gallery,amenities,server-action · files=apps/partner/app/sites/[id]/content-actions.ts,apps/partner/next.config.mjs,apps/partner/lib/gallery.ts
+**Problem:** Next's Server Action body limit defaults to 1 MB, multipart included (`action-handler.js`); a 2.2 MB cover upload returned 413 "Body exceeded 1 MB limit" and the Content tab sat on "Uploading image…" forever (no error banner, because the throw is outside the try/catch result path). A `'use server'` file may only export async functions, so shared constants (`GALLERY_MAX`) live in `lib/gallery.ts`. Vitest here has no JSX transform: a unit test must not import a `.tsx` component (keep pure data like `AMENITY_GROUPS` in a `.ts`).
+**Solution/Prevention:** `experimental.serverActions.bodySizeLimit: '4mb'` + browser-side canvas downscale before posting. Optional-key server actions (address): absent = untouched, `''` = NULL, so assistant/parity callers stay safe; test "absent is not wiped". Gallery writers scope by `siteId` (`update({ where: { id, siteId } })`) and `del` only under `/sites/{id}/gallery/`. Never call `immediateSave` inside a `setState` updater (React "update Router while rendering"). New gated actions must be registered in `gated-actions.ts`; `coverage-contract` also flags any unregistered export in a `use server` file. Dev server exits once on a Next security notice at every cold start; just run it again.
 
 ## Cross-package plumbing
 

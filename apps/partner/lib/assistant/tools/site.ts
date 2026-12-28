@@ -1,4 +1,5 @@
 import prisma from '@repo/data/PrismaCient'
+import { AMENITY_KEYS } from '@repo/data/site-amenities'
 import { providerReadiness, READINESS_SELECT, selectedProvider, toReadinessAccount } from '@repo/data/payment-providers/readiness'
 import { getSiteItemCounts } from '@/app/sites/[id]/item-counts'
 import { getParcelSummaries } from '@/app/sites/[id]/parcels'
@@ -117,7 +118,7 @@ export const getBrand = defineTool({
 export const getContent = defineTool({
   name: 'get_content',
   label: 'Reading site content',
-  description: 'Content tab of the open site: description text, on-site services (wc, food, drinks, rental) and whether a cover image is set.',
+  description: 'Content tab of the open site: description text, on-site services / amenities (any of: ' + AMENITY_KEYS.join(', ') + ') and whether a cover image is set.',
   async run(_input, ctx) {
     const site = await prisma.site.findUnique({
       where: { id: ctx.siteId },

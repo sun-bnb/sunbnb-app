@@ -1,5 +1,6 @@
 /**
- * Normalise a user's photo before it becomes a PUBLIC site image (track 030 S6a).
+ * Normalise a user's photo before it becomes a PUBLIC site image (track 030 S6a; shared with the
+ * gallery upload, track 037 P3b).
  *
  * Phone photos are 3-12 MB and carry EXIF (GPS position, device, time). Placing one on the booking
  * page as-is would publish all of that, so: auto-orient (EXIF rotation baked into the pixels), cap

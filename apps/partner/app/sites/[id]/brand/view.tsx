@@ -7,10 +7,6 @@ import Button from '@mui/material/Button'
 import Divider from '@mui/material/Divider'
 import PaletteIcon from '@mui/icons-material/Palette'
 import LanguageIcon from '@mui/icons-material/Language'
-import WcIcon from '@mui/icons-material/Wc'
-import RestaurantIcon from '@mui/icons-material/Restaurant'
-import LocalBarIcon from '@mui/icons-material/LocalBar'
-import SurfingIcon from '@mui/icons-material/Surfing'
 import ExpandMoreIcon from '@mui/icons-material/ExpandMore'
 import OpenInNewIcon from '@mui/icons-material/OpenInNew'
 import CircularProgress from '@mui/material/CircularProgress'
@@ -18,18 +14,13 @@ import CheckCircleIcon from '@mui/icons-material/CheckCircle'
 import ErrorIcon from '@mui/icons-material/Error'
 import InputAdornment from '@mui/material/InputAdornment'
 import { useSite } from '@/app/sites/site-context'
+import { AMENITY_ICONS, compactAmenities } from '@/lib/amenity-icons'
 import { useAssistantResync } from '@/components/assistant/useAssistantResync'
 import { reconcileFields, cancelPendingSave } from '@/lib/resync'
 import { getBrand, saveBrand, saveSlug, checkSlug, generateSlug } from '@/app/sites/[id]/site-actions'
 import { resolveBrandRender } from '@repo/data/brand-manifest'
 import dayjs from 'dayjs'
 
-const serviceIcons: { [key: string]: React.ReactElement } = {
-  'wc': <WcIcon sx={{ fontSize: 14 }} />,
-  'food': <RestaurantIcon sx={{ fontSize: 14 }} />,
-  'drinks': <LocalBarIcon sx={{ fontSize: 14 }} />,
-  'rental': <SurfingIcon sx={{ fontSize: 14 }} />,
-}
 
 type SlugStatus = 'idle' | 'checking' | 'available' | 'taken' | 'too-short'
 
@@ -467,11 +458,14 @@ export default function BrandView() {
                 )}
               </div>
               <div className="flex gap-1 text-white/80">
-                {(site.services || []).map(service => (
-                  <div key={service} className="border border-white/30 rounded-md px-1 py-px">
-                    <div className="-mt-px">{serviceIcons[service]}</div>
-                  </div>
-                ))}
+                {compactAmenities(site.services).map(service => {
+                  const Icon = AMENITY_ICONS[service]
+                  return (
+                    <div key={service} className="border border-white/30 rounded-md px-1 py-px">
+                      <div className="-mt-px"><Icon sx={{ fontSize: 14 }} /></div>
+                    </div>
+                  )
+                })}
               </div>
             </div>
             {/* Body */}

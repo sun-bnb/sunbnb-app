@@ -31,7 +31,7 @@ bypasses). Detail: `.claude/wiki/subsystems/auth.md`.
 | `/sites/create` | 4-step creation wizard (location → settings → content → done) | Auth |
 | `/sites/[id]` | Site detail — tabbed layout | Auth |
 | `/sites/[id]/general` | Name, type, price, VAT, working hours, map location, reservation rules | Auth |
-| `/sites/[id]/content` | Cover photo, description, service toggles | Auth |
+| `/sites/[id]/content` | Cover photo, extra photos (gallery), description, amenities, address | Auth |
 | `/sites/[id]/brand` | Brand name/slug/tagline/colors, auto-saved; bespoke-page rules in `PATTERNS.md` | Auth |
 | `/sites/[id]/inventory` | Inventory editor — Google Maps, sunbed markers, parcels, bulk ops | Auth |
 | `/sites/[id]/products` | F&B product management with images | Auth |
@@ -83,7 +83,7 @@ Mollie hosts resolve via `mollieEndpoints()` (`api/_lib/mollie-endpoints.ts`); n
 | File (under `app/`) | Actions |
 |---|---|
 | `sites/[id]/site-actions.ts` | `saveGeneral`, `submitForm`, `deleteSite`, `setSiteStatus`, `setPartialGroupBooking`, `saveBrand`, `saveSlug`, `checkSlug`, `generateSlug`, `getBrand`, `setPaymentProvider` (retired → `/account/payments`) |
-| `sites/[id]/content-actions.ts` | `saveContentFields`, `uploadContentImage` |
+| `sites/[id]/content-actions.ts` | `saveContentFields` (description, amenities via `@repo/data/site-amenities`, optional address), `uploadContentImage`, gallery: `addGalleryImage`, `removeGalleryImage`, `reorderGalleryImages` (max 12, immediate) |
 | `sites/[id]/inventory-actions.ts` | `createInventoryItem`, `deleteInventoryItem`, `deleteInventoryItems` (bulk, one txn), `saveInventoryItemLocation`, `saveInventoryItemProperties`, `deleteItemsByGroup` |
 | `sites/[id]/inventory/actions.ts` | `moveParcel`, `moveItems`, `rotateSelection`, `adjustItemSpacing`, `reverseParcel*`, group ops, `syncChairsWithLayout` |
 | `sites/[id]/inventory/parcel-ops.ts` | `rotateParcel`, `applyParcelConfig`, `rotateUnit`, `setSeatsStatus` — shared by editor + assistant |

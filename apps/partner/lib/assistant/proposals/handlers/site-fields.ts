@@ -4,12 +4,13 @@
  * and `setPartialGroupBooking`; this module only diffs, orders the steps and restores.
  */
 import prisma from '@repo/data/PrismaCient'
+import { AMENITY_KEYS, normalizeAmenities } from '@repo/data/site-amenities'
 import { saveGeneral, setSiteStatus, setPartialGroupBooking } from '@/app/sites/[id]/site-actions'
 import { saveContentFields } from '@/app/sites/[id]/content-actions'
 import { isValidSiteStatus } from '@/lib/validation'
 import { ProposalError, norm, type Change, type Diff, type HandlerCtx, type KindHandler, type Scalar } from '../types'
 
-export const SERVICE_VALUES = ['wc', 'food', 'drinks', 'rental'] as const
+export const SERVICE_VALUES = AMENITY_KEYS
 
 export interface SiteFieldsPayload {
   fields: {
@@ -114,7 +115,7 @@ export function planSiteFields(input: Record<string, unknown>): { payload: SiteF
     const s = input.services
     if (!Array.isArray(s) || s.some((x) => typeof x !== 'string' || !(SERVICE_VALUES as readonly string[]).includes(x))) {
       errors.push(`services must be a list of: ${SERVICE_VALUES.join(', ')}`)
-    } else fields.services = [...new Set(s as string[])]
+    } else fields.services = normalizeAmenities(s)
   }
   if (input.status !== undefined) {
     if (typeof input.status !== 'string' || !isValidSiteStatus(input.status)) errors.push('status must be active or hidden')

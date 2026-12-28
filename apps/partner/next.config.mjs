@@ -16,6 +16,11 @@ const nextConfig = {
       './lib/assistant/knowledge/**',
     ],
   },
+  // Gallery photos are downscaled in the browser (~1 MB) and posted through a server action; the
+  // default 1 MB body limit would reject anything larger (the cover upload still posts the raw file).
+  experimental: {
+    serverActions: { bodySizeLimit: '4mb' },
+  },
   // Dev is served over mkcert HTTPS on this host (server.js); Next 16 blocks
   // cross-origin /_next/* dev requests unless the origin is listed.
   allowedDevOrigins: ['local.sunbnb.app'],

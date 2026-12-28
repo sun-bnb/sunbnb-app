@@ -36,7 +36,13 @@ a cover image, and payment setup (connect the payment provider in Account > Paym
 - **Cover photo**: drag and drop or click to upload (recommended 1200 x 400 px, JPG or PNG);
   Replace to change it.
 - **Description**: free text shown on the booking page.
-- **On-site services**: toggles WC, Food, Drinks, Rental; shown as icons on the booking page.
+- **On-site services**: 17 toggles in three groups (facilities: WC, showers, changing rooms, towels,
+  parking, accessible, Wi-Fi; food and drink: food, drinks, restaurant, bar; activities and care: rental,
+  pool, kids area, music, massage, lifeguard); shown as icons on the booking page.
+- **Address**: street, postal code, city and country of the venue, typed by hand; shown on the
+  booking page.
+- **More photos**: up to 12 extra photos (JPG, PNG or WebP) shown after the cover; add, reorder with
+  the arrow buttons, delete. These save immediately.
 Saved automatically.
 
 ## Brand {#tab-brand}

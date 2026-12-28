@@ -1,44 +1,64 @@
 'use client'
 
-import { saveContentFields, uploadContentImage } from '../content-actions'
+import { saveContentFields, uploadContentImage, addGalleryImage, removeGalleryImage, reorderGalleryImages, type GalleryImage } from '../content-actions'
 
 import React, { useRef, useState, useCallback, useEffect } from 'react'
-import { useTranslations } from 'next-intl'
+import { useTranslations, useLocale } from 'next-intl'
 import Button from '@mui/material/Button'
 import TextField from '@mui/material/TextField'
 import Divider from '@mui/material/Divider'
 import CircularProgress from '@mui/material/CircularProgress'
+import ArrowBackIcon from '@mui/icons-material/ArrowBack'
+import ArrowForwardIcon from '@mui/icons-material/ArrowForward'
+import DeleteOutlinedIcon from '@mui/icons-material/DeleteOutlined'
+import AddPhotoAlternateIcon from '@mui/icons-material/AddPhotoAlternate'
 import CloudUploadIcon from '@mui/icons-material/CloudUpload'
-import RestaurantIcon from '@mui/icons-material/Restaurant'
-import WcIcon from '@mui/icons-material/Wc'
-import SurfingIcon from '@mui/icons-material/Surfing'
-import LocalBarIcon from '@mui/icons-material/LocalBar'
-import CheckCircleOutlineIcon from '@mui/icons-material/CheckCircleOutlined'
 import CloudDoneIcon from '@mui/icons-material/CloudDone'
 import SyncIcon from '@mui/icons-material/Sync'
 import WarningAmberIcon from '@mui/icons-material/WarningAmber'
 import { useSite } from '@/app/sites/site-context'
+import AmenityPicker from '@/components/AmenityPicker'
+import { normalizeAmenities, type AmenityKey } from '@repo/data/site-amenities'
+import { SITE_ADDRESS_COUNTRIES, SITE_ADDRESS_STREET_MAX, SITE_ADDRESS_POSTAL_CODE_MAX, SITE_ADDRESS_CITY_MAX } from '@repo/data/site-address'
+import { GALLERY_MAX, GALLERY_ACCEPT, isGalleryMime, downscaleForUpload } from '@/lib/gallery'
 import { reconcileFields, cancelPendingSave, listKey, fromListKey } from '@/lib/resync'
 
 type SaveStatus = 'idle' | 'saving' | 'saved' | 'error'
 
-export default function Content() {
+type AddressFields = {
+  addressStreet: string
+  addressPostalCode: string
+  addressCity: string
+  addressCountry: string
+}
+
+const addressOf = (site: { addressStreet?: string | null; addressPostalCode?: string | null; addressCity?: string | null; addressCountry?: string | null }): AddressFields => ({
+  addressStreet: site.addressStreet || '',
+  addressPostalCode: site.addressPostalCode || '',
+  addressCity: site.addressCity || '',
+  addressCountry: site.addressCountry || '',
+})
+
+export default function Content({ initialGallery = [] }: { initialGallery?: GalleryImage[] }) {
 
   const { site } = useSite()
   const t = useTranslations('SiteContent')
+  const locale = useLocale()
+  const countryNames = React.useMemo(() => {
+    const dn = new Intl.DisplayNames([locale], { type: 'region' })
+    return SITE_ADDRESS_COUNTRIES
+      .map(code => ({ code, name: dn.of(code) || code }))
+      .sort((a, b) => a.name.localeCompare(b.name, locale))
+  }, [locale])
   const fileRef = useRef<HTMLInputElement>(null)
 
-  const ALL_SERVICES = [
-    { value: 'wc', label: t('wc'), description: t('wcDesc'), icon: <WcIcon /> },
-    { value: 'food', label: t('food'), description: t('foodDesc'), icon: <RestaurantIcon /> },
-    { value: 'drinks', label: t('drinks'), description: t('drinksDesc'), icon: <LocalBarIcon /> },
-    { value: 'rental', label: t('rental'), description: t('rentalDesc'), icon: <SurfingIcon /> },
-  ]
-
   const [description, setDescription] = useState(site.description || '')
-  const [services, setServices] = useState<string[]>(
-    (site.services || []).filter(s => ALL_SERVICES.map(sv => sv.value).includes(s))
-  )
+  const [services, setServices] = useState<string[]>(site.services || [])
+  const [address, setAddress] = useState<AddressFields>(addressOf(site))
+  const [gallery, setGallery] = useState<GalleryImage[]>(initialGallery)
+  const [galleryBusy, setGalleryBusy] = useState<'add' | 'edit' | null>(null)
+  const [galleryError, setGalleryError] = useState<string | null>(null)
+  const galleryFileRef = useRef<HTMLInputElement>(null)
   const [dragging, setDragging] = useState(false)
   const [preview, setPreview] = useState<string | null>(null)
   const [uploading, setUploading] = useState(false)
@@ -48,12 +68,12 @@ export default function Content() {
   const savedTimerRef = useRef<NodeJS.Timeout | null>(null)
 
   // Server values as last known (props, a completed save, or a resync) -- see general/view.tsx.
-  const knownServices = (xs: string[] | null | undefined) => (xs || []).filter(s => ALL_SERVICES.map(sv => sv.value).includes(s))
-  const serverRef = useRef({ description: site.description || '', services: listKey(knownServices(site.services)) })
+  const serverRef = useRef({ description: site.description || '', services: listKey(site.services), ...addressOf(site) })
 
   const doSave = useCallback(async (overrides?: {
     description?: string
     services?: string[]
+    address?: AddressFields
   }) => {
     setSaveStatus('saving')
     try {
@@ -61,11 +81,13 @@ export default function Content() {
         id: site.id!,
         description: overrides?.description ?? description,
         services: overrides?.services ?? services,
+        ...(overrides?.address ?? address),
       })
       if (result.status === 'ok') {
         serverRef.current = {
           description: overrides?.description ?? description,
           services: listKey(overrides?.services ?? services),
+          ...(overrides?.address ?? address),
         }
         setSaveStatus('saved')
         if (savedTimerRef.current) clearTimeout(savedTimerRef.current)
@@ -76,7 +98,7 @@ export default function Content() {
     } catch {
       setSaveStatus('error')
     }
-  }, [site.id, description, services])
+  }, [site.id, description, services, address])
 
   const doSaveRef = useRef(doSave)
   doSaveRef.current = doSave
@@ -85,8 +107,8 @@ export default function Content() {
   // `site` changes identity. Reset only untouched fields whose server value moved, and drop the
   // pending debounced save (it holds the stale closure), re-arming it for any kept user edits.
   useEffect(() => {
-    const next = { description: site.description || '', services: listKey(knownServices(site.services)) }
-    const r = reconcileFields({ description, services: listKey(services) }, serverRef.current, next)
+    const next = { description: site.description || '', services: listKey(site.services), ...addressOf(site) }
+    const r = reconcileFields({ description, services: listKey(services), ...address }, serverRef.current, next)
     serverRef.current = next
     if (r.reset.length === 0) return
     if (cancelPendingSave(debounceRef)) {
@@ -94,6 +116,14 @@ export default function Content() {
     }
     if (r.reset.includes('description')) setDescription(r.values.description)
     if (r.reset.includes('services')) setServices(fromListKey(r.values.services))
+    if (r.reset.some(k => k.startsWith('address'))) {
+      setAddress(a => ({
+        addressStreet: r.reset.includes('addressStreet') ? r.values.addressStreet : a.addressStreet,
+        addressPostalCode: r.reset.includes('addressPostalCode') ? r.values.addressPostalCode : a.addressPostalCode,
+        addressCity: r.reset.includes('addressCity') ? r.values.addressCity : a.addressCity,
+        addressCountry: r.reset.includes('addressCountry') ? r.values.addressCountry : a.addressCountry,
+      }))
+    }
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [site])
 
@@ -153,13 +183,55 @@ export default function Content() {
     if (file) handleImageUpload(file)
   }, [handleImageUpload])
 
-  const toggleService = useCallback((value: string) => {
-    setServices(prev => {
-      const next = prev.includes(value) ? prev.filter(s => s !== value) : [...prev, value]
-      immediateSave({ services: next })
-      return next
+  const changeAddress = (patch: Partial<AddressFields>) => {
+    const next = { ...address, ...patch }
+    setAddress(next)
+    scheduleSave({ address: next })
+  }
+
+  // Compute from current state, not inside a setState updater: the save is a side effect and an
+  // updater that triggers it runs during render (React "cannot update Router while rendering").
+  const toggleService = useCallback((value: AmenityKey) => {
+    const next = normalizeAmenities(services.includes(value) ? services.filter(s => s !== value) : [...services, value])
+    setServices(next)
+    immediateSave({ services: next })
+  }, [services, immediateSave])
+
+  // Gallery actions are immediate and own their state: not part of the debounced save or the resync.
+  const runGallery = async (kind: 'add' | 'edit', failure: string, call: () => Promise<{ status: string; images?: GalleryImage[] }>) => {
+    setGalleryBusy(kind)
+    setGalleryError(null)
+    try {
+      const res = await call()
+      if (res.status === 'ok' && res.images) setGallery(res.images)
+      else setGalleryError(failure)
+    } catch {
+      setGalleryError(failure)
+    } finally {
+      setGalleryBusy(null)
+    }
+  }
+
+  const handleGalleryFile = (e: React.ChangeEvent<HTMLInputElement>) => {
+    const file = e.target.files?.[0]
+    e.target.value = ''
+    if (!file) return
+    if (!isGalleryMime(file.type)) { setGalleryError(t('galleryTypeError')); return }
+    void runGallery('add', t('galleryError'), async () => {
+      const small = await downscaleForUpload(file)
+      const fd = new FormData()
+      fd.append('image', small)
+      return addGalleryImage(site.id!, fd)
     })
-  }, [immediateSave])
+  }
+
+  const moveGallery = (index: number, delta: -1 | 1) => {
+    const ids = gallery.map(g => g.id)
+    const j = index + delta
+    if (j < 0 || j >= ids.length) return
+    ;[ids[index], ids[j]] = [ids[j]!, ids[index]!]
+    void runGallery('edit', t('galleryReorderError'), () => reorderGalleryImages(site.id!, ids))
+  }
 
   const displayImage = preview || site.image
 
@@ -269,6 +341,86 @@ export default function Content() {
 
       <Divider sx={{ mb: 3 }} />
 
+      {/* More photos (gallery) */}
+      <div className="mb-5">
+        <div className="flex items-baseline justify-between gap-2 mb-1">
+          <h3 className="text-sm font-medium text-gray-700">{t('galleryTitle')}</h3>
+          <span className="text-xs text-gray-500">{t('galleryCount', { count: gallery.length, max: GALLERY_MAX })}</span>
+        </div>
+        <p className="text-xs text-gray-500 mb-3">{t('galleryDesc', { max: GALLERY_MAX })}</p>
+
+        {gallery.length === 0 && <p className="text-sm text-gray-400 mb-3">{t('galleryEmpty')}</p>}
+        {gallery.length > 0 && (
+          <ul className="grid grid-cols-2 sm:grid-cols-3 gap-3 mb-3">
+            {gallery.map((img, i) => (
+              <li key={img.id} className="rounded-lg border border-gray-200 overflow-hidden bg-white">
+                <img src={img.url} alt={t('galleryPhotoAlt', { n: i + 1 })} className="w-full h-24 object-cover" />
+                <div className="flex items-center justify-between px-1 py-1">
+                  <button
+                    type="button"
+                    aria-label={t('galleryMoveLeft', { n: i + 1 })}
+                    disabled={i === 0 || galleryBusy !== null}
+                    onClick={() => moveGallery(i, -1)}
+                    className="p-1 rounded text-gray-600 hover:bg-gray-100 disabled:opacity-30 disabled:cursor-not-allowed"
+                  >
+                    <ArrowBackIcon fontSize="small" />
+                  </button>
+                  <button
+                    type="button"
+                    aria-label={t('galleryDelete', { n: i + 1 })}
+                    disabled={galleryBusy !== null}
+                    onClick={() => void runGallery('edit', t('galleryDeleteError'), () => removeGalleryImage(site.id!, img.id))}
+                    className="p-1 rounded text-red-600 hover:bg-red-50 disabled:opacity-30 disabled:cursor-not-allowed"
+                  >
+                    <DeleteOutlinedIcon fontSize="small" />
+                  </button>
+                  <button
+                    type="button"
+                    aria-label={t('galleryMoveRight', { n: i + 1 })}
+                    disabled={i === gallery.length - 1 || galleryBusy !== null}
+                    onClick={() => moveGallery(i, 1)}
+                    className="p-1 rounded text-gray-600 hover:bg-gray-100 disabled:opacity-30 disabled:cursor-not-allowed"
+                  >
+                    <ArrowForwardIcon fontSize="small" />
+                  </button>
+                </div>
+              </li>
+            ))}
+          </ul>
+        )}
+
+        {galleryError && (
+          <div role="alert" className="flex items-center gap-2 px-3 py-2 rounded mb-3 text-sm bg-red-50 border border-red-200 text-red-600">
+            <WarningAmberIcon fontSize="small" /> {galleryError}
+          </div>
+        )}
+        {galleryBusy === 'add' && (
+          <div role="status" className="flex items-center gap-2 px-3 py-2 rounded mb-3 text-sm bg-blue-50 border border-blue-200 text-blue-600">
+            <SyncIcon fontSize="small" className="animate-spin" /> {t('galleryUploading')}
+          </div>
+        )}
+
+        {gallery.length >= GALLERY_MAX ? (
+          <p className="text-xs text-gray-500">{t('galleryLimit', { max: GALLERY_MAX })}</p>
+        ) : (
+          <>
+            <Button
+              variant="outlined"
+              size="small"
+              startIcon={<AddPhotoAlternateIcon />}
+              disabled={galleryBusy !== null}
+              onClick={() => galleryFileRef.current?.click()}
+              sx={{ textTransform: 'none' }}
+            >
+              {t('galleryAdd')}
+            </Button>
+            <input ref={galleryFileRef} type="file" hidden accept={GALLERY_ACCEPT} onChange={handleGalleryFile} />
+          </>
+        )}
+      </div>
+
+      <Divider sx={{ mb: 3 }} />
+
       {/* Description */}
       <div className="mb-5">
         <h3 className="text-sm font-medium text-gray-700 mb-2">{t('description')}</h3>
@@ -297,35 +449,56 @@ export default function Content() {
         <p className="text-xs text-gray-500 mb-3">
           {t('onSiteServicesDesc')}
         </p>
-        <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-1 xl:grid-cols-2 gap-2">
-          {ALL_SERVICES.map(service => {
-            const selected = services.includes(service.value)
-            return (
-              <button
-                key={service.value}
-                type="button"
-                onClick={() => toggleService(service.value)}
-                className={`flex items-center gap-3 rounded-lg border-2 px-4 py-3 text-left transition-all ${
-                  selected
-                    ? 'border-blue-500 bg-blue-50'
-                    : 'border-gray-200 bg-white hover:border-gray-300'
-                }`}
-              >
-                <div className={`shrink-0 ${selected ? 'text-blue-600' : 'text-gray-400'}`}>
-                  {service.icon}
-                </div>
-                <div className="flex-1 min-w-0">
-                  <div className={`text-sm font-medium ${selected ? 'text-blue-700' : 'text-gray-700'}`}>
-                    {service.label}
-                  </div>
-                  <div className="text-xs text-gray-500">{service.description}</div>
-                </div>
-                {selected && (
-                  <CheckCircleOutlineIcon fontSize="small" className="text-blue-500 shrink-0" />
-                )}
-              </button>
-            )
-          })}
+        <AmenityPicker selected={services} onToggle={toggleService} />
+      </div>
+
+      <Divider sx={{ mb: 3 }} />
+
+      {/* Address */}
+      <div className="mb-5">
+        <h3 className="text-sm font-medium text-gray-700 mb-1">{t('addressTitle')}</h3>
+        <p className="text-xs text-gray-500 mb-3">{t('addressDesc')}</p>
+        <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+          <div className="sm:col-span-2">
+            <TextField
+              fullWidth
+              size="small"
+              label={t('addressStreet')}
+              value={address.addressStreet}
+              slotProps={{ htmlInput: { maxLength: SITE_ADDRESS_STREET_MAX, autoComplete: 'off' } }}
+              onChange={e => changeAddress({ addressStreet: e.target.value })}
+            />
+          </div>
+          <TextField
+            fullWidth
+            size="small"
+            label={t('addressPostalCode')}
+            value={address.addressPostalCode}
+            slotProps={{ htmlInput: { maxLength: SITE_ADDRESS_POSTAL_CODE_MAX, autoComplete: 'off' } }}
+            onChange={e => changeAddress({ addressPostalCode: e.target.value })}
+          />
+          <TextField
+            fullWidth
+            size="small"
+            label={t('addressCity')}
+            value={address.addressCity}
+            slotProps={{ htmlInput: { maxLength: SITE_ADDRESS_CITY_MAX, autoComplete: 'off' } }}
+            onChange={e => changeAddress({ addressCity: e.target.value })}
+          />
+          <div className="sm:col-span-2">
+            <TextField
+              select
+              fullWidth
+              size="small"
+              label={t('addressCountry')}
+              value={address.addressCountry}
+              slotProps={{ select: { native: true }, inputLabel: { shrink: true } }}
+              onChange={e => changeAddress({ addressCountry: e.target.value })}
+            >
+              <option value="">{t('addressCountryPlaceholder')}</option>
+              {countryNames.map(c => <option key={c.code} value={c.code}>{c.name}</option>)}
+            </TextField>
+          </div>
         </div>
       </div>
       </div>

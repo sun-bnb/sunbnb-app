@@ -69,6 +69,11 @@ export interface SiteProps {
   price?: number | null
   status?: string | null
   services: string[]
+  /** Venue postal address (track 037 P3b); typed by the partner, never prefilled. */
+  addressStreet?: string | null
+  addressPostalCode?: string | null
+  addressCity?: string | null
+  addressCountry?: string | null
   serviceFees?: ServiceFee[]
   subscriptionTier?: 'STARTER' | 'PRO' | 'BUSINESS' | null
   appSalesEnabled?: boolean

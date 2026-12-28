@@ -114,6 +114,7 @@ import {
   saveLayoutDimensions,
   setSiteStatus,
   setPartialGroupBooking,
+  setGooglePlaceId,
   saveBrand,
   saveSlug,
   submitForm,
@@ -183,6 +184,9 @@ import {
 import {
   saveContentFields,
   uploadContentImage,
+  addGalleryImage,
+  removeGalleryImage,
+  reorderGalleryImages,
 } from '@/app/sites/[id]/content-actions'
 
 import {
@@ -1200,6 +1204,12 @@ export const GATED_ACTIONS: GatedAction[] = [
   // ══════════════════════════════════════════════════════════════════════════
 
   {
+    name: 'site.setGooglePlaceId',
+    kind: 'action',
+    gate: 'session-owner',
+    invoke: (_accessKey?) => setGooglePlaceId({ id: SITE_ID, googlePlaceId: null }),
+  },
+  {
     name: 'content.saveContentFields',
     kind: 'action',
     gate: 'session-owner',
@@ -1217,6 +1227,28 @@ export const GATED_ACTIONS: GatedAction[] = [
       fd.set('image', file)
       return uploadContentImage(SITE_ID, fd)
     },
+  },
+  {
+    name: 'content.addGalleryImage',
+    kind: 'action',
+    gate: 'session-owner',
+    invoke: (_accessKey?) => {
+      const fd = new FormData()
+      fd.set('image', new File([new Blob(['fake-image-data'], { type: 'image/jpeg' })], 'test.jpg', { type: 'image/jpeg' }))
+      return addGalleryImage(SITE_ID, fd)
+    },
+  },
+  {
+    name: 'content.removeGalleryImage',
+    kind: 'action',
+    gate: 'session-owner',
+    invoke: (_accessKey?) => removeGalleryImage(SITE_ID, 'gallery-image-1'),
+  },
+  {
+    name: 'content.reorderGalleryImages',
+    kind: 'action',
+    gate: 'session-owner',
+    invoke: (_accessKey?) => reorderGalleryImages(SITE_ID, ['gallery-image-1']),
   },
 
   // ══════════════════════════════════════════════════════════════════════════

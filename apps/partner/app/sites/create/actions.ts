@@ -5,6 +5,7 @@ import { auth } from '@/app/auth'
 import { requireSiteOwner } from '@/lib/auth-helpers'
 import { validateImageFile, safeBlobKey } from '@/lib/validation'
 import { createSiteWithCode } from '@/lib/site-create'
+import { normalizeAmenities } from '@repo/data/site-amenities'
 import prisma from '@repo/data/PrismaCient'
 import { canCreateSite, getEffectiveSubscriptionForUser } from '@repo/data/subscription'
 import { planGateError } from '@/lib/plan-features'
@@ -72,7 +73,7 @@ export async function createSite(
     locationLat: input.locationLat,
     locationLng: input.locationLng,
     description: input.description || null,
-    services: input.services,
+    services: normalizeAmenities(input.services),
     user: { connect: { id: session.user.id } },
   })
 

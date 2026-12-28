@@ -258,6 +258,11 @@ beforeEach(() => {
   vi.mocked(prisma.user.findUnique).mockResolvedValue({ sudo: false } as any)
   vi.mocked(prisma.securityToken.findUnique).mockResolvedValue(null)
 
+  // Gallery stubs (content.*GalleryImage): empty gallery, nothing found.
+  vi.mocked(prisma.siteImage.findMany).mockResolvedValue([] as any)
+  vi.mocked(prisma.siteImage.findFirst).mockResolvedValue(null)
+  vi.mocked(prisma.siteImage.count).mockResolvedValue(0)
+
   // Reservation stubs (for manage actions that look up a reservation after auth)
   vi.mocked(prisma.reservation.findUnique).mockResolvedValue({
     id: RES_ID,
