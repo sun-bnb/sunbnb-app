@@ -356,6 +356,11 @@ model Site {
   /// EFFECTIVE provider, kept in sync by `payment-providers/selection.ts syncEffectiveProvider`
   paymentProvider            String                   @default("mollie") @map("payment_provider")
   stripeTerminalLocationId   String?                  @map("stripe_terminal_location_id")
+  /// Track 037 — the venue's Google Maps place ID (e.g. `ChIJqz8q6qLazRIRQLmnnzHbMS0`), chosen by
+  /// the partner in site settings. The ONLY Google Places datum we store: Google's terms allow a
+  /// place ID to be kept indefinitely, but not rating / review count, which the consumer venue page
+  /// renders live through the Places UI Kit from this ID. Nullable: no listing linked.
+  googlePlaceId              String?                  @map("google_place_id")
   noShowDeadlineMinutes      Int?                     @map("no_show_deadline_minutes")
   features                   String[]                 @default(["sunbeds"])
   /// Sunbed reservations are unit-granular by default: a guest books a whole
