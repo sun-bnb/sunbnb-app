@@ -7,6 +7,9 @@ import SiteView from './view'
 import ErrorCard from '@/components/ErrorCard'
 import { countAvailableToday } from '@/service/availabilityService'
 import { LAYOUT_ELEMENT_SELECT } from '@/app/sites/layout-element-select'
+import { getVenueSeo } from '@/app/seo/venue-seo'
+import { venuePath, getSiteUrl } from '@/app/seo/site-url'
+import { buildBreadcrumbJsonLd, buildLocalBusinessJsonLd, serializeJsonLd } from '@/app/seo/venue-jsonld'
 
 async function getSite(idOrSlug: string, userId: string) {
 
@@ -65,21 +68,27 @@ async function getSite(idOrSlug: string, userId: string) {
 
 export async function generateMetadata({ params }: { params: Promise<{ id: string }> }): Promise<Metadata> {
   const { id } = await params
-  const site = await prisma.site.findFirst({
-    where: { OR: [{ id }, { slug: id }] },
-    select: { name: true, description: true, image: true },
-  })
+  const site = await getVenueSeo(id)
 
-  const title = site?.name || 'Sunbnb'
-  const description = site?.description || ''
-  const image = site?.image || undefined
+  // Unknown or not publicly discoverable (draft, no inventory, payments not ready…):
+  // reachable by link, never in search results.
+  if (!site || !site.discoverable) {
+    return { title: site?.name ?? { absolute: 'Sunbnb' }, robots: { index: false, follow: false } }
+  }
+
+  const title = site.name
+  const description = site.description || ''
+  const image = site.image || undefined
 
   return {
     title,
     description,
+    // One URL per venue: slug when it has one, even when reached by id.
+    alternates: { canonical: venuePath(site) },
     openGraph: {
       title,
       description,
+      url: venuePath(site),
       ...(image && { images: [{ url: image }] }),
     },
     twitter: {
@@ -115,8 +124,24 @@ export default async function Site({ params }: { params: Promise<{ id: string }>
     ? (await countAvailableToday(site.id)).availableCount
     : undefined
 
+  // Structured data only for venues that are in the public catalogue.
+  const seo = await getVenueSeo(id)
+  const jsonLd = seo?.discoverable
+    ? (() => {
+        const origin = getSiteUrl()
+        const url = `${origin}${venuePath(seo)}`
+        return [
+          buildLocalBusinessJsonLd({ ...seo, url }),
+          buildBreadcrumbJsonLd(origin, { name: seo.name, url }),
+        ]
+      })()
+    : []
+
   return (
     <div>
+      {jsonLd.map((entry, i) => (
+        <script key={i} type="application/ld+json" dangerouslySetInnerHTML={{ __html: serializeJsonLd(entry) }} />
+      ))}
       <SiteView site={site} apiKey={apiKey} initialAvailableCount={initialAvailableCount} />
     </div>
   )

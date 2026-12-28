@@ -62,43 +62,14 @@ export function parseMapData(data: { center: string; bounding_box: string }): Si
 }
 
 
-export async function searchSites(lat?: string, lng?: string) {
-
-  // Validate lat/lng are finite numbers to prevent unexpected Postgres behavior
-  if (lat !== undefined && lng !== undefined) {
-    const latNum = Number(lat)
-    const lngNum = Number(lng)
-    if (!Number.isFinite(latNum) || !Number.isFinite(lngNum)) {
-      return { sites: [], geography: undefined }
-    }
-    if (latNum < -90 || latNum > 90 || lngNum < -180 || lngNum > 180) {
-      return { sites: [], geography: undefined }
-    }
-  }
-
-  // Prepare partial SQL snippets for the optional distance logic
-  const distanceColumn = lat && lng
-  ? Prisma.sql`
-      ST_DistanceSphere(
-        coords,
-        ST_MakePoint(${lat}::double precision, ${lng}::double precision)
-      ) / 1000 AS dist_km,
-    `
-  : Prisma.sql``;
-
-  /*
-  const whereClause = lat && lng
-  ? Prisma.sql`
-      WHERE ST_DistanceSphere(
-        coords,
-        ST_MakePoint(${lat}::double precision, ${lng}::double precision)
-      ) <= 30000
-    `
-  : Prisma.sql``;
-  */
-
-  const whereClause = Prisma.sql`
-    WHERE status = 'active'
+/**
+ * THE visibility predicate for the public catalogue (a SQL condition on "Site",
+ * no leading WHERE). `searchSites` lists with it, and the sitemap / venue-page
+ * `noindex` decision reuses it so a venue is indexable exactly when it is
+ * discoverable.
+ */
+export const DISCOVERABLE_SITE_CONDITION = Prisma.sql`
+    status = 'active'
       -- Must have a name
       AND name IS NOT NULL AND name != ''
       -- Must have a valid location
@@ -139,6 +110,43 @@ export async function searchSites(lat?: string, lng?: string) {
         )
       )
   `;
+
+export async function searchSites(lat?: string, lng?: string) {
+
+  // Validate lat/lng are finite numbers to prevent unexpected Postgres behavior
+  if (lat !== undefined && lng !== undefined) {
+    const latNum = Number(lat)
+    const lngNum = Number(lng)
+    if (!Number.isFinite(latNum) || !Number.isFinite(lngNum)) {
+      return { sites: [], geography: undefined }
+    }
+    if (latNum < -90 || latNum > 90 || lngNum < -180 || lngNum > 180) {
+      return { sites: [], geography: undefined }
+    }
+  }
+
+  // Prepare partial SQL snippets for the optional distance logic
+  const distanceColumn = lat && lng
+  ? Prisma.sql`
+      ST_DistanceSphere(
+        coords,
+        ST_MakePoint(${lat}::double precision, ${lng}::double precision)
+      ) / 1000 AS dist_km,
+    `
+  : Prisma.sql``;
+
+  /*
+  const whereClause = lat && lng
+  ? Prisma.sql`
+      WHERE ST_DistanceSphere(
+        coords,
+        ST_MakePoint(${lat}::double precision, ${lng}::double precision)
+      ) <= 30000
+    `
+  : Prisma.sql``;
+  */
+
+  const whereClause = Prisma.sql`WHERE ${DISCOVERABLE_SITE_CONDITION}`;
 
   const orderByClause = lat && lng
   ? Prisma.sql`ORDER BY dist_km`
@@ -270,4 +278,24 @@ export async function searchSites(lat?: string, lng?: string) {
   }
 
 
+}
+
+/** Discoverable venues for the sitemap: only the columns needed, no cap. */
+export async function listDiscoverableSiteRefs() {
+  return prisma.$queryRaw<{ id: string; slug: string | null; updated_at: Date }[]>(
+    Prisma.sql`
+      SELECT id, slug, "updatedAt" AS updated_at
+      FROM "Site"
+      WHERE ${DISCOVERABLE_SITE_CONDITION}
+      ORDER BY "updatedAt" DESC
+    `
+  )
+}
+
+/** Is this one venue publicly discoverable (same predicate as the catalogue)? */
+export async function isSiteDiscoverable(siteId: string): Promise<boolean> {
+  const rows = await prisma.$queryRaw<{ ok: number }[]>(
+    Prisma.sql`SELECT 1 AS ok FROM "Site" WHERE id = ${siteId} AND ${DISCOVERABLE_SITE_CONDITION} LIMIT 1`
+  )
+  return rows.length > 0
 }

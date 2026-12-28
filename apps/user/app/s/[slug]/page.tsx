@@ -7,6 +7,7 @@ import { resolveBrandRender } from '@repo/data/brand-manifest'
 import BrandMount from '@/brands/BrandMount'
 import { BRAND_METADATA } from '@/brands/metadata'
 import { countAvailableToday } from '@/service/availabilityService'
+import { venuePath } from '@/app/seo/site-url'
 import { LAYOUT_ELEMENT_SELECT } from '@/app/sites/layout-element-select'
 
 async function getSiteBySlug(slug: string, userId?: string) {
@@ -63,8 +64,12 @@ export async function generateMetadata({ params }: { params: Promise<{ slug: str
   const image = site?.image || undefined
 
   return {
-    title,
+    // Brand-owned title: opt out of the root "%s | Sunbnb" template.
+    title: { absolute: title },
     description,
+    // The branded page is a re-skin of the same venue as /sites/{slug}; that is the one
+    // canonical URL (and the only one in the sitemap).
+    ...(site?.slug && { alternates: { canonical: venuePath(site) } }),
     openGraph: {
       title,
       description,

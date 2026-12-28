@@ -1,5 +1,11 @@
 import { searchSites } from '@/service/siteService'
 import SitesView from './view'
+import type { Metadata } from 'next'
+
+export const metadata: Metadata = {
+  title: 'Beaches',
+  alternates: { canonical: '/sites' },
+}
 
 async function getSites() {
   return await searchSites()

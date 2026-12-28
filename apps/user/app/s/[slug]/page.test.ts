@@ -109,7 +109,7 @@ describe('/s/[slug] metadata', () => {
     const meta = await generateMetadata({ params: Promise.resolve({ slug: 'brisa-marina' }) })
 
     // 'reference' is the key the mocked site row carries.
-    expect(meta.title).toBe('Reference brand module')
+    expect(meta.title).toEqual({ absolute: 'Reference brand module' })
     expect(meta.description).toContain('Wiring demo')
   })
 
@@ -122,7 +122,7 @@ describe('/s/[slug] metadata', () => {
 
     const meta = await generateMetadata({ params: Promise.resolve({ slug: 'brisa-marina' }) })
 
-    expect(meta.title).toBe('Brisa Marina')
+    expect(meta.title).toEqual({ absolute: 'Brisa Marina' })
     expect(meta.description).toBe('Premium beach')
   })
 
@@ -132,12 +132,12 @@ describe('/s/[slug] metadata', () => {
     const meta = await generateMetadata({ params: Promise.resolve({ slug: 'brisa-marina' }) })
 
     expect(meta.openGraph?.images).toEqual([{ url: 'https://blob/cover.jpg' }])
-    expect(meta.title).toBe('Reference brand module')
+    expect(meta.title).toEqual({ absolute: 'Reference brand module' })
   })
 
   it('still titles an unknown slug rather than throwing', async () => {
     findFirst.mockResolvedValue(null as never)
 
-    await expect(generateMetadata({ params: Promise.resolve({ slug: 'nope' }) })).resolves.toMatchObject({ title: 'Book' })
+    await expect(generateMetadata({ params: Promise.resolve({ slug: 'nope' }) })).resolves.toMatchObject({ title: { absolute: 'Book' } })
   })
 })

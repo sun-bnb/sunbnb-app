@@ -17,6 +17,7 @@ import { getClientFlags } from './flags'
 import { auth } from './auth'
 import ImpersonationBanner from '@/components/ImpersonationBanner'
 import './globals.css'
+import { getSiteUrl, isIndexable } from './seo/site-url'
 import StoreProvider from "./StoreProvider"
 
 const geistSans = localFont({
@@ -29,8 +30,13 @@ const geistMono = localFont({
 })
 
 export const metadata: Metadata = {
-  title: 'Sunbnb - Your place under the sun',
+  // Absolute URLs (canonical, OG) resolve against the deployment's own origin; the canonical
+  // production origin on sunbnb.app. See app/seo/site-url.ts.
+  metadataBase: new URL(getSiteUrl()),
+  title: { default: 'Sunbnb - Your place under the sun', template: '%s | Sunbnb' },
   description: 'Sunbed reservation made easy',
+  // Only sunbnb.app is indexable; test, previews and local must never be.
+  ...(!isIndexable() && { robots: { index: false, follow: false } }),
   icons: {
     icon: '/logo.ico',
     apple: '/logo-lila.png'
