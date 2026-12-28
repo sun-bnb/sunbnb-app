@@ -9,6 +9,8 @@ import { countAvailableToday } from '@/service/availabilityService'
 import { LAYOUT_ELEMENT_SELECT } from '@/app/sites/layout-element-select'
 import { getVenueSeo } from '@/app/seo/venue-seo'
 import { venuePath, getSiteUrl } from '@/app/seo/site-url'
+import { getLocale } from 'next-intl/server'
+import { countryDisplayName, galleryImages } from '@/app/sites/venue-content'
 import { buildBreadcrumbJsonLd, buildLocalBusinessJsonLd, serializeJsonLd } from '@/app/seo/venue-jsonld'
 
 async function getSite(idOrSlug: string, userId: string) {
@@ -19,6 +21,10 @@ async function getSite(idOrSlug: string, userId: string) {
     where: { OR: [{ id: idOrSlug }, { slug: idOrSlug }] },
     include: {
       workingHours: true,
+      images: {
+        select: { url: true, width: true, height: true, alt: true },
+        orderBy: [{ position: 'asc' }, { createdAt: 'asc' }],
+      },
       layoutElements: { select: LAYOUT_ELEMENT_SELECT },
       inventoryItems: {
         where: {
@@ -78,7 +84,8 @@ export async function generateMetadata({ params }: { params: Promise<{ id: strin
 
   const title = site.name
   const description = site.description || ''
-  const image = site.image || undefined
+  const gallery = galleryImages(site)
+  const image = gallery[0]?.url
 
   return {
     title,
@@ -89,7 +96,8 @@ export async function generateMetadata({ params }: { params: Promise<{ id: strin
       title,
       description,
       url: venuePath(site),
-      ...(image && { images: [{ url: image }] }),
+      // Up to four photos, cover first; Twitter keeps the cover only.
+      ...(gallery.length > 0 && { images: gallery.slice(0, 4).map(g => ({ url: g.url })) }),
     },
     twitter: {
       card: 'summary_large_image',
@@ -141,19 +149,32 @@ export default async function Site({ params }: { params: Promise<{ id: string }>
     ? (() => {
         const origin = getSiteUrl()
         const url = `${origin}${venuePath(seo)}`
+        const urls = galleryImages(seo).map(g => g.url)
         return [
-          buildLocalBusinessJsonLd({ ...seo, url }),
+          buildLocalBusinessJsonLd({
+            ...seo,
+            url,
+            image: urls,
+            address: {
+              street: seo.addressStreet,
+              postalCode: seo.addressPostalCode,
+              city: seo.addressCity,
+              country: seo.addressCountry,
+            },
+          }),
           buildBreadcrumbJsonLd(origin, { name: seo.name, url }),
         ]
       })()
     : []
+
+  const addressCountryName = countryDisplayName(site.addressCountry, await getLocale())
 
   return (
     <div>
       {jsonLd.map((entry, i) => (
         <script key={i} type="application/ld+json" dangerouslySetInnerHTML={{ __html: serializeJsonLd(entry) }} />
       ))}
-      <SiteView site={site} apiKey={apiKey} initialAvailableCount={initialAvailableCount} canonicalUrl={`${getSiteUrl()}${venuePath(site)}`} menuProducts={menuProducts} />
+      <SiteView site={site} apiKey={apiKey} initialAvailableCount={initialAvailableCount} canonicalUrl={`${getSiteUrl()}${venuePath(site)}`} menuProducts={menuProducts} addressCountryName={addressCountryName} />
     </div>
   )
 

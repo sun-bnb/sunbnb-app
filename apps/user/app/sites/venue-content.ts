@@ -1,4 +1,5 @@
 import { isGooglePlaceId } from '@repo/data/google-place-id'
+import { AMENITY_KEYS, isAmenityKey, normalizeAmenities, type AmenityKey } from '@repo/data/site-amenities'
 
 /**
  * Pure helpers behind the standard venue page's content sections (track 037
@@ -11,7 +12,8 @@ import { isGooglePlaceId } from '@repo/data/google-place-id'
  * Google Maps directions deep link (`maps/dir/?api=1`). `destination` is always
  * the venue's coordinates; a well-formed place ID adds `destination_place_id` so
  * Google resolves the listing. Returns null when the coordinates are unusable
- * (we never guess a destination). We store no postal address, so none is built.
+ * (we never guess a destination).
+ * The typed postal address is deliberately never used here.
  */
 export function buildDirectionsUrl(site: {
   locationLat?: string | number | null
@@ -32,14 +34,66 @@ export function buildDirectionsUrl(site: {
 
 // ── Amenities ──────────────────────────────────────────────────────────────
 
-/** The values the partner app can set on `Site.services` (step-content / content view). */
-export const AMENITY_KEYS = ['wc', 'food', 'drinks', 'rental'] as const
-export type AmenityKey = (typeof AMENITY_KEYS)[number]
+export { AMENITY_KEYS, isAmenityKey, type AmenityKey }
 
 /** Known amenities of a venue, de-duplicated, in the canonical display order. Unknown values are dropped. */
 export function amenityKeys(services: readonly string[] | null | undefined): AmenityKey[] {
-  const set = new Set(services ?? [])
-  return AMENITY_KEYS.filter(k => set.has(k))
+  return normalizeAmenities(services ?? [])
+}
+
+/** How many icons the compact renderers (list cards, branded header) draw. */
+export const COMPACT_AMENITY_LIMIT = 4
+
+/**
+ * Known amenities for the compact icon renderers: canonical order, at most
+ * four, so an unknown or newly added key can never draw an empty box.
+ */
+export function compactAmenityKeys(services: readonly string[] | null | undefined): AmenityKey[] {
+  return amenityKeys(services).slice(0, COMPACT_AMENITY_LIMIT)
+}
+
+// ── Gallery ────────────────────────────────────────────────────────────────
+
+export interface GalleryImage {
+  url: string
+  width: number | null
+  height: number | null
+  alt: string | null
+}
+
+/**
+ * The venue's photos in display order: the cover (`Site.image`) first, then
+ * the extra `SiteImage` rows by position, de-duplicated by URL. Blank URLs
+ * are skipped. `images` is expected already ordered by position.
+ */
+export function galleryImages(site: {
+  image?: string | null
+  imageWidth?: number | null
+  imageHeight?: number | null
+  images?: readonly { url: string; width?: number | null; height?: number | null; alt?: string | null }[] | null
+}): GalleryImage[] {
+  const out: GalleryImage[] = []
+  const seen = new Set<string>()
+  const add = (url: string | null | undefined, width?: number | null, height?: number | null, alt?: string | null) => {
+    const u = url?.trim()
+    if (!u || seen.has(u)) return
+    seen.add(u)
+    out.push({ url: u, width: width ?? null, height: height ?? null, alt: alt?.trim() || null })
+  }
+  add(site.image, site.imageWidth, site.imageHeight)
+  for (const i of site.images ?? []) add(i.url, i.width, i.height, i.alt)
+  return out
+}
+
+/** Localised country name for an ISO alpha-2 code; the code itself when unknown. */
+export function countryDisplayName(code: string | null | undefined, locale: string): string | undefined {
+  const c = code?.trim().toUpperCase()
+  if (!c) return undefined
+  try {
+    return new Intl.DisplayNames([locale], { type: 'region' }).of(c) ?? c
+  } catch {
+    return c
+  }
 }
 
 // ── Menu preview ───────────────────────────────────────────────────────────

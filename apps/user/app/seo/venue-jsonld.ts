@@ -1,15 +1,20 @@
 /**
  * Pure JSON-LD builders (track 037 P2). No I/O; the page passes in plain data.
  *
- * Deliberately absent: `address` (we store none yet, track 037 P3) and
- * `aggregateRating` (no first-party reviews; Google's rating is shown live under
+ * `address` is emitted only for a complete typed venue address (track 037 P3b).
+ * Deliberately absent: `aggregateRating` (no first-party reviews; Google's rating is shown live under
  * Google's terms and must never be marked up as ours).
  */
+
+import { isCompleteAddress, type SiteAddress } from '@repo/data/site-address'
 
 export type VenueJsonLdInput = {
   name: string
   description?: string | null
-  image?: string | null
+  /** One URL, or the gallery's URLs (cover first); one-element lists collapse to a string. */
+  image?: string | string[] | null
+  /** The venue's typed address; emitted only when street + city + a valid country are present. */
+  address?: SiteAddress | null
   /** Absolute canonical URL of the venue page. */
   url: string
   locationLat?: string | null
@@ -46,11 +51,34 @@ function finiteCoord(v: string | null | undefined): number | null {
   return Number.isFinite(n) ? n : null
 }
 
+function imageProperty(image: VenueJsonLdInput['image']): string | string[] | undefined {
+  if (Array.isArray(image)) {
+    const urls = image.filter((u) => typeof u === 'string' && u.trim() !== '')
+    if (urls.length === 0) return undefined
+    return urls.length === 1 ? urls[0] : urls
+  }
+  return image || undefined
+}
+
+function postalAddress(address: SiteAddress | null | undefined) {
+  if (!address || !isCompleteAddress(address)) return null
+  const postalCode = address.postalCode?.trim()
+  return {
+    '@type': 'PostalAddress',
+    streetAddress: address.street!.trim(),
+    addressLocality: address.city!.trim(),
+    ...(postalCode && { postalCode }),
+    addressCountry: address.country!.trim().toUpperCase(),
+  }
+}
+
 export function buildLocalBusinessJsonLd(site: VenueJsonLdInput) {
   const lat = finiteCoord(site.locationLat)
   const lng = finiteCoord(site.locationLng)
   const hours = openingHoursSpecification(site.workingHours)
   const description = site.description?.trim()
+  const image = imageProperty(site.image)
+  const address = postalAddress(site.address)
 
   return {
     '@context': 'https://schema.org',
@@ -58,7 +86,8 @@ export function buildLocalBusinessJsonLd(site: VenueJsonLdInput) {
     name: site.name,
     url: site.url,
     ...(description && { description }),
-    ...(site.image && { image: site.image }),
+    ...(image && { image }),
+    ...(address && { address }),
     // 0,0 is the "unset" sentinel used by discovery (location_lat != '0').
     ...(lat !== null && lng !== null && !(lat === 0 && lng === 0) && {
       geo: { '@type': 'GeoCoordinates', latitude: lat, longitude: lng },

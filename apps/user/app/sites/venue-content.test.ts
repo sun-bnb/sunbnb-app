@@ -1,5 +1,12 @@
 import { describe, it, expect } from 'vitest'
-import { buildDirectionsUrl, amenityKeys, groupMenu, formatMenuPrice } from './venue-content'
+import { AMENITY_KEYS } from '@repo/data/site-amenities'
+import {
+  buildDirectionsUrl, amenityKeys, compactAmenityKeys, galleryImages, countryDisplayName, groupMenu, formatMenuPrice,
+} from './venue-content'
+import { AMENITY_ICON, AMENITY_LABEL_KEY } from '@/components/site/amenity-meta'
+import en from '@/messages/en.json'
+import es from '@/messages/es.json'
+import fi from '@/messages/fi.json'
 
 const PLACE = 'ChIJN1t_tDeuEmsRUsoyG83frY4'
 
@@ -69,5 +76,54 @@ describe('formatMenuPrice', () => {
   it('formats as the ordering menu does', () => {
     expect(formatMenuPrice(4)).toBe('€4.00')
     expect(formatMenuPrice(12.5)).toBe('€12.50')
+  })
+})
+
+describe('amenities (shared vocabulary)', () => {
+  it('every shared key has an icon and a label in all three languages', () => {
+    for (const k of AMENITY_KEYS) {
+      expect(AMENITY_ICON[k], k).toBeDefined()
+      for (const m of [en, es, fi]) {
+        expect((m.SiteView as Record<string, string>)[AMENITY_LABEL_KEY[k]], `${k}`).toBeTruthy()
+      }
+    }
+  })
+  it('keeps new keys, in canonical order', () => {
+    expect(amenityKeys(['towels', 'wifi', 'wc'])).toEqual(['wc', 'wifi', 'towels'])
+  })
+  it('compact list drops unknown keys and shows at most four', () => {
+    expect(compactAmenityKeys(['spa', 'towels', 'wifi', 'wc', 'food', 'pool', 'bar'])).toEqual(['wc', 'food', 'bar', 'wifi'])
+    expect(compactAmenityKeys(['spa', 'nonsense'])).toEqual([])
+    expect(compactAmenityKeys(null)).toEqual([])
+  })
+})
+
+describe('galleryImages', () => {
+  const img = (url: string, extra = {}) => ({ url, width: 10, height: 5, alt: null, ...extra })
+  it('puts the cover first, then extras in the given order', () => {
+    const g = galleryImages({ image: 'c.jpg', imageWidth: 1, imageHeight: 2, images: [img('a.jpg'), img('b.jpg')] })
+    expect(g.map(i => i.url)).toEqual(['c.jpg', 'a.jpg', 'b.jpg'])
+    expect(g[0]).toMatchObject({ width: 1, height: 2 })
+  })
+  it('dedupes by URL, so an extra equal to the cover is not repeated', () => {
+    expect(galleryImages({ image: 'c.jpg', images: [img('a.jpg'), img('c.jpg'), img('a.jpg')] }).map(i => i.url)).toEqual(['c.jpg', 'a.jpg'])
+  })
+  it('works without a cover or without extras, skipping blanks', () => {
+    expect(galleryImages({ image: null, images: [img('a.jpg'), img('  ')] }).map(i => i.url)).toEqual(['a.jpg'])
+    expect(galleryImages({ image: 'c.jpg' })).toHaveLength(1)
+    expect(galleryImages({})).toEqual([])
+  })
+  it('keeps a stored alt, trimmed; blank alt becomes null', () => {
+    const g = galleryImages({ images: [img('a.jpg', { alt: ' Sea view ' }), img('b.jpg', { alt: ' ' })] })
+    expect(g.map(i => i.alt)).toEqual(['Sea view', null])
+  })
+})
+
+describe('countryDisplayName', () => {
+  it('localises a code and falls back to the code for garbage', () => {
+    expect(countryDisplayName('ES', 'en')).toBe('Spain')
+    expect(countryDisplayName('es', 'fi')).toBe('Espanja')
+    expect(countryDisplayName('!!', 'en')).toBe('!!')
+    expect(countryDisplayName('', 'en')).toBeUndefined()
   })
 })

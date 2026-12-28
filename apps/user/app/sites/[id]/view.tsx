@@ -5,9 +5,6 @@ import logger from '@/utils/logger'
 import { Reservation, SiteProps } from '@/app/sites/types'
 import Divider from '@mui/material/Divider'
 import RestaurantIcon from '@mui/icons-material/Restaurant'
-import WcIcon from '@mui/icons-material/Wc'
-import SurfingIcon from '@mui/icons-material/Surfing'
-import LocalBarIcon from '@mui/icons-material/LocalBar'
 import ExpandLessIcon from '@mui/icons-material/ExpandLess'
 import ExpandMoreIcon from '@mui/icons-material/ExpandMore'
 import EventNoteIcon from '@mui/icons-material/EventNote'
@@ -27,21 +24,14 @@ import { shouldShowGoogleRating } from '@/app/sites/googleRatingGate'
 import BookingSurface from '@/components/booking/BookingSurface'
 import ShareButton from '@/components/site/ShareButton'
 import SiteFooter from '@/components/SiteFooter'
+import { CompactAmenityIcons } from '@/components/site/amenity-meta'
+import VenueGallery from '@/components/site/VenueGallery'
 import { Amenities, Location, GoodToKnow, MenuPreview } from '@/components/site/VenueSections'
-import type { MenuPreviewProduct } from '@/app/sites/venue-content'
+import { galleryImages, type MenuPreviewProduct } from '@/app/sites/venue-content'
 import { useRouter, usePathname } from 'next/navigation'
 import { CookieConsent } from '@repo/ui/cookie-consent'
 import { trackViewItem } from '@/app/analytics/track'
 import { siteCategory } from '@/app/analytics/funnel'
-
-const serviceIcons: {
-  [key: string]: React.ReactElement
-} = {
-  'wc': <WcIcon />,
-  'food': <RestaurantIcon />,
-  'drinks': <LocalBarIcon />,
-  'rental': <SurfingIcon />
-}
 
 const weekDays = ['Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat', 'Sun']
 
@@ -53,7 +43,7 @@ export interface SiteViewBrand {
   logoUrl?: string | null
 }
 
-export default function SiteView({ site, apiKey, brand, initialAvailableCount, canonicalUrl, menuProducts }: {
+export default function SiteView({ site, apiKey, brand, initialAvailableCount, canonicalUrl, menuProducts, addressCountryName }: {
   site: SiteProps
   apiKey: string
   brand?: SiteViewBrand
@@ -62,6 +52,8 @@ export default function SiteView({ site, apiKey, brand, initialAvailableCount, c
   canonicalUrl?: string
   /** Standard page only: active, in-stock products when the venue sells F&B in the app. */
   menuProducts?: MenuPreviewProduct[]
+  /** Standard page only: the venue's country, localised on the server (avoids an ICU mismatch on hydration). */
+  addressCountryName?: string
 }) {
 
   const router = useRouter()
@@ -134,6 +126,9 @@ export default function SiteView({ site, apiKey, brand, initialAvailableCount, c
   const whMaxHeight = weekDaysOpen ? 'max-h-[260px]' : 'max-h-[100px]'
 
   const t = useTranslations('SiteView')
+  // Standard page only: cover + extra photos. A lone cover keeps the original single-image render.
+  const gallery = brand ? [] : galleryImages(site)
+  const showGallery = gallery.length > 1 || (gallery.length === 1 && !site.image)
   const hasMenu = !brand && (menuProducts?.length ?? 0) > 0
 
   return (
@@ -154,7 +149,9 @@ export default function SiteView({ site, apiKey, brand, initialAvailableCount, c
           dispatch(setValue({ focused: false }))
         }}>
           <div className={`w-full leading-0 ${brand ? '' : 'border-t border-cream'}`}>
-            {
+            {showGallery ? (
+              <VenueGallery images={gallery} venueName={site.name || ''} />
+            ) : (
               (site.image && site.imageWidth && site.imageHeight) && (
                 brand ? (
                   <img width={site.imageWidth} height={site.imageHeight} alt={site.description || ''} className="block w-full h-auto" src={site.image} />
@@ -162,7 +159,7 @@ export default function SiteView({ site, apiKey, brand, initialAvailableCount, c
                   <Image width={site.imageWidth} height={site.imageHeight} alt={site.description || ''} className="block w-full h-auto lg:rounded-xl" src={site.image} />
                 )
               )
-            }
+            )}
           </div>
           {brand ? (
             <>
@@ -186,8 +183,8 @@ export default function SiteView({ site, apiKey, brand, initialAvailableCount, c
             </>
           ) : (
             <>
-              <div className="absolute inset-0 bg-linear-to-b from-cream to-transparent via-transparent h-100"></div>
-              <div className="absolute top-2 left-3 text-2xl bg-black/30 px-3 py-1 rounded-lg text-white backdrop-blur-xs font-semibold">
+              <div className="pointer-events-none absolute inset-0 bg-linear-to-b from-cream to-transparent via-transparent h-100"></div>
+              <div className="pointer-events-none absolute top-2 left-3 text-2xl bg-black/30 px-3 py-1 rounded-lg text-white backdrop-blur-xs font-semibold">
                 { site.name }
               </div>
             </>
@@ -221,17 +218,14 @@ export default function SiteView({ site, apiKey, brand, initialAvailableCount, c
             </div>
             {brand ? (
               <div className="flex gap-1">
-                {
-                  (site.services || []).map(service => {
-                    return (
-                      <div key={`service-${service}`} className="border border-white/30 rounded-md px-1 py-px text-white/80">
-                        <div className="-mt-px">
-                          { serviceIcons[service] }
-                        </div>
-                      </div>
-                    )
-                  })
-                }
+                <CompactAmenityIcons
+                  services={site.services}
+                  wrap={(k, icon) => (
+                    <div key={`service-${k}`} className="border border-white/30 rounded-md px-1 py-px text-white/80">
+                      <div className="-mt-px">{icon}</div>
+                    </div>
+                  )}
+                />
               </div>
             ) : canonicalUrl ? (
               // Standard page: amenities are listed with labels below, so the
@@ -288,7 +282,7 @@ export default function SiteView({ site, apiKey, brand, initialAvailableCount, c
             <>
               <Amenities services={site.services} />
               {hasMenu && <MenuPreview products={menuProducts!} />}
-              <Location site={site} />
+              <Location site={site} countryName={addressCountryName} />
               <GoodToKnow hasMenu={hasMenu} />
             </>
           )}

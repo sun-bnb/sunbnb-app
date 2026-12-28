@@ -9,6 +9,12 @@ export interface SiteProps {
   imageWidth?: number | null
   imageHeight?: number | null
   type?: string | null
+  /** Extra gallery photos (`SiteImage`, by position); the cover is `image`. */
+  images?: { url: string; width: number | null; height: number | null; alt: string | null }[]
+  addressStreet?: string | null
+  addressPostalCode?: string | null
+  addressCity?: string | null
+  addressCountry?: string | null
   description?: string | null
   /** Site.googlePlaceId (track 037) — drives the Google rating element. */
   googlePlaceId?: string | null

@@ -4,13 +4,11 @@ import logger from '@/utils/logger'
 
 import Link from 'next/link'
 import Image from 'next/image'
-import RestaurantIcon from '@mui/icons-material/Restaurant'
-import WcIcon from '@mui/icons-material/Wc'
 import MapIcon from '@mui/icons-material/Map'
-import SurfingIcon from '@mui/icons-material/Surfing'
-import LocalBarIcon from '@mui/icons-material/LocalBar'
 import ListAltIcon from '@mui/icons-material/ListAlt'
 import { useTranslations } from 'next-intl'
+import { CompactAmenityIcons } from '@/components/site/amenity-meta'
+import { compactAmenityKeys } from '@/app/sites/venue-content'
 import { SiteGeography, SiteProps } from './types'
 import { APIProvider, AdvancedMarker, Map, useMap } from '@vis.gl/react-google-maps'
 import { MarkerClusterer, type Marker } from '@googlemaps/markerclusterer'
@@ -31,15 +29,6 @@ interface MapBounds {
   south: number;
   east: number;
   west: number;
-}
-
-const serviceIcons: {
-  [key: string]: React.ReactElement
-} = {
-  'wc': <WcIcon fontSize="small" />,
-  'food': <RestaurantIcon fontSize="small" />,
-  'drinks': <LocalBarIcon fontSize="small" />,
-  'rental': <SurfingIcon fontSize="small" />
 }
 
 function Site({ site }: { site: SiteProps }) {
@@ -93,17 +82,17 @@ function Site({ site }: { site: SiteProps }) {
                 </div>
             }
           </div>
-          {(site.services || []).length > 0 && (
+          {compactAmenityKeys(site.services).length > 0 && (
             <div className="flex shrink-0 gap-1">
-              {
-                (site.services || []).map(service => {
-                  return (
-                    <div key={`service-${service}`} className="border border-gray-200 rounded-md p-1 text-gray-500 flex items-center justify-center">
-                      { serviceIcons[service] }
-                    </div>
-                  )
-                })
-              }
+              <CompactAmenityIcons
+                services={site.services}
+                fontSize="small"
+                wrap={(k, icon) => (
+                  <div key={`service-${k}`} className="border border-gray-200 rounded-md p-1 text-gray-500 flex items-center justify-center">
+                    {icon}
+                  </div>
+                )}
+              />
             </div>
           )}
         </div>

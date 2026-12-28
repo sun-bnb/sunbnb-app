@@ -1,10 +1,6 @@
 'use client'
 
 import { useState, type ReactNode } from 'react'
-import RestaurantIcon from '@mui/icons-material/Restaurant'
-import WcIcon from '@mui/icons-material/Wc'
-import SurfingIcon from '@mui/icons-material/Surfing'
-import LocalBarIcon from '@mui/icons-material/LocalBar'
 import DirectionsIcon from '@mui/icons-material/Directions'
 import { useTranslations } from 'next-intl'
 import {
@@ -12,29 +8,16 @@ import {
   buildDirectionsUrl,
   formatMenuPrice,
   groupMenu,
-  type AmenityKey,
   type MenuPreviewProduct,
 } from '@/app/sites/venue-content'
+import { AMENITY_ICON, AMENITY_LABEL_KEY } from '@/components/site/amenity-meta'
+import { formatSiteAddress, isDisplayableAddress } from '@repo/data/site-address'
 
 /**
  * Content sections of the standard venue page (track 037 P3a). Client
  * components only so they can use next-intl hooks; they render on the server
  * too, so the text is in the HTML. Look mirrors the opening-hours block.
  */
-
-const AMENITY_ICONS: Record<AmenityKey, ReactNode> = {
-  wc: <WcIcon fontSize="small" />,
-  food: <RestaurantIcon fontSize="small" />,
-  drinks: <LocalBarIcon fontSize="small" />,
-  rental: <SurfingIcon fontSize="small" />,
-}
-
-const AMENITY_LABEL_KEY: Record<AmenityKey, 'venueAmenityWc' | 'venueAmenityFood' | 'venueAmenityDrinks' | 'venueAmenityRental'> = {
-  wc: 'venueAmenityWc',
-  food: 'venueAmenityFood',
-  drinks: 'venueAmenityDrinks',
-  rental: 'venueAmenityRental',
-}
 
 const MENU_CATEGORY_LABEL: Record<string, 'Food' | 'Drinks' | 'Snacks' | 'Accessories'> = {
   food: 'Food',
@@ -65,33 +48,64 @@ export function Amenities({ services }: { services: string[] | undefined }) {
   return (
     <Section id="venue-amenities" title={t('venueAmenities')}>
       <ul className="grid grid-cols-2 gap-x-4 gap-y-2 text-sm text-gray-700">
-        {keys.map(k => (
-          <li key={k} className="flex items-center gap-2">
-            <span className="text-gray-500" aria-hidden="true">{AMENITY_ICONS[k]}</span>
-            {t(AMENITY_LABEL_KEY[k])}
-          </li>
-        ))}
+        {keys.map(k => {
+          const Icon = AMENITY_ICON[k]
+          return (
+            <li key={k} className="flex items-center gap-2">
+              <span className="text-gray-500" aria-hidden="true"><Icon fontSize="small" /></span>
+              {t(AMENITY_LABEL_KEY[k])}
+            </li>
+          )
+        })}
       </ul>
     </Section>
   )
 }
 
-export function Location({ site }: { site: { locationLat?: string; locationLng?: string; googlePlaceId?: string | null } }) {
+export function Location({ site, countryName }: {
+  site: {
+    locationLat?: string
+    locationLng?: string
+    googlePlaceId?: string | null
+    addressStreet?: string | null
+    addressPostalCode?: string | null
+    addressCity?: string | null
+    addressCountry?: string | null
+  }
+  /** Localised on the server; falls back to the ISO code. */
+  countryName?: string
+}) {
   const t = useTranslations('SiteView')
   const href = buildDirectionsUrl(site)
-  if (!href) return null
+  const address = {
+    street: site.addressStreet,
+    postalCode: site.addressPostalCode,
+    city: site.addressCity,
+    country: site.addressCountry,
+  }
+  const lines = isDisplayableAddress(address)
+    ? formatSiteAddress(address, { countryName: countryName ?? site.addressCountry ?? undefined })
+    : []
+  if (!href && lines.length === 0) return null
   return (
     <Section id="venue-location" title={t('venueLocation')}>
-      <a
-        href={href}
-        target="_blank"
-        rel="noopener noreferrer"
-        className="inline-flex items-center gap-2 rounded-lg border border-gray-300 bg-white px-3 py-2 text-sm font-medium text-gray-800 hover:bg-gray-50 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-brand-ink"
-      >
-        <DirectionsIcon style={{ fontSize: 18 }} aria-hidden="true" />
-        {t('venueGetDirections')}
-        <span className="sr-only"> {t('venueOpensNewTab')}</span>
-      </a>
+      {lines.length > 0 && (
+        <address className="mb-2 text-sm not-italic leading-relaxed text-gray-700">
+          {lines.map((line, i) => <div key={i}>{line}</div>)}
+        </address>
+      )}
+      {href && (
+        <a
+          href={href}
+          target="_blank"
+          rel="noopener noreferrer"
+          className="inline-flex items-center gap-2 rounded-lg border border-gray-300 bg-white px-3 py-2 text-sm font-medium text-gray-800 hover:bg-gray-50 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-brand-ink"
+        >
+          <DirectionsIcon style={{ fontSize: 18 }} aria-hidden="true" />
+          {t('venueGetDirections')}
+          <span className="sr-only"> {t('venueOpensNewTab')}</span>
+        </a>
+      )}
     </Section>
   )
 }

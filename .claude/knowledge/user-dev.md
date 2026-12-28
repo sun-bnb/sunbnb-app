@@ -28,10 +28,11 @@ What this playbook knows, by section. **Generated** from the entry headings and 
   - 2026-07-23 · Interface method params trip the plain `no-unused-vars` in TYPE position — use `Pick<>` instead — lint, eslint, typescript · track 029
   - 2026-07-09 · Pure helpers live in a sibling `.ts` so tests never import Google Maps / MUI components — tests, preselection, sunbedSelection · track 014
   - 2026-07-25 · `sunbnb_test` deadlocks (`40P01`) / phantom FK failures = another session on the shared local DB — tests, sunbnb_test, postgres
-- **Sunbed units & preselection** (3)
+- **Sunbed units & preselection** (4)
   - 2026-06-14 · `SunbedGroup` is the only unit source — `pair`/`pairedBy` are retired; nest with `include`, not `select` — sunbedGroup, inventoryItem, pos, pairing · track 021
   - 2026-07-09 · Preselection `useEffect` must NOT depend on `selectedItems` (dispatch loop) — preselection, redux, sunbedSelection · track 014
   - 2026-07-09 · Single-day default date range for sunbed reservations — reservation, dateRange, sunbedSelection · track 014
+  - 2026-12-28 · Venue gallery/amenities/address — SSR-safe carousel and country-name pitfalls
 - **Rejected approaches** — _none yet_
 <!-- nav:end -->
 
@@ -148,6 +149,15 @@ tags: entities=reservation,dateRange,sunbedSelection · files=apps/user/componen
 **Problem:** The `dateRange` fallback in `SunbedSelection.tsx` and `Reservation.tsx` (`ReservationTimerangeSelector`) ended at `dayjs().add(1,'day').endOf('day')` — a first-time visitor who never touched the picker booked 2 days.
 **Solution:** `dayjs().endOf('day')` in both files (days mode only; hours mode untouched). The committed `dateRange` in the availability effect derives from this fallback when `sitesState.dateRange` is null, so fixing the fallback fixes the committed value.
 **Prevention:** Default ranges are single-day; the two fallbacks must stay identical. See `apps/user/components/reservation/SunbedSelection.tsx` and `apps/user/app/sites/[id]/Reservation.tsx` (search `endOf('day')`).
+
+### 2026-12-28: Venue gallery/amenities/address — SSR-safe carousel and country-name pitfalls
+tags: venue-page, gallery, ssr, hydration, i18n
+
+- Scroll-snap strip with all slides in server HTML; buttons gated on a post-mount `enhanced` state and position read via IntersectionObserver, so SSR == first client render (no hydration warning). Native arrow keys on the focused strip step one snap point; wait between presses when testing (smooth scroll swallows rapid ones).
+- Overlays absolutely positioned over the cover (gradient, venue-name chip) swallow swipes: give them `pointer-events-none` when the cover becomes interactive.
+- Compute `Intl.DisplayNames` country names in the server page and pass down; ICU differences between Node and browsers risk a hydration mismatch in a client component.
+- `Record<AmenityKey, …>` icon/label maps (components/site/amenity-meta.tsx) make new shared keys a compile error; compact renderers go through `compactAmenityKeys` (known only, max 4). `isCompleteAddress` does NOT uppercase the country: `'es'` is incomplete.
+- Local DB tables are PascalCase (`"Site"`) with snake columns; `site_image` is snake. A dev server exits once with the Next security notice, start it twice.
 
 ## Rejected approaches
 

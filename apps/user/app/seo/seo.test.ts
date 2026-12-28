@@ -111,6 +111,24 @@ describe('venue JSON-LD', () => {
     expect(ld).not.toHaveProperty('review')
     expect(ld).not.toHaveProperty('address')
   })
+  it('emits a PostalAddress only for a complete address', () => {
+    const full = { street: ' Carrer Mar 1 ', postalCode: '07400', city: 'Alcúdia', country: 'ES' }
+    expect(buildLocalBusinessJsonLd({ ...base, address: full })).toMatchObject({
+      address: { '@type': 'PostalAddress', streetAddress: 'Carrer Mar 1', addressLocality: 'Alcúdia', postalCode: '07400', addressCountry: 'ES' },
+    })
+    expect(buildLocalBusinessJsonLd({ ...base, address: { ...full, postalCode: null } })).toHaveProperty('address.addressLocality')
+    expect(buildLocalBusinessJsonLd({ ...base, address: { ...full, postalCode: null } })).not.toHaveProperty('address.postalCode')
+    // no country, unknown country, no city, no street, null -> no address at all
+    for (const a of [{ ...full, country: null }, { ...full, country: 'XX' }, { ...full, city: ' ' }, { ...full, street: '' }, null]) {
+      expect(buildLocalBusinessJsonLd({ ...base, address: a })).not.toHaveProperty('address')
+    }
+  })
+  it('image is a string for one URL and an array for several', () => {
+    expect(buildLocalBusinessJsonLd({ ...base, image: ['a.jpg'] }).image).toBe('a.jpg')
+    expect(buildLocalBusinessJsonLd({ ...base, image: ['a.jpg', 'b.jpg'] }).image).toEqual(['a.jpg', 'b.jpg'])
+    expect(buildLocalBusinessJsonLd({ ...base, image: [] })).not.toHaveProperty('image')
+    expect(buildLocalBusinessJsonLd({ ...base, image: 'x.jpg' }).image).toBe('x.jpg')
+  })
   it('omits fields it does not have', () => {
     const ld = buildLocalBusinessJsonLd({
       ...base, description: ' ', image: null, locationLat: '0', locationLng: '0', price: null, workingHours: [],
