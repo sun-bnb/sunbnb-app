@@ -192,8 +192,8 @@ Google terms that drove the rating decision (read 2026-12-28, not legal advice):
 
 ## Open decisions
 
-- Next.js security upgrade: `npm run dev` in apps/user reports a known vulnerability in the
-  installed Next.js; founder deferred the upgrade (2026-12-28). Separate piece of work.
+- Next.js security upgrade: RESOLVED 2026-12-29. All four web apps moved to Next.js 16.5.3 and
+  React 19.3.1 (one hoisted install, so one lockfile step); no code changes were needed.
 
 - Is the Google Cloud billing account on an EEA address? (Changes how risky option B would be if
   the kit disappoints; does not affect option A.)
